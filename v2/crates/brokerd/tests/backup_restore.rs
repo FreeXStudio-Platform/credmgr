@@ -30,13 +30,13 @@ use std::time::Instant;
 use secrecy::SecretBox;
 use serde_json::{json, Value};
 
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
 use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, GLOBAL_ID};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::backup_passphrase::decrypt_with_passphrase;
 use credmgr_keystore::software::SoftwareKeystore;
 use credmgr_store::backup::{restore_bundle, CounterOutcome};
@@ -95,12 +95,8 @@ fn anyone() -> BrokerScope {
     }
 }
 
-fn peer() -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    }
+fn peer() -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), None)
 }
 
 /// A request through the real server wiring (so the audit log is written), with the

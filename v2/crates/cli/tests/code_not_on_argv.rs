@@ -9,10 +9,12 @@
 //! the tests prove the code reaches the wire from stdin (and not from argv) rather
 //! than inferring it from an error message. Test codes and passphrases are made up.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 
 use credmgr_store::paths::VaultPaths;
@@ -65,7 +67,7 @@ struct Out {
 }
 
 fn run(fx: &Fake, args: &[&str], stdin: Option<&str>) -> Out {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .args(args)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
         .env_remove("CREDMGR_TOKEN")
@@ -182,10 +184,7 @@ fn the_argv_form_exists_only_behind_its_documented_flag() {
     assert!(fx.seen.try_recv().is_err());
 
     // And `help` says what the flag costs.
-    let help = Command::new(env!("CARGO_BIN_EXE_credmgr"))
-        .arg("help")
-        .output()
-        .unwrap();
+    let help = common::credmgr().arg("help").output().unwrap();
     let help = String::from_utf8_lossy(&help.stdout);
     assert!(help.contains("--code-on-argv"), "help lists the flag");
     assert!(

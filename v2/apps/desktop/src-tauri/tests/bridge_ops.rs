@@ -2491,7 +2491,8 @@ fn recover_sends_its_own_params_keeps_the_login_token_and_hands_back_the_new_cod
     assert_eq!(frame["op"], "vault.recover");
     assert_eq!(
         frame["params"],
-        json!({ "recoveryCode": "RC-OLD", "newPassphrase": "new passphrase" }),
+        // Doc 30 B-1 (X08): the recovery is a login, so it carries `bind: "self"` like `vault.unlock`.
+        json!({ "recoveryCode": "RC-OLD", "newPassphrase": "new passphrase", "bind": "self" }),
         "an unset second factor is left off the wire"
     );
     assert_eq!(
@@ -2523,7 +2524,7 @@ fn recover_sends_its_own_params_keeps_the_login_token_and_hands_back_the_new_cod
         &broker,
         1,
         "vault.recover",
-        json!({ "recoveryCode": "RC-OLD", "newPassphrase": "new passphrase", "code": "123456" }),
+        json!({ "recoveryCode": "RC-OLD", "newPassphrase": "new passphrase", "code": "123456", "bind": "self" }),
     );
 }
 

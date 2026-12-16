@@ -83,7 +83,7 @@ describe("helpers", () => {
   });
   it("offers only the five agent capabilities and expiries within the broker's bounds", () => {
     expect(TOKEN_CAPS.map((c) => c.id)).toEqual(["list", "read", "reveal", "create", "update"]);
-    for (const x of TOKEN_EXPIRIES) expect(x.secs >= 60 && x.secs <= 604800).toBe(true);
+    for (const x of TOKEN_EXPIRIES) expect(x.secs >= 60 && x.secs <= 15552000).toBe(true); // 30 A-3 (ADR-184, Q-3): 180 days at most
   });
   it("redacts an agent token as it redacts a login in anything shown from a record", () => {
     expect(redactTokens("actor cma_0123456789abcdef0123 did it")).toBe("actor [redacted-token] did it");
@@ -98,7 +98,7 @@ describe("the list", () => {
     const v = vals(logic);
     expect(v.atEmpty).toBe(true);
     expect(v.atRows).toEqual([]);
-    expect(v.atCount).toBe("0 of 32 live");
+    expect(v.atCount).toBe("0 of 256 live"); // 30 A-3 (ADR-184, Q-3): 256 live at most
   });
 
   it("lists a token's label, node, capabilities, expiry and use, and never a secret", async () => {
@@ -111,7 +111,7 @@ describe("the list", () => {
     expect(row.label).toBe("api agent");
     expect(row.node).toBe("atlas");
     expect(row.caps).toBe("list, read");
-    expect(row.expires).toMatch(/^expires in (23|24) h · \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+    expect(row.expires).toMatch(/^expires in (29|30) days · \d{4}-\d\d-\d\d \d\d:\d\d UTC$/); // the 30-day default (Q-3)
     expect(row.used).toBe("never used");
     expect(JSON.stringify(logic.state.atList)).not.toMatch(/cma_/);
   });
@@ -128,7 +128,7 @@ describe("the list", () => {
 });
 
 describe("issuing", () => {
-  it("opens on the selected node with list and read ticked and one day, and sends exactly what the form says", async () => {
+  it("opens on the selected node with list and read ticked and 30 days, and sends exactly what the form says", async () => {
     const { logic, calls } = await agentsScreen();
     logic.openAgentTokenDlg();
     let v = vals(logic);
@@ -137,7 +137,7 @@ describe("issuing", () => {
     expect(v.atNodeVal).toBe("atlas");
     expect(v.atNodes.map((n: any) => n.id)).not.toContain("orphaned");
     expect(v.atCaps.filter((c: any) => c.on).map((c: any) => c.id)).toEqual(["list", "read"]);
-    expect(v.atExpiresVal).toBe("86400");
+    expect(v.atExpiresVal).toBe("2592000"); // the 30-day default (30 A-3, Q-3)
     v.onAtLabel({ target: { value: "  claude on api  " } });
     vals(logic).atCaps.find((c: any) => c.id === "reveal").toggle();
     vals(logic).onAtExpires({ target: { value: "28800" } });

@@ -33,6 +33,7 @@
 
 mod f1_support;
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -48,7 +49,7 @@ use credmgr_core::keys::{unwrap_node_key, WrappedNodeKey};
 use credmgr_keystore::backup_passphrase::decrypt_with_passphrase;
 use credmgr_keystore::machine_lock::{self, WrapForm, PLAIN_PASS_WRAP_LEN};
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::backup::restore_bundle;
 
 use f1_support::*;
@@ -827,7 +828,7 @@ fn bind_proves_the_current_recovery_code_and_the_passphrase_and_a_wrong_one_is_a
     }
     assert!(state
         .auth_backoff
-        .remaining_lockout(peer().uid, clock)
+        .remaining_lockout(peer().owner(), clock)
         .is_some());
     assert_eq!(pass_wrap(&v), before);
 
@@ -1213,6 +1214,56 @@ fn an_existing_device_key_that_may_be_in_time_machine_is_replaced_at_bind_or_nev
     // Status says the same.
     let st = status(&state, &owner);
     assert_eq!(st["deviceKeyTimeMachineCovered"], false);
+}
+
+/// X14: off macOS there is no Time Machine, and its steps are no-ops that never fail a bind or an unlock. Status
+/// reports no exclusion (null, "cannot be told"), claims no Time Machine coverage and warns about none; an older
+/// device key with no provenance is kept and used, never retired for Time Machine's sake.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[test]
+fn off_macos_the_time_machine_steps_are_no_ops_that_never_fail_a_bind_or_an_unlock() {
+    use std::os::unix::fs::PermissionsExt;
+    let (v, state, entry) = bound_vault();
+    assert_eq!(machine_lock::backup_excluded(&key_path(&v)), None);
+    let owner = login(&state);
+    assert_eq!(reveal(&state, &owner, "acme", &entry), "alpha-secret");
+    let st = status(&state, &owner);
+    assert_eq!(st["bound"], true);
+    assert_eq!(st["deviceKeyTimeMachineExcluded"], Value::Null);
+    assert_eq!(st["deviceKeyTimeMachineCovered"], false);
+    assert_eq!(st["warning"], Value::Null, "{st}");
+    assert!(!st["protects"].as_str().unwrap().contains("Time Machine"));
+    assert!(!st["doesNotProtect"]
+        .as_str()
+        .unwrap()
+        .contains("Time Machine backups that may hold"));
+    drop(state);
+
+    // An older key with no provenance, alone here: kept and bound to, not replaced.
+    let (w, state) = created_vault(None);
+    let dir = key_path(&w).parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let old: Vec<u8> = (0..32u8)
+        .map(|i| i.wrapping_mul(11).wrapping_add(5))
+        .collect();
+    std::fs::write(key_path(&w), &old).unwrap();
+    std::fs::set_permissions(key_path(&w), std::fs::Permissions::from_mode(0o600)).unwrap();
+    let arr: [u8; 32] = old.as_slice().try_into().unwrap();
+    let old_id = machine_lock::key_id_hex(&machine_lock::DeviceKey::from_bytes(&arr).id());
+    let owner = login(&state);
+    let answer = bind(&w, &state, &owner);
+    assert_eq!(answer["bound"], true, "{answer}");
+    assert_eq!(answer["deviceKeyReplaced"], false);
+    assert_eq!(answer["deviceKeyCreated"], false);
+    assert_eq!(answer["deviceKeyId"], json!(old_id));
+    assert_eq!(answer["deviceKeyTimeMachineCovered"], false);
+    assert_eq!(std::fs::read(key_path(&w)).unwrap(), old);
+    assert!(!dir.join("retired").exists(), "nothing retired");
+    // A fresh broker unlocks with the passphrase under that key.
+    drop(state);
+    let state = w.broker(None);
+    unlock_with(&state, PASSPHRASE).expect("opens under the kept key");
 }
 
 /// ADR-174 O-5 (the owner's decision): "Turning the machine lock on needs Touch ID or your authenticator code." With
@@ -1683,11 +1734,10 @@ fn an_agent_is_refused_every_keystore_op_before_anything_is_read() {
         // A token-less caller in a project folder, through the server.
         let (r, _) = server::handle_request_at(
             &state,
-            &credmgr_brokerd::peer::PeerInfo {
-                uid: 501,
-                pid: 1,
-                cwd: Some(workdir.to_string_lossy().into_owned()),
-            },
+            &PeerIdentity::for_test_this_process(
+                OwnerId::for_test(501),
+                Some(&workdir.to_string_lossy()),
+            ),
             &Request {
                 id: "r".into(),
                 op: op.into(),
@@ -2015,7 +2065,7 @@ fn bind_is_two_phase_and_an_abandoned_prepare_leaves_the_old_code_and_root_fully
     assert!(
         state
             .auth_backoff
-            .remaining_lockout(peer().uid, clock)
+            .remaining_lockout(peer().owner(), clock)
             .is_none(),
         "retyping the shown code guesses at nothing"
     );

@@ -92,7 +92,8 @@ impl PayloadKind {
     }
 }
 
-const NODE_ID_FIELD_LEN: usize = 16;
+/// Width of the node-id field in the header. `registry::NODE_ID_MAX_LEN` is held to it.
+pub const NODE_ID_FIELD_LEN: usize = 16;
 const EPK_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;

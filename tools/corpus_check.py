@@ -11,7 +11,7 @@ compared against it. ``endpoints`` and ``crossrefs`` run unchanged and at full s
 neither a marker nor a missing ``.git``, so history-drift detection is never weakened where history exists, and
 the explicit flag is refused there.
 
-Three checks, each closing a documented drift class this project has already paid for:
+Five checks, each closing a documented drift class this project has already paid for:
 
 ``endpoints``
     Every op named in ``18_ENDPOINT_INDEX.md`` must exist in ``crates/brokerd/src/ops.rs``, and
@@ -32,6 +32,25 @@ Three checks, each closing a documented drift class this project has already pai
     commit, the stamp is invalid and the document is not source-of-truth (the three-pass contract).
     Comparison excludes the stamp line itself — a stamp can never appear in the revision it names
     (ADR-052, and ``PHASE8_AUDIT_REPORT.md`` §3 C-7 for why whole-file comparison is wrong).
+
+``counts``
+    Prose counts drift while every other check stays green: a document quotes "63 broker ops" long after the
+    broker dispatches 111. A document that wants its counts checked carries one block between the exact markers
+    ``<!-- counts:begin -->`` and ``<!-- counts:end -->`` (each alone on its line, outside a code fence), and the
+    block holds one line in this shape (bold is ignored, a label may be left out)::
+
+        broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 177
+
+    Every number is compared with the one computed from code: broker ops (``broker_ops``), MCP tools
+    (``mcp_tool_names``), the variants of ``OpError`` in ``crates/brokerd/src/protocol.rs`` (the wire error codes) and
+    the highest ``## ADR-N`` heading of ``14_DECISIONS.md``. A malformed block is a finding. Checked files: every
+    ``v2/docs/*.md``, the release-facing list below and, when they exist (they do not in a public export),
+    ``OPEN_WORK_REGISTER.md`` and ``PROJECT_MAP.md``. ``--print-counts`` prints the correct line to paste.
+
+``adr_index``
+    ``v2/docs/14a_ADR_INDEX.md`` is generated from ``14_DECISIONS.md`` by ``tools/gen_adr_index.py`` (register row M17).
+    The check regenerates it in memory and fails when the committed file differs, so a new or amended ADR cannot land
+    without the index. The fix is always the same: ``python3 tools/gen_adr_index.py``.
 
 Stdlib only, like the rest of ``tools/``.
 """
@@ -67,6 +86,10 @@ RELEASE_FACING = (
     "v2/PRIVACY.md",
     "v2/CHANGELOG.md",
 )
+# Repo-root documents that carry a counts block when this is the private tree (a public export has neither).
+ROOT_COUNT_DOCS = ("OPEN_WORK_REGISTER.md", "PROJECT_MAP.md")
+DECISIONS_MD = DOCS_DIR / "14_DECISIONS.md"
+PROTOCOL_RS = REPO_ROOT / "v2" / "crates" / "brokerd" / "src" / "protocol.rs"
 _STAMP_RE = re.compile(r"<!--\s*artifact-hardened:.*?-->", re.DOTALL)
 _FRONT_MATTER_RE = re.compile(r"\A---\s*\n.*?\n---\s*\n", re.DOTALL)
 _STAMP_SHA_RE = re.compile(r"@\s*([0-9a-f]{7,40})\b")
@@ -186,6 +209,138 @@ def check_endpoints() -> list[Finding]:
         findings.append(
             Finding("endpoints", op, "dispatched by the broker but absent from 18_ENDPOINT_INDEX.md")
         )
+    return findings
+
+
+class CountsError(Exception):
+    """A count could not be computed from code. Raised loudly: a count that silently reads zero would bless any block."""
+
+
+def error_code_count() -> int:
+    """Variants of the ``OpError`` enum: the closed set of wire error codes (``protocol.rs``)."""
+    if not PROTOCOL_RS.is_file():
+        raise CountsError(f"{PROTOCOL_RS.relative_to(REPO_ROOT)} not found")
+    text = PROTOCOL_RS.read_text(encoding="utf-8")
+    m = re.search(r"\bpub\s+enum\s+OpError\s*\{", text)
+    if m is None:
+        raise CountsError("enum OpError not found in protocol.rs")
+    depth, i = 1, m.end()
+    while i < len(text) and depth:
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    if depth:
+        raise CountsError("enum OpError in protocol.rs has no closing brace")
+    body = re.sub(r"//[^\n]*", "", text[m.end():i - 1])  # line and doc comments hold braces, commas and words
+    variants, level, head = 0, 0, ""
+    for ch in body:
+        if level == 0 and ch.isspace():
+            continue
+        if ch in "{(":
+            level += 1
+        elif ch in "})":
+            level -= 1
+            continue
+        if level == 0 and ch == ",":
+            variants += 1 if head else 0
+            head = ""
+        elif level == 0:
+            head += ch
+        # inside a variant's braces or parentheses nothing is read
+    variants += 1 if head.strip(" ,") else 0  # a last variant without a trailing comma
+    if variants == 0:
+        raise CountsError("enum OpError has no variants")
+    return variants
+
+
+def highest_adr() -> int:
+    if not DECISIONS_MD.is_file():
+        raise CountsError(f"{DECISIONS_MD.relative_to(REPO_ROOT)} not found")
+    nums = [int(n) for n in re.findall(r"^## ADR-(\d+)\b", DECISIONS_MD.read_text(encoding="utf-8"), re.MULTILINE)]
+    if not nums:
+        raise CountsError("no '## ADR-N' heading found in 14_DECISIONS.md")
+    return max(nums)
+
+
+def computed_counts() -> dict[str, int]:
+    """The four counts, from code. Keys are the labels a counts block uses."""
+    if not OPS_RS.is_file():
+        raise CountsError(f"{OPS_RS.relative_to(REPO_ROOT)} not found")
+    if not MCP_TOOLS_RS.is_file():
+        raise CountsError(f"{MCP_TOOLS_RS.relative_to(REPO_ROOT)} not found")
+    return {
+        "broker ops": len(broker_ops()),
+        "MCP tools": len(mcp_tool_names()),
+        "error codes": error_code_count(),
+        "highest ADR": highest_adr(),
+    }
+
+
+def format_counts(counts: dict[str, int]) -> str:
+    return " · ".join(f"{label}: {counts[label]}" for label in COUNT_LABELS)
+
+
+COUNT_LABELS = ("broker ops", "MCP tools", "error codes", "highest ADR")
+_COUNTS_BEGIN = "<!-- counts:begin -->"
+_COUNTS_END = "<!-- counts:end -->"
+_COUNT_ITEM_RE = re.compile(r"(broker ops|MCP tools|error codes|highest ADR):\s*(\d+)")
+_COUNT_LINE_RE = re.compile(r"^(?:(?:broker ops|MCP tools|error codes|highest ADR):\s*\d+)(?:\s*·\s*(?:broker ops|MCP tools|error codes|highest ADR):\s*\d+)*$")
+
+
+def parse_counts_blocks(text: str) -> tuple[list[dict[str, int]], list[str]]:
+    """The counts blocks of one document: (parsed blocks, problems). A marker must be alone on its line, outside a fence."""
+    blocks: list[dict[str, int]] = []
+    problems: list[str] = []
+    inside_fence, collecting, buf = False, False, []
+    for line in text.splitlines():
+        if _FENCE_SPLIT_RE.match(line):
+            inside_fence = not inside_fence
+            continue
+        if inside_fence:
+            continue
+        marker = line.strip()
+        if marker == _COUNTS_BEGIN:
+            if collecting:
+                problems.append("a counts block begins inside another")
+            collecting, buf = True, []
+        elif marker == _COUNTS_END:
+            if not collecting:
+                problems.append("a counts block ends without a beginning")
+                continue
+            collecting = False
+            flat = " ".join(b.strip() for b in buf if b.strip()).replace("*", "")
+            flat = re.sub(r"\s+", " ", flat).strip()
+            if not _COUNT_LINE_RE.match(flat):
+                problems.append(f"malformed counts block {flat!r} (expected 'broker ops: N · MCP tools: N · error codes: N · highest ADR: N')")
+                continue
+            found = _COUNT_ITEM_RE.findall(flat)
+            labels = [label for label, _ in found]
+            if len(set(labels)) != len(labels):
+                problems.append(f"counts block repeats a label: {flat!r}")
+                continue
+            blocks.append({label: int(n) for label, n in found})
+        elif collecting:
+            buf.append(line)
+    if collecting:
+        problems.append("a counts block is never closed")
+    return blocks, problems
+
+
+def check_counts() -> list[Finding]:
+    try:
+        expected = computed_counts()
+    except CountsError as exc:
+        return [Finding("counts", "-", f"cannot compute the counts from code: {exc} - failing closed")]
+    paths = sorted(DOCS_DIR.glob("*.md")) + [REPO_ROOT / r for r in RELEASE_FACING + ROOT_COUNT_DOCS if (REPO_ROOT / r).is_file()]
+    findings: list[Finding] = []
+    for path in paths:
+        label = path.name if path.parent == DOCS_DIR else str(path.relative_to(REPO_ROOT))
+        blocks, problems = parse_counts_blocks(path.read_text(encoding="utf-8"))
+        for problem in problems:
+            findings.append(Finding("counts", label, problem))
+        for block in blocks:
+            for name, found in block.items():
+                if found != expected[name]:
+                    findings.append(Finding("counts", label, f"{name}: the document says {found}, the code says {expected[name]}"))
     return findings
 
 
@@ -318,7 +473,36 @@ def check_stamps(public_tree: bool = False) -> list[Finding]:
     return findings
 
 
-CHECKS = {"endpoints": check_endpoints, "crossrefs": check_crossrefs, "stamps": check_stamps}
+ADR_INDEX_MD = DOCS_DIR / "14a_ADR_INDEX.md"
+
+
+def check_adr_index() -> list[Finding]:
+    """The generated ADR index must equal what ``tools/gen_adr_index.py`` writes from the record."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import gen_adr_index  # noqa: PLC0415  (a sibling script; imported here so the other checks never need it)
+    finally:
+        sys.path.pop(0)
+    if not DECISIONS_MD.is_file():
+        return [Finding("adr_index", "14_DECISIONS.md", "not found — failing closed")]
+    try:
+        expected = gen_adr_index.render(DECISIONS_MD.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        return [Finding("adr_index", "14_DECISIONS.md", f"cannot be indexed: {exc}")]
+    if not ADR_INDEX_MD.is_file():
+        return [Finding("adr_index", "14a_ADR_INDEX.md", "missing; run `python3 tools/gen_adr_index.py`")]
+    if ADR_INDEX_MD.read_text(encoding="utf-8") != expected:
+        return [Finding("adr_index", "14a_ADR_INDEX.md", "is stale against 14_DECISIONS.md; run `python3 tools/gen_adr_index.py`")]
+    return []
+
+
+CHECKS = {
+    "endpoints": check_endpoints,
+    "crossrefs": check_crossrefs,
+    "stamps": check_stamps,
+    "counts": check_counts,
+    "adr_index": check_adr_index,
+}
 
 
 def _has_history() -> bool:
@@ -338,6 +522,13 @@ def _has_git_metadata() -> bool:
 
 
 def main(argv: list[str]) -> int:
+    if "--print-counts" in argv:
+        try:
+            print(format_counts(computed_counts()))
+        except CountsError as exc:
+            sys.stderr.write(f"corpus_check: cannot compute the counts: {exc}\n")
+            return 2
+        return 0
     flagged = "--public-tree" in argv
     public_tree = flagged
     if not public_tree and not _has_git_metadata():

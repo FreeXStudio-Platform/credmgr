@@ -285,6 +285,32 @@ pub fn peek_merged(
     Ok((doc.body.entry, doc.body.merged_into))
 }
 
+/// P-12: the highest ref held by any removed entry still in the archive, over the records that verify under
+/// `root_key` (a record that does not verify is skipped: it is reported and purged elsewhere, and must not stop an
+/// unlock). Expired-but-unpurged records count too: their ref was handed out. `0` when there is none.
+pub fn highest_archived_ref(paths: &VaultPaths, root_key: &[u8; 32]) -> u32 {
+    let base = paths.archive_root().join("removed-entries");
+    let mut highest = 0u32;
+    let Ok(nodes) = std::fs::read_dir(base) else {
+        return 0;
+    };
+    for node in nodes.flatten() {
+        let node_id = node.file_name().to_string_lossy().into_owned();
+        let Ok(entries) = std::fs::read_dir(node.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let entry_id = entry.file_name().to_string_lossy().into_owned();
+            if let Ok(doc) = read_meta(paths, &node_id, &entry_id) {
+                if verify_meta(root_key, &doc).is_ok() {
+                    highest = highest.max(doc.body.entry.r#ref);
+                }
+            }
+        }
+    }
+    highest
+}
+
 /// Move a removed entry's envelope back into `nodes/<nodeId>/entries/` and
 /// return its retained manifest snapshot. Refuses once the 7-day window has
 /// passed — unlike a sealed *node*, there is no cold orphan copy behind a

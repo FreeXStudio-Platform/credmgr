@@ -4,7 +4,7 @@ The CredMgr desktop app: the KEEP design, **precompiled**, hosted in a Tauri 2 w
 Content-Security-Policy (`script-src 'self'`, `style-src 'self'`, no `unsafe-eval`, no `unsafe-inline`, no remote
 origin). The Rust shell in `src-tauri/` talks to the broker (`credmgrd`) through `src/lib/bridge.ts`.
 
-> **Status (2.0.0-beta.1):** every screen reads from the broker and every change goes to it. Session (first run, the Lock
+> **Status (2.9.1):** every screen reads from the broker and every change goes to it. Session (first run, the Lock
 > screen with the second factor and recovery codes, locking in every way), the read path (graph, tree, rail, inspector, notes,
 > reveal, concealed copy through the shell, TOTP codes, search, rename, per-node lock), the writes (entries of several fields, notes, a paste as one entry or split by `///`, the
 > held-entry tray, nodes with their policy, seal and restore) and administration (grants, the audit trail, Verify, Doctor, Back up,

@@ -219,7 +219,7 @@ impl Totp {
     /// period=30&digits=6` URI, built by hand rather than via `totp_rs`'s own
     /// `get_url()` — that needs the `otpauth` feature, which pulls `url` ->
     /// `idna_adapter`, requiring Cargo's `edition2024` (unavailable under
-    /// this workspace's 1.78 MSRV; see `Cargo.toml`). `issuer`/`label` here
+    /// the 1.78 MSRV this workspace had when it was written; see `Cargo.toml`). `issuer`/`label` here
     /// are always operator-controlled short strings (`CredMgr`, a vault or
     /// node id) with no `otpauth://` URI ever leaving the machine
     /// (`07 §4`: "rendered in-process; no image ever leaves the machine"),
@@ -312,7 +312,7 @@ pub fn parse_gate_recovery_code(input: &str) -> Result<[u8; GATE_RECOVERY_CODE_L
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect();
-    if cleaned.len() != GATE_RECOVERY_CODE_LEN * 2 {
+    if cleaned.len() != GATE_RECOVERY_CODE_LEN * 2 || !cleaned.is_ascii() {
         return Err(CryptoError::InvalidGateRecoveryCode);
     }
     let mut code = [0u8; GATE_RECOVERY_CODE_LEN];

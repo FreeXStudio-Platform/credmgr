@@ -426,7 +426,7 @@ fn a_missing_broker_is_a_transport_error_naming_the_socket() {
     let session = Session::new();
     let error = block_on(commands::vault_status_at(
         &session,
-        std::path::PathBuf::from("/tmp/credmgr-nonexistent-socket-for-tests/b.sock"),
+        std::path::PathBuf::from("/tmp/credmgr-nonexistent-vault-for-tests/run/broker.sock"),
     ))
     .expect_err("nothing is listening there");
 

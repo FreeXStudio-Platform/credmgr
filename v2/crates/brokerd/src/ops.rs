@@ -63,6 +63,7 @@ use credmgr_core::registry::{
     NodeKind, NodePolicy, SecurityLevel, SiblingVisibility, TwoFactorRequirement, GLOBAL_ID,
     ORPHAN_ID,
 };
+use credmgr_keystore::device::PresenceKind;
 
 use credmgr_store::manifest::ManifestEntry;
 
@@ -472,6 +473,7 @@ fn require_presence(
     // have always given, `presence_required`, not a different one that would say anything new about it.
     let required = || OpError::PresenceRequired {
         operation: op.to_string(),
+        remedy: None,
     };
     let session = state
         .is_owner_session(scope)
@@ -680,7 +682,10 @@ fn device_unlock_reason(params: &Value) -> String {
 
 /// ADR-165 — `keystore.status`'s answer (also the tail of `bind` and `unbind`). The tier is said honestly:
 /// `off`, or `file` (a device key in the state directory). There is no Secure Enclave tier in this build.
-fn machine_lock_status_json(st: &crate::state::MachineLockStatus) -> Value {
+fn machine_lock_status_json(
+    st: &crate::state::MachineLockStatus,
+    report: &credmgr_keystore::probe::ProbeReport,
+) -> Value {
     let tier = if st.bound { "file" } else { "off" };
     // Review P0-1 / P1-4: a lock that went away, or a bind that did not finish, is said, never left silent.
     let warning: Option<String> = if let Some(d) = &st.record_detached {
@@ -739,7 +744,8 @@ fn machine_lock_status_json(st: &crate::state::MachineLockStatus) -> Value {
     } else {
         None
     };
-    json!({
+    let backends = keystore_backends_json(st, report);
+    let mut body = json!({
         "bound": st.bound,
         "tier": tier,
         "secureEnclave": false,
@@ -799,6 +805,61 @@ fn machine_lock_status_json(st: &crate::state::MachineLockStatus) -> Value {
                 ""
             }
         ),
+    });
+    if let (Some(body), Value::Object(extra)) = (body.as_object_mut(), backends) {
+        body.extend(extra);
+    }
+    body
+}
+
+/// Design 29 R27: the additive `keystore.status` members, every older member unchanged. `machineLock` is the seal
+/// the passphrase wrap is bound to; `deviceWrap` what the Touch ID unlock wrap could use on this machine now;
+/// `rollback` what tells an older copy of the vault from the current one (the file counter; no anchor exists in
+/// this build, ADR-183); `probe` the start-up probe's words (R18); `downgraded` the sticky downgrade warnings
+/// (none before the wrap v2 record, step 6); `words` the sentences from `credmgr_core::keystore_words`.
+fn keystore_backends_json(
+    st: &crate::state::MachineLockStatus,
+    report: &credmgr_keystore::probe::ProbeReport,
+) -> Value {
+    use credmgr_core::keystore_words as words;
+    let lock_tier = if st.bound { "file" } else { "off" };
+    let device = report.usable_device().or_else(|| report.device.first());
+    let device_tier = device.and_then(|d| d.tier).map(|t| t.as_str());
+    // The file counter in the state folder: an older vault folder put back is refused; the state folder restored
+    // with it, or a whole-disk restore, is not.
+    let (folder_copy, state_folder_restore, disk_snapshot) = (true, false, false);
+    json!({
+        "machineLock": {
+            "backend": if st.bound { Some("file") } else { None },
+            "tier": lock_tier,
+            "keyId": if st.bound { st.sealed_key_id.clone() } else { None },
+            "opensHere": st.opens_here(),
+        },
+        "deviceWrap": {
+            "backend": device.map(|d| d.backend),
+            "tier": device_tier,
+            "available": report.usable_device().is_some(),
+        },
+        "rollback": {
+            "anchor": Value::Null,
+            "counter": "file",
+            "resists": {
+                "folderCopy": folder_copy,
+                "stateFolderRestore": state_folder_restore,
+                "diskSnapshot": disk_snapshot,
+            },
+        },
+        "probe": {
+            "device": report.device_summary().as_str(),
+            "seal": report.seal_summary().as_str(),
+            "anchor": report.anchor_summary().as_str(),
+        },
+        "downgraded": [],
+        "words": {
+            "machineLock": words::tier(lock_tier),
+            "deviceWrap": device_tier.and_then(words::tier),
+            "rollback": words::rollback(folder_copy, state_folder_restore, disk_snapshot),
+        },
     })
 }
 
@@ -1397,14 +1458,29 @@ fn reveal_via_approval(
         None => Err(OpError::ApprovalPending {
             request: approval.id,
             expires_in: (approval.expires_at - now).max(0) as u32,
-            message: if state.is_durable() && state.is_locked() {
-                "The vault is locked. The operator can approve this single request with their \
-                 passphrase and authenticator code (credmgr approve <request>) without unlocking."
-            } else {
-                "The vault is locked. The operator has been notified and can approve this single request."
-            }
-            .to_string(),
+            // L1: the message names the vault's real state. It used to say "locked" in
+            // every branch, and agents relayed that to the operator as "unlock the
+            // vault" while the vault was open and only this request waited.
+            message: approval_pending_message(state.is_locked(), state.is_durable()).to_string(),
         }),
+    }
+}
+
+/// The human-readable half of `approval_pending`, by the vault's real state (L1).
+/// Public so the wording is pinned by tests without driving a whole scene.
+pub fn approval_pending_message(vault_locked: bool, durable: bool) -> &'static str {
+    match (vault_locked, durable) {
+        (true, true) => {
+            "The vault is locked. The operator can approve this single request with their \
+             passphrase and authenticator code (credmgr approve <request>) without unlocking."
+        }
+        (true, false) => {
+            "The vault is locked. The operator has been notified and can approve this single request."
+        }
+        (false, _) => {
+            "The vault is unlocked; this request needs the operator's approval. They have been \
+             notified and can approve it (credmgr approve <request>). Do not ask them to unlock."
+        }
     }
 }
 
@@ -2534,7 +2610,7 @@ fn all_capabilities() -> Vec<Capability> {
     ]
 }
 
-/// ADR-174 (3): the project a login would belong to: the caller carries no token, is the cwd-scoped agent kind
+/// ADR-174 item 4: the project a login would belong to: the caller carries no token, is the cwd-scoped agent kind
 /// the broker gives a process in a registered folder, and that folder resolves (against the registry as it is
 /// NOW, loaded by this very unlock) to a node other than Global. `None` means the owner's login.
 fn project_login_node(state: &BrokerState, scope: &BrokerScope) -> Option<String> {
@@ -2546,6 +2622,22 @@ fn project_login_node(state: &BrokerState, scope: &BrokerScope) -> Option<String
     crate::scope::match_workdir(&registry, cwd)
         .filter(|node| *node != GLOBAL_ID)
         .map(str::to_string)
+}
+
+/// 30 A-11: the warning a folder-scoped, token-less caller's `whoami` carries while `vault.folderScope` is `scope`.
+pub const FOLDER_SCOPE_WARNING: &str = "folder_scope_deprecated";
+/// 30 A-11: its remedy, worded as the design gives it.
+pub const FOLDER_SCOPE_REMEDY: &str =
+    "connect this project with an agent token: `credmgr agent connect <client> --project <node>`";
+
+/// Whether `scope` is the folder-scoped fallback (§2.1 step 2): an agent with no token, given a project node by the
+/// folder it runs in, while `vault.folderScope` is `scope`.
+fn folder_scoped(state: &BrokerState, scope: &BrokerScope) -> bool {
+    scope.origin == Origin::Agent
+        && scope.token_id.is_none()
+        && scope.node_id != GLOBAL_ID
+        && crate::format3_seams::folder_scope(&state.registry.read().expect("registry poisoned"))
+            == crate::format3_seams::FolderScope::Scope
 }
 
 /// ADR-056: a successful full unlock — either `vault.unlock` with no gate
@@ -2561,7 +2653,7 @@ fn project_login_node(state: &BrokerState, scope: &BrokerScope) -> Option<String
 /// ignore the signal that matters). Registered with `state` so `lock()` can
 /// revoke it — a login session does not outlive the unlock it came from.
 ///
-/// **ADR-174 (3), closing PHASE8 K-6.** A login handed to a caller that has no token and whose working
+/// **ADR-174 item 4, closing PHASE8 K-6.** A login handed to a caller that has no token and whose working
 /// directory is inside a registered project folder (where an agent runs, and where `credmgr unlock` prints the
 /// `export CREDMGR_TOKEN=...` an agent in that shell then inherits) is a **project login**, not the owner's
 /// whole-vault login: `Origin::Cli`, that project's node only (so its ancestors and Global by the ordinary rules,
@@ -2571,9 +2663,41 @@ fn project_login_node(state: &BrokerState, scope: &BrokerScope) -> Option<String
 /// `anomaly.project_login_wrong_folder` record. It dies at lock and on its own idle clock like any login. An
 /// unlock from outside every project folder (a terminal in `~`, the desktop app) mints the owner's login exactly
 /// as before.
-fn mint_session_token(state: &BrokerState, scope: &BrokerScope, now: i64) -> Value {
+///
+/// **Doc 30 B-1, B-2.** The login carries the binding the server computed for this request
+/// ([`crate::binding::take_mint`]); the answer names its kind (`binding`). `params.login: false` mints nothing: the
+/// answer has no `token`.
+fn add_login(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    now: i64,
+    params: &Value,
+    answer: &mut Value,
+) {
+    if params.get("login") == Some(&Value::Bool(false)) {
+        return;
+    }
+    let binding = crate::binding::take_mint();
+    let bound = binding.as_ref().map(|b| b.kind.as_str());
+    let token = mint_session_token(state, scope, now, binding);
+    if let Some(kind) = bound {
+        answer["binding"] = json!(kind);
+        // Doc 30 §4.4: the login's public id, which `credmgr session` puts in `CREDMGR_SESSION`. Never the bearer.
+        if let Some(t) = token.as_str().and_then(|bearer| state.tokens.get(bearer)) {
+            answer["session"] = json!(t.public_id);
+        }
+    }
+    answer["token"] = token;
+}
+
+fn mint_session_token(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    now: i64,
+    binding: Option<crate::binding::Binding>,
+) -> Value {
     if let Some(node) = project_login_node(state, scope) {
-        let token = state.tokens.issue(
+        let token = state.tokens.issue_bound(
             node,
             vec![
                 Capability::List,
@@ -2584,13 +2708,18 @@ fn mint_session_token(state: &BrokerState, scope: &BrokerScope, now: i64) -> Val
             ],
             Origin::Cli,
             scope.bound_workdir.clone(),
+            binding,
         );
         state.register_session_token(&token.id, now);
         return json!(token.id);
     }
-    let token = state
-        .tokens
-        .issue(GLOBAL_ID, all_capabilities(), Origin::HumanUi, None);
+    let token = state.tokens.issue_bound(
+        GLOBAL_ID,
+        all_capabilities(),
+        Origin::HumanUi,
+        None,
+        binding,
+    );
     state.register_session_token(&token.id, now);
     json!(token.id)
 }
@@ -2659,7 +2788,8 @@ pub fn set_passphrase_response(
 
 /// ADR-163 — what `vault.recover` answers: the rotation's answer (the new recovery code in it, once),
 /// `passphraseChanged` and `recovered`, and — unless the rotation committed but left its file moves to the
-/// next unlock — the open vault's login token, exactly as `vault.unlock` hands one out.
+/// next unlock — `locked: false`, to which the `vault.recover` arm adds the login exactly as `vault.unlock` hands one
+/// out (doc 30 B-1: bound, or none for `login: false`).
 pub fn recover_response(
     state: &BrokerState,
     scope: &BrokerScope,
@@ -2708,7 +2838,6 @@ pub fn recover_response(
     response["recovered"] = json!(true);
     if opened {
         response["locked"] = json!(false);
-        response["token"] = json!(mint_session_token(state, scope, now));
     } else {
         // Review P2-a: the rotation committed but the vault is locked — its file move is pending, or the node
         // keys could not be opened and the vault was locked again (which revoked every token). No login is
@@ -2884,6 +3013,11 @@ fn dispatch_op(
                 // is what tells the Lock screen and `credmgr recover` whether to offer the way in.
                 "recoveryUnlock": state.recovery_unlock_available(),
             });
+            // X09 (`32 §4.5-4.6`, ADR-188): what the broker can observe of sleep, screen lock and user switch, and
+            // why the vault last locked. Neither carries vault data; both are answered on the passive path.
+            let (session_lock, last_lock) = state.session_lock_status();
+            body["sessionLock"] = session_lock;
+            body["lastLock"] = last_lock;
             // ADR-156: the cross-node anomaly alarm, as a count, for the owner's own login only. An agent, or a
             // caller with no login, never learns that it (or anyone) tripped it.
             if state.is_owner_session(scope) {
@@ -2927,13 +3061,13 @@ fn dispatch_op(
                         capability: Capability::Admin,
                     });
                 }
-                let helper = state.presence_helper().ok_or(OpError::PresenceFailed {
+                let device = state.device_key().ok_or(OpError::PresenceFailed {
                     operation: "vault.unlock".to_string(),
                     reason: "unavailable",
                 })?;
                 let reason = device_unlock_reason(params);
                 state
-                    .unlock_with_device(&helper, now, &reason)
+                    .unlock_with_device(device.as_ref(), now, &reason)
                     .map_err(device_unlock_error)
             } else {
                 match params["passphrase"].as_str() {
@@ -2954,7 +3088,9 @@ fn dispatch_op(
             };
             match outcome? {
                 false => {
-                    Ok(json!({ "locked": false, "token": mint_session_token(state, scope, now) }))
+                    let mut answer = json!({ "locked": false });
+                    add_login(state, scope, now, params, &mut answer);
+                    Ok(answer)
                 }
                 // `07 §3` steps 2-3: factor 1 passed, a confirmed gate exists —
                 // the caller must complete `vault.gate_verify` next. No token
@@ -3101,18 +3237,25 @@ fn dispatch_op(
         // `presence.status` tells the owner what this Mac can do and what is set up. Public facts only.
         "presence.status" => {
             owner_session(state, scope)?;
-            let helper = state.presence_helper();
-            let probe = helper.as_ref().and_then(|h| h.probe().ok());
+            let device = state.device_key();
+            let probe = device.as_ref().and_then(|d| d.probe().ok());
             let keys: Vec<Value> = state
                 .presence_keys()
                 .iter()
                 .map(|k| json!({ "id": k.id, "label": k.label, "createdAt": k.created_at }))
                 .collect();
+            let presence = probe.as_ref().map(|p| &p.presence);
             Ok(json!({
-                "helper": helper.is_some(),
-                "secureEnclave": probe.as_ref().is_some_and(|p| p.secure_enclave),
-                "biometry": probe.as_ref().map_or("none", |p| p.biometry.as_str()),
-                "passcode": probe.as_ref().is_some_and(|p| p.passcode),
+                "helper": device.is_some(),
+                "secureEnclave": probe.as_ref().is_some_and(|p| p.available),
+                "biometry": match presence {
+                    Some(PresenceKind::Biometric { kind, .. }) => kind.as_str(),
+                    _ => "none",
+                },
+                "passcode": matches!(
+                    presence,
+                    Some(PresenceKind::Biometric { password: true, .. } | PresenceKind::Password)
+                ),
                 "enrolled": keys,
                 "touchIdUnlock": state.touch_id_unlock_on(),
             }))
@@ -3143,6 +3286,26 @@ fn dispatch_op(
                     "expiresIn": issued.expires_in,
                     "reason": "Prove this Mac holds the new presence key",
                     "possession": true,
+                }));
+            }
+            // Doc 30 B-6: this login reached the broker through a program the owner has not approved. The
+            // challenge is for approving that program, whatever op it names, and its sentence says so.
+            if let Some(program) = crate::binding::pending_program() {
+                let inner = params.get("params").cloned().unwrap_or(Value::Null);
+                let inner = crate::binding::tag_program(&inner, &program);
+                let session = session_public_id(state, scope).ok_or(OpError::SessionExpired)?;
+                let issued = state
+                    .presence_challenge(&session, target, &inner, now)
+                    .map_err(|d| OpError::PresenceFailed {
+                        operation: target.to_string(),
+                        reason: d.reason(),
+                    })?;
+                let b64 = base64::engine::general_purpose::STANDARD;
+                return Ok(json!({
+                    "nonce": base64::Engine::encode(&b64, issued.nonce),
+                    "digest": base64::Engine::encode(&b64, issued.digest),
+                    "expiresIn": issued.expires_in,
+                    "reason": program.sentence(),
                 }));
             }
             let reason = presence_reason(target).ok_or_else(|| {
@@ -3226,12 +3389,12 @@ fn dispatch_op(
             if !state.presence_keys().is_empty() {
                 require_presence(state, scope, "device.enrol", params, now)?;
             }
-            let helper = state.presence_helper().ok_or(OpError::PresenceFailed {
+            let device = state.device_key().ok_or(OpError::PresenceFailed {
                 operation: "device.enrol".to_string(),
                 reason: "unavailable",
             })?;
             state
-                .device_enrol(&helper, now)
+                .device_enrol(device.as_ref(), now)
                 .map_err(OpError::Internal)?;
             Ok(json!({ "touchIdUnlock": true }))
         }
@@ -3262,7 +3425,10 @@ fn dispatch_op(
                 });
             }
             owner_session(state, scope)?;
-            Ok(machine_lock_status_json(&state.machine_lock_status()))
+            Ok(machine_lock_status_json(
+                &state.machine_lock_status(),
+                &state.probe_report(),
+            ))
         }
 
         "keystore.bind" => {
@@ -3318,7 +3484,7 @@ fn dispatch_op(
                             now,
                         )
                         .map_err(machine_lock_op_error)?;
-                    let mut body = machine_lock_status_json(&state.machine_lock_status());
+                    let mut body = machine_lock_status_json(&state.machine_lock_status(), &state.probe_report());
                     body["phase"] = json!("prepare");
                     body["changed"] = json!(false);
                     body["already"] = json!(prepared.already);
@@ -3347,7 +3513,7 @@ fn dispatch_op(
                     if !bound.nodes_rekeyed.is_empty() {
                         state.drop_elevations();
                     }
-                    let mut body = machine_lock_status_json(&state.machine_lock_status());
+                    let mut body = machine_lock_status_json(&state.machine_lock_status(), &state.probe_report());
                     body["phase"] = json!("commit");
                     body["changed"] = json!(!bound.already);
                     body["deviceKeyCreated"] = json!(bound.device_key_created);
@@ -3384,7 +3550,7 @@ fn dispatch_op(
                     state
                         .cancel_machine_lock_bind(&session, now)
                         .map_err(machine_lock_op_error)?;
-                    let mut body = machine_lock_status_json(&state.machine_lock_status());
+                    let mut body = machine_lock_status_json(&state.machine_lock_status(), &state.probe_report());
                     body["phase"] = json!("cancel");
                     body["changed"] = json!(false);
                     Ok(body)
@@ -3424,7 +3590,8 @@ fn dispatch_op(
             let change = state
                 .machine_lock_unbind(passphrase, require_passphrase)
                 .map_err(machine_lock_op_error)?;
-            let mut body = machine_lock_status_json(&state.machine_lock_status());
+            let mut body =
+                machine_lock_status_json(&state.machine_lock_status(), &state.probe_report());
             body["changed"] = json!(!change.already);
             Ok(body)
         }
@@ -3506,7 +3673,12 @@ fn dispatch_op(
                     return Err(OpError::Malformed("params.code must be a string".into()));
                 }
             };
-            recover_response(state, scope, code, new_passphrase, second_factor, now)
+            let mut response =
+                recover_response(state, scope, code, new_passphrase, second_factor, now)?;
+            if response["locked"] == json!(false) {
+                add_login(state, scope, now, params, &mut response);
+            }
+            Ok(response)
         }
 
         // `07 §3` step 3: completes an unlock that returned
@@ -3537,7 +3709,9 @@ fn dispatch_op(
             }
             match state.gate_verify(GATE_SCOPE_VAULT, code, now) {
                 Ok(()) => {
-                    Ok(json!({ "locked": false, "token": mint_session_token(state, scope, now) }))
+                    let mut answer = json!({ "locked": false });
+                    add_login(state, scope, now, params, &mut answer);
+                    Ok(answer)
                 }
                 Err(GateVerifyError::NoChallengePending | GateVerifyError::WrongCode) => {
                     Err(OpError::GateVerificationFailed)
@@ -3629,7 +3803,8 @@ fn dispatch_op(
         }
 
         "vault.lock" => {
-            state.lock();
+            // X09: recorded as `lastLock: owner` only when it locked an unlocked vault.
+            state.session_lock(crate::session_watch::LockReason::Owner, now);
             Ok(json!({ "locked": true }))
         }
 
@@ -3694,13 +3869,20 @@ fn dispatch_op(
                     reachable.push(node_id.clone());
                 }
             }
-            Ok(json!({
+            let mut answer = json!({
                 "node": scope.node_id,
                 "capabilities": scope.capabilities,
                 "reachable": reachable,
                 // ADR-140: the caller's own node's security level.
                 "level": security_level_of(state, &scope.node_id).as_str(),
-            }))
+            });
+            // 30 A-11: a token-less caller scoped by its folder (the fallback kept in 2.0.x) is told so, with the
+            // remedy. No other answer changes.
+            if folder_scoped(state, scope) {
+                answer["warning"] = json!(FOLDER_SCOPE_WARNING);
+                answer["remedy"] = json!(FOLDER_SCOPE_REMEDY);
+            }
+            Ok(answer)
         }
 
         // ADR-087 (4.6): the password generator. The value is made here, by the
@@ -6241,7 +6423,7 @@ fn dispatch_op(
                 .ok_or_else(|| OpError::Malformed("params.parentId is required".into()))?;
 
             // ADR-079 (F-e): a node id is joined into filesystem paths, so it is
-            // [a-z0-9][a-z0-9_-]{0,63} and none of the four reserved names.
+            // [a-z0-9][a-z0-9_-]{0,15} (S29: the envelope header width) and none of the four reserved names.
             validate_node_id(new_id).map_err(OpError::Malformed)?;
             if !scope.holds(Capability::Admin) {
                 return Err(OpError::CapabilityNotHeld {
@@ -7467,6 +7649,10 @@ fn dispatch_op(
         // missing, tampered, or out of sync with the registry's recorded
         // binding is reported, never silently skipped or panicked on.
         "maintenance.verify" => {
+            // S10 (decision 15A, amending ADR-054): human-only in the broker too, as its help and
+            // the MCP forbid-list already said. It answered an agent on the socket (cwd scope or
+            // agent token), so a tampered-manifest finding could land in an agent's context.
+            refuse_agent(scope)?;
             if !scope.holds(Capability::List) {
                 return Err(OpError::CapabilityNotHeld {
                     capability: Capability::List,
@@ -7817,11 +8003,15 @@ fn dispatch_op(
                 }
             }
 
+            // X09 (`32 §4.6`): a broker that cannot observe sleep or screen lock says so, in the sentence the person
+            // reads. Additive; nothing to fix, so neither a fix nor unfixable.
+            let findings: Vec<Value> = state.session_lock_finding().into_iter().collect();
             Ok(json!({
                 "applied": apply,
                 "fixCount": fixes.len(),
                 "fixes": fixes,
                 "unfixable": unfixable,
+                "findings": findings,
             }))
         }
 

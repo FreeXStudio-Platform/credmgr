@@ -2,7 +2,7 @@ import React from "react";
 import { DCLogic } from "../../dc/runtime";
 import { admin, createModel, session as sessionActions } from "../../vault/index";
 import { noticeMethods } from "./notice.js";
-import { sessionMethods, freshFirstRun, LOCK_PHRASE } from "./session.js";
+import { sessionMethods, freshFirstRun, LOCK_PHRASE, isSettingsChord } from "./session.js";
 import { mainMethods } from "./main.js";
 import { inspectorMethods } from "./inspector.js";
 import { fieldsMethods } from "./fields.js";
@@ -51,7 +51,7 @@ class Component extends DCLogic {
     hover:null, ctx:null, dialog:null, overlay:null, setSection:'security',
     reveals:{}, copied:{}, tick:0,
     addNode:'global', addName:'', addMode:'single', singleFields:[{label:'',value:''}], bulkText:'', splitSegs:false, typeOverrides:{}, entryTypeOverride:null, preview:null,
-    fieldMenu:null, fieldForm:null, aliasForm:null, importForm:null, addSimilar:null, expiryForm:null, moveForm:null, rotateForm:null, removeForm:null, removedUndo:null, restoreClash:null, restoreForm:null, nodeFilter:'', nodeFind:null, auditReport:null, tidy:null, entryTab:null, historyView:null,
+    fieldMenu:null, fieldForm:null, aliasForm:null, importForm:null, addSimilar:null, expiryForm:null, moveForm:null, rotateForm:null, removeForm:null, removedUndo:null, restoreClash:null, restoreForm:null, nodeFilter:'', nodeFind:null, tagFilter:null, auditReport:null, tidy:null, entryTab:null, historyView:null,
     undo:null, undoDone:null, tf:null, tfUntil:0, tfNow:0, aprOpen:false, aprReq:'', aprPass:'', aprCode:'', aprResult:'', aprErr:'', aprBusy:false, aprWaiting:[],
     sealTarget:null, sealTyped:'',
     grant:{from:'global',to:'',caps:{list:true,read:true,reveal:false,notes:false},expiry:'30',reason:'',code:''},
@@ -174,6 +174,7 @@ class Component extends DCLogic {
         if(items.length){ e.preventDefault(); const i=items.indexOf(document.activeElement); items[e.key==='Home'?0:e.key==='End'?items.length-1:e.key==='ArrowDown'?(i+1)%items.length:(i<=0?items.length-1:i-1)].focus(); }
         return; }
       if(e.key==='Tab'&&(this.state.dialog||this.state.overlay)){this.trapTab(e);return;} // B5-2: keep Tab cycling inside the open modal
+      if(isSettingsChord(e)){ e.preventDefault(); this.settingsShortcut(); return; } // Cmd-, opens Settings, also from a text field (like Cmd-L)
       if(typing)return;
       if(this.state.dialog||this.state.overlay)return; // B3-1: block bare shortcuts while a dialog/overlay is open — only Escape (above) is live
       const bare=!e.metaKey&&!e.ctrlKey&&!e.altKey&&this.state.singleKeys!==false; // WCAG 2.1.4: single-key shortcuts can be turned off (Settings → Appearance, both modes)
@@ -224,7 +225,15 @@ class Component extends DCLogic {
     if(!wasOpen&&isOpen){ this._preFocusEl=document.activeElement; setTimeout(()=>this.focusModalFirst(),30); }
     else if(wasOpen&&!isOpen){ const el=this._preFocusEl; this._preFocusEl=null; if(el&&document.contains(el)&&el.focus)el.focus(); }
   }
-  focusModalFirst(){ const panel=document.querySelector('.cm-modal-panel'); if(!panel)return; const f=panel.querySelector('input,button,select,textarea,[tabindex]'); if(f){ f.focus(); f.setAttribute('data-focus-settled','true'); } }
+  /** The move into a newly opened dialog runs 30 ms after it opens.  If the keyboard is already on a control inside the panel (a fast typist, a paste,
+      a password manager, a test) the user got there first: leave it, or the late move pulls focus back to the first field and the next keystrokes land
+      in the wrong one (register row T24: a restore's folder text appended to the archive field).  `data-focus-settled` then marks where focus is. */
+  focusModalFirst(){
+    const panel=document.querySelector('.cm-modal-panel'); if(!panel)return;
+    const a=document.activeElement;
+    if(a&&a!==panel&&panel.contains(a)&&a.matches('input,button,select,textarea,[tabindex]')){ a.setAttribute('data-focus-settled','true'); return; }
+    const f=panel.querySelector('input,button,select,textarea,[tabindex]'); if(f){ f.focus(); f.setAttribute('data-focus-settled','true'); }
+  }
   trapTab(e){
     const panel=document.querySelector('.cm-modal-panel'); if(!panel)return;
     const f=[...panel.querySelectorAll('input,button,select,textarea,a[href],[tabindex]')].filter(el=>!el.disabled&&el.offsetParent!==null);

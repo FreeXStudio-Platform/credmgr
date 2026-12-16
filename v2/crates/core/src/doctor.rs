@@ -278,7 +278,7 @@ pub fn jwt_expiry(value: &str) -> Option<i64> {
 #[must_use]
 pub fn is_otpauth_uri(value: &str) -> bool {
     let t = value.trim_start();
-    t.len() >= 10 && t[..10].eq_ignore_ascii_case("otpauth://")
+    t.len() >= 10 && t.as_bytes()[..10].eq_ignore_ascii_case(b"otpauth://")
 }
 
 /// Whether a key is a live one or a test one, by the prefix its issuer gives it.

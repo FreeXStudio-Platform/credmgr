@@ -162,6 +162,13 @@ pub struct RegistryDocument {
     /// verify is never carried).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_wraps: Option<Vec<String>>,
+    /// P-12 (ADR-048 amendment, 2026-11-30): the highest entry ref this vault has ever handed out, inside the
+    /// signed registry. A ref is never reused, but a removed, sealed or merged entry leaves the live manifests,
+    /// so the highest live ref alone let a restart hand a removed entry's ref out again. `None` in a registry
+    /// written before the amendment; the first load then also reads the removed-entry archives, and the next
+    /// write records the mark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ref_high_water: Option<u32>,
 }
 
 impl RegistryDocument {
@@ -175,6 +182,7 @@ impl RegistryDocument {
             sealed: HashMap::new(),
             presence_keys: None,
             device_wraps: None,
+            ref_high_water: None,
         }
     }
 

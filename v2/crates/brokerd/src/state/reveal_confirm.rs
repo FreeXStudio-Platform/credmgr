@@ -5,7 +5,6 @@
 
 use secrecy::{ExposeSecret, SecretBox};
 
-use credmgr_core::inference::Sensitivity;
 use credmgr_core::registry::GLOBAL_ID;
 use credmgr_core::reveal_confirm::{self, Confirmation, Need, RevealConfirm};
 
@@ -65,11 +64,6 @@ impl BrokerState {
             }
         }
         ok
-    }
-
-    /// What showing a value of `sensitivity` needs right now.
-    pub fn reveal_need(&self, sensitivity: Sensitivity) -> Need {
-        self.reveal_confirm_policy().need(sensitivity)
     }
 
     pub(super) fn clear_reveal_confirmations(&self) {

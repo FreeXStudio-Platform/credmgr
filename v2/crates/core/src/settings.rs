@@ -637,14 +637,18 @@ pub fn kb_markdown() -> String {
 
     o.push_str("## 1. Connect\n\n");
     o.push_str("- **Local agents (Claude Code, Cursor, Codex, Gemini CLI, Claude Desktop):** the MCP server runs over stdio. Print the config to paste with `credmgr mcp --print-config`, or let CredMgr add itself with `credmgr agent connect <client>`.\n");
-    o.push_str("- **Your scope:** an agent is scoped by its working folder. Start it inside a folder bound to a project; `credmgr_whoami` tells you the node you reach.\n");
+    o.push_str("- **Your scope:** an agent is scoped by its agent token: the owner connects a project with `credmgr agent connect <client> --project <node>`, and the client runs `credmgr mcp --agent <id>`. Without a token, an agent started inside a folder bound to a project gets that project (a fallback that warns `folder_scope_deprecated`). `credmgr_whoami` tells you the node you reach.\n");
     o.push_str("- **The vault must be unlocked by the owner** (the app, Touch ID, or `credmgr unlock`). An agent never unlocks it.\n");
     o.push_str("- **Cloud assistants (claude.ai, ChatGPT):** not connected in this version. The planned design keeps values on the Mac and lets a remote assistant use credentials without receiving them (`docs/26` Phase 5).\n\n");
 
     o.push_str("## 2. Where data lives\n\n");
     o.push_str("| What | macOS | Linux | Windows |\n|---|---|---|---|\n");
     o.push_str("| Vault (encrypted entries, signed registry, audit log) | `~/Library/Application Support/credmgr` | `$XDG_DATA_HOME/credmgr` (`~/.local/share/credmgr`) | `%APPDATA%\\credmgr` |\n");
-    o.push_str("| State (broker socket, counters) | `~/Library/Application Support/credmgr-state` | `$XDG_STATE_HOME/credmgr` | `%LOCALAPPDATA%\\credmgr\\state` |\n");
+    o.push_str("| State (counters, device key, bind records) | `~/Library/Application Support/credmgr-state` | `$XDG_STATE_HOME/credmgr` | `%LOCALAPPDATA%\\credmgr\\state` |\n");
+    // The broker socket is inside the vault folder, not the state folder (`docs/28 §2.5`). The path is
+    // `<vault>/run/broker.sock`; `credmgr-store`'s `the_socket_is_where_the_shared_constants_say_and_the_kb_says_so_too` holds
+    // this line to `credmgr_paths::{RUN_DIR_NAME, BROKER_SOCKET_NAME}`.
+    o.push_str("| Broker socket | `<vault>/run/broker.sock` | `<vault>/run/broker.sock` | not built (named pipe, planned) |\n");
     o.push_str("| Settings | inside the signed registry: `global.policy.appPrefs`, `global.policy.revealConfirm`, `<node>.policy` | same | same |\n\n");
     o.push_str("`CREDMGR_VAULT_DIR` and `CREDMGR_STATE_DIR` override both. Values are encrypted per project; names and settings are signed so a changed file is refused.\n\n");
 
@@ -712,7 +716,7 @@ pub fn kb_markdown() -> String {
             .iter()
             .skip_while(|x| x.id != d.id)
             .nth(1)
-            .map_or(true, |n| n.group != group)
+            .is_none_or(|n| n.group != group)
         {
             o.push('\n');
         }

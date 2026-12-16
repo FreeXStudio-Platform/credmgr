@@ -31,7 +31,8 @@
    * options: { passphrase, gateCode, gate: boolean (a second factor is enrolled), locked: boolean, initialized: boolean,
    *            unreachable: boolean (every broker call fails with broker_unreachable),
    *            touchId: boolean (presence is attested: totp_seed answers the seed),
-   *            presenceKey: boolean (a presence key is enrolled: approving an agent's request from a login needs a proof, ADR-173) }
+   *            presenceKey: boolean (a presence key is enrolled: approving an agent's request from a login needs a proof, ADR-173),
+   *            sessionLock: object, lastLock: object (X09: vault.status's sessionLock and lastLock as the broker sends them) }
    */
   B.reset = function (options) {
     var o = options || {};
@@ -59,6 +60,10 @@
       touchId: !!o.touchId, // Touch ID is set up and the prompt is approved: totp_seed answers the seed (ADR-098); otherwise presence_required
       locked: o.locked !== false,
       authenticated: o.locked === false,
+      // X09 (docs/32 §4.5-4.6): vault.status sessionLock (what the broker observes of sleep, screen lock and user switch; the
+      // helper on a Mac by default, `broker.reset({ sessionLock: {...} })` for another state) and lastLock (null until a lock).
+      sessionLock: o.sessionLock || { state: "active", mechanism: "credmgr-session-watch", missing: [], reason: null, restarts: 0 },
+      lastLock: o.lastLock || null,
       pendingLogin: false,
       auditSeq: 0,
       audit: [],

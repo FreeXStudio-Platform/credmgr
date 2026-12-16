@@ -140,6 +140,9 @@ fn read_lines(path: &Path) -> Result<Vec<String>> {
     Ok(text.lines().map(|l| l.to_string()).collect())
 }
 
+/// Serialises [`append`] within the process (ADR-175).
+static APPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Append one record to `audit/<year_month>.log`, chaining it to the
 /// current last line, then update and re-sign the `.tip` sidecar.
 pub fn append(
@@ -149,6 +152,14 @@ pub fn append(
     event: NewEvent,
     now: i64,
 ) -> Result<AuditRecord> {
+    // One append at a time in this process. The broker serves every connection on its own thread and an append
+    // is read-modify-write (log, then tip): two at once both chained to the same last line, one record was lost
+    // and the tip was signed over the lost one, so `verify` failed for good (found 2026-11-27, ADR-175). A
+    // poisoned lock is taken anyway: the guard protects no data of its own, only the ordering of file writes.
+    // Across processes the vault lock (`flock`, ADR-076) already keeps a second broker out of the vault.
+    let _serial = APPEND_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = paths.audit_log(year_month);
     let mut lines = read_lines(&path)?;
 
@@ -483,6 +494,42 @@ mod tests {
             )
             .unwrap();
         }
+        verify(&paths, &rk, "2026-08").unwrap();
+    }
+
+    /// The 2026-11-27 press found a live vault whose tip named a line the log no longer held: the broker serves
+    /// each connection on its own thread, and two appends that read the same last line both wrote "line N", so
+    /// one record was lost and the tip was left signed over the lost one - `verify` failed from then on.
+    #[test]
+    fn concurrent_appends_keep_every_record_and_a_verifying_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = std::sync::Arc::new(VaultPaths::new(dir.path().to_path_buf()));
+        let rk = [5u8; 32];
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let paths = std::sync::Arc::clone(&paths);
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        append(
+                            &paths,
+                            &rk,
+                            "2026-08",
+                            ev("vault.status"),
+                            1_700_000_000 + t * 100 + i,
+                        )
+                        .unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(
+            read_lines(&paths.audit_log("2026-08")).unwrap().len(),
+            200,
+            "no record may be lost"
+        );
         verify(&paths, &rk, "2026-08").unwrap();
     }
 

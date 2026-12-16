@@ -235,13 +235,6 @@ pub fn ensure_key() -> Result<String, BridgeError> {
     Ok(public.to_string())
 }
 
-/// Forget the device-local key file (the vault's enrolment is removed with `presence.unenrol`).
-pub fn forget_key() {
-    if let Some(state) = state_dir() {
-        let _ = std::fs::remove_file(key_path(&state));
-    }
-}
-
 /// ADR-148 §P2-4: sign a possession challenge with this Mac's key and return `params` with `possession` added.
 pub fn attach_possession(challenge: &Value, params: &Value) -> Result<Value, BridgeError> {
     let mut out = attach_proof(challenge, params)?;

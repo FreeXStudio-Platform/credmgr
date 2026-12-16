@@ -19,13 +19,13 @@ use std::time::Instant;
 use secrecy::{ExposeSecret, SecretBox};
 use serde_json::{json, Value};
 
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
 use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, GLOBAL_ID};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
 
 const NOW: i64 = 1_800_000_000;
@@ -93,12 +93,8 @@ fn created_vault() -> Fixture {
     }
 }
 
-fn peer(cwd: Option<&str>) -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: cwd.map(str::to_string),
-    }
+fn peer(cwd: Option<&str>) -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), cwd)
 }
 
 /// One request through the full server path (scope → dispatch → audit record).

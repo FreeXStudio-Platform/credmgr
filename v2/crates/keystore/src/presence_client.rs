@@ -14,14 +14,16 @@ use std::path::{Path, PathBuf};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use credmgr_paths::StatePaths;
 use serde_json::{json, Value};
 
+use crate::device::{BackendId, DeviceKey, KeyHandle, KeyPurpose};
 use crate::error::{KeystoreError, Result};
-use crate::secure_enclave::{Enrolled, Helper, PresenceKeyFile, Purpose};
+use crate::secure_enclave::{Enrolled, PresenceKeyFile};
 
 /// `<state>/se/presence.key.json`.
 pub fn key_path(state_dir: &Path) -> PathBuf {
-    state_dir.join("se").join("presence.key.json")
+    StatePaths::new(state_dir.to_path_buf()).presence_key()
 }
 
 /// The device-local presence key, if one was created on this Mac.
@@ -39,11 +41,18 @@ pub fn load_key(state_dir: &Path) -> Result<Option<PresenceKeyFile>> {
 /// Create this Mac's presence key in the Secure Enclave and remember its blob. Never prompts. Replaces
 /// nothing: an existing key file is returned unchanged (re-enrolling a *new* key means deleting the old
 /// one deliberately).
-pub fn create_key(helper: &Helper, state_dir: &Path) -> Result<PresenceKeyFile> {
+///
+/// The key file's layout is the Secure Enclave's (`v`, `blob`, `public`) and is pinned by the desktop shell's
+/// drift guard, so it records no backend: a key file is read back as a Secure Enclave handle.
+pub fn create_key(device: &dyn DeviceKey, state_dir: &Path) -> Result<PresenceKeyFile> {
     if let Some(existing) = load_key(state_dir)? {
         return Ok(existing);
     }
-    let enrolled: Enrolled = helper.enroll(Purpose::Presence)?;
+    let made = device.enrol(KeyPurpose::Presence)?;
+    let enrolled = Enrolled {
+        blob: made.handle.blob,
+        public: made.public.0.to_vec(),
+    };
     let file = PresenceKeyFile::new(&enrolled);
     let path = key_path(state_dir);
     if let Some(dir) = path.parent() {
@@ -116,15 +125,33 @@ impl Challenge {
     }
 }
 
+/// Sign `challenge` with this Mac's presence key (prompts).
+fn sign_challenge(
+    device: &dyn DeviceKey,
+    state_dir: &Path,
+    challenge: &Challenge,
+) -> Result<[u8; 64]> {
+    let key = load_key(state_dir)?.ok_or(KeystoreError::PresenceUnavailable)?;
+    let digest =
+        <[u8; 32]>::try_from(challenge.digest.as_slice()).map_err(|_| KeystoreError::Helper {
+            code: "failed".into(),
+            detail: "the broker's challenge was malformed".into(),
+        })?;
+    let handle = KeyHandle {
+        backend: BackendId::MacosSecureEnclave,
+        blob: key.blob()?,
+    };
+    Ok(device.sign(&handle, &digest, &challenge.reason)?)
+}
+
 /// Sign a challenge with this Mac's presence key (prompts) and return `params` with `presence` added.
 pub fn attach_proof(
-    helper: &Helper,
+    device: &dyn DeviceKey,
     state_dir: &Path,
     challenge: &Challenge,
     params: &Value,
 ) -> Result<Value> {
-    let key = load_key(state_dir)?.ok_or(KeystoreError::PresenceUnavailable)?;
-    let signature = helper.sign(&key.blob()?, &challenge.digest, &challenge.reason)?;
+    let signature = sign_challenge(device, state_dir, challenge)?;
     let mut out = params.clone();
     if !out.is_object() {
         out = json!({});
@@ -137,13 +164,12 @@ pub fn attach_proof(
 /// Mac's presence key (prompts) and return `params` with `possession` added — what `presence.enrol` needs to
 /// believe the key being enrolled is held here.
 pub fn attach_possession(
-    helper: &Helper,
+    device: &dyn DeviceKey,
     state_dir: &Path,
     challenge: &Challenge,
     params: &Value,
 ) -> Result<Value> {
-    let key = load_key(state_dir)?.ok_or(KeystoreError::PresenceUnavailable)?;
-    let signature = helper.sign(&key.blob()?, &challenge.digest, &challenge.reason)?;
+    let signature = sign_challenge(device, state_dir, challenge)?;
     let mut out = params.clone();
     if !out.is_object() {
         out = json!({});
@@ -160,7 +186,7 @@ pub fn attach_possession(
 ///
 /// The error type is the caller's own; `needs_presence` says whether an error means "send a proof".
 pub fn prove<E>(
-    helper: &Helper,
+    device: &dyn DeviceKey,
     state_dir: &Path,
     op: &str,
     params: Value,
@@ -178,7 +204,7 @@ pub fn prove<E>(
                 })
             })?;
             let proved =
-                attach_proof(helper, state_dir, &challenge, &params).map_err(&from_keystore)?;
+                attach_proof(device, state_dir, &challenge, &params).map_err(&from_keystore)?;
             ask(op, proved)
         }
         other => other,
@@ -188,10 +214,14 @@ pub fn prove<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secure_enclave::{Helper, SecureEnclaveDeviceKey};
 
     #[test]
     fn a_key_file_is_created_once_and_loaded_back() {
-        let Some(helper) = test_helper() else { return };
+        let Some(helper) = test_helper() else {
+            skipped_hardware("no Secure Enclave test helper");
+            return;
+        };
         let dir = tempfile::tempdir().unwrap();
         assert!(load_key(dir.path()).unwrap().is_none());
         let first = create_key(&helper, dir.path()).unwrap();
@@ -212,7 +242,10 @@ mod tests {
 
     #[test]
     fn prove_asks_once_when_no_proof_is_needed_and_signs_when_it_is() {
-        let Some(helper) = test_helper() else { return };
+        let Some(helper) = test_helper() else {
+            skipped_hardware("no Secure Enclave test helper");
+            return;
+        };
         let dir = tempfile::tempdir().unwrap();
         let key = create_key(&helper, dir.path()).unwrap();
         // A fake broker: the op wants presence until params.presence is present.
@@ -253,13 +286,22 @@ mod tests {
         assert_eq!(calls, vec!["x.op", "presence.challenge", "x.op"]);
     }
 
-    fn test_helper() -> Option<Helper> {
+    /// S26: a skip about hardware a CI box cannot have (a real Secure Enclave) stays a skip even under
+    /// `CREDMGR_STRICT_SKIPS=1`, but always prints a line CI can grep for.
+    fn skipped_hardware(what: &str) {
+        eprintln!("SKIPPED(hardware): {what}");
+    }
+
+    fn test_helper() -> Option<SecureEnclaveDeviceKey> {
         if !cfg!(target_os = "macos") {
             return None;
         }
         let guess =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/native/credmgr-presence-test");
         let h = Helper::at(guess.is_file().then_some(guess)?);
-        h.probe().ok()?.secure_enclave.then_some(h)
+        h.probe()
+            .ok()?
+            .secure_enclave
+            .then_some(SecureEnclaveDeviceKey::new(h))
     }
 }

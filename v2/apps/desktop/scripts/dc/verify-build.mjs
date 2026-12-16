@@ -66,6 +66,17 @@ const URL_ALLOWLIST = [
   /^http:\/\/www\.w3\.org\/(?:2000\/svg|1999\/xlink|1998\/Math\/MathML|XML\/1998\/namespace)$/,
   /^https:\/\/react\.dev\/errors\/?$/,
 ];
+// The bundled fonts' licence texts are shown verbatim in About (src/design/logic/font-licences.js) and name their projects' addresses.
+// Those, and only those, are allowed: the list is read from the licence files themselves, so it cannot hold anything the licences do not.
+const FONT_LICENCE_URLS = new Set();
+{
+  const fdir = resolve(new URL("../../third_party/fonts", import.meta.url).pathname);
+  if (existsSync(fdir)) {
+    for (const n of readdirSync(fdir).filter((x) => /^OFL-.*\.txt$/.test(x))) {
+      for (const m of readFileSync(join(fdir, n), "utf8").matchAll(/https?:\/\/[^\s"'`)\\<>]+/g)) FONT_LICENCE_URLS.add(m[0].replace(/[.,;]+$/, ""));
+    }
+  }
+}
 const usedDemo = new Set();
 const JS_BANS = [
   [/\bnew\s+Function\s*\(/, "new Function("],
@@ -91,6 +102,7 @@ for (const f of jsFiles) {
   for (const m of text.matchAll(/https?:\/\/[^\s"'`)\\<>]+/g)) {
     const u = m[0];
     if (URL_ALLOWLIST.some((re) => re.test(u))) continue;
+    if (FONT_LICENCE_URLS.has(u.replace(/[.,;]+$/, ""))) continue; // a licence text's own address
     const demo = DEMO_URL_STRINGS.find((s) => u === s);
     if (demo) {
       usedDemo.add(demo);

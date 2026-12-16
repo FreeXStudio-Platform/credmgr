@@ -44,7 +44,7 @@ Assets: `assets/tokens.json` (from Atlas brand.css+scale.css), `assets/ah-mark.s
 - **Wave 0 (me, Opus):** `models.py` + `assets/ah-mark.svg` + `assets/tokens.json` (from Atlas) + this plan. The integration backbone.
 - **Wave 1 (parallel Sonnet builders — leaf modules, no cross-deps):**
   - **B1:** `schemas/*.json` (4) + `classification.py` + `doc_manifest.py` + their tests.
-  - **B2:** `leak_gate.py` (9 gates incl. Gate 9 shingle-overlap; credential/token pattern dialect originally from a since-retired internal rule set, + implementation-internal net) + tests that PROVE blocking.
+  - **B2:** `leak_gate.py` (9 gates incl. Gate 9 shingle-overlap; credential/token pattern dialect (originally from a since-retired internal rule set) + implementation-internal net) + tests that PROVE blocking.
   - **B3:** `visual.py` + `assets/glyphs.py` + arc-length motion + collision validator + reduced-motion + 2 example specs + tests.
   - **B4:** `tokens.py` (build_css from assets/tokens.json) + `components.py` (incl. eye `logo_svg` + `verified_stamp` + `theme_toggle`) + `fetch_public_fact.py` + `hash_gate.py` + tests.
 - **Wave 2 (me, Opus — integration):** `generator.py` + `cli.py` composing Wave-1; wire the gate-before-emit; a real `sample.md` + `sample_spec.json`; then RUN everything, fix integration, get pytest+ruff+mypy green.

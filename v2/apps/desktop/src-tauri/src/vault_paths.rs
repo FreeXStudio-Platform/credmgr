@@ -2,9 +2,10 @@
 //! `crates/store/src/paths.rs`.
 //!
 //! **Why this is copied rather than imported.** ADR-035 puts
-//! `apps/desktop/src-tauri` in its own Cargo workspace on current stable,
-//! precisely so Tauri's edition-2024 dependency tree cannot drag the
-//! security crates off their 1.78 MSRV pin. Taking a path dependency on
+//! `apps/desktop/src-tauri` in its own Cargo workspace, originally so Tauri's
+//! edition-2024 dependency tree could not drag the security crates off their
+//! then 1.78 MSRV pin (ADR-178 has since moved both workspaces to one 1.94.1
+//! pin). Taking a path dependency on
 //! `credmgr-store` to obtain four lines of path arithmetic would pull the
 //! whole crypto tree, and that pin, back across the boundary the ADR drew —
 //! a real coupling bought for a trivial gain.

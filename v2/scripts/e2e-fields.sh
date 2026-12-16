@@ -26,6 +26,13 @@
 # Unix-socket sandbox off. Every passphrase and value is a generated fixture, never a real secret.
 # Exits non-zero if any expectation failed.
 set -u
+# Doc 30 B-1, B-4, B-6 (ADR-184): `credmgr unlock --export` binds the login to this terminal's session leader, and the
+# broker honours it only through shells and the trusted credmgr. Under a CI runner the session leader is the runner's
+# own shell, with the runner (not a shell) in between, so B-6 refuses every request. The journey stands for one person
+# in one terminal, so it runs as its own session where `setsid` exists (Linux). On macOS run it from Terminal.
+if [ -z "${E2E_FIELDS_OWN_SESSION:-}" ] && command -v setsid >/dev/null 2>&1; then
+  E2E_FIELDS_OWN_SESSION=1 exec setsid -w bash "$0" "$@"
+fi
 V2="$(cd "$(dirname "$0")/.." && pwd)"
 BIN=${BIN:-$V2/target/debug}
 case "$BIN" in /*) ;; *) BIN="$V2/$BIN" ;; esac
@@ -45,7 +52,9 @@ DPID=""
 CUR_BIN="$BIN"   # the binaries the running daemon and the CLI calls below belong to
 start() { "$CUR_BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; sleep 2; }
 stop()  { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; [ -n "$DPID" ] && wait "$DPID" 2>/dev/null; DPID=""; }
-login() { local out; out=$(echo "$PW" | "$CUR_BIN/credmgr" unlock 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); LAST_UNLOCK=$out; }
+# Doc 30 §4.4 (2.0.0): `credmgr unlock` prints no login; `--export` prints one bound to this terminal. An older
+# build (LEGACY_BIN) has no --export and still prints its login.
+login() { local out flag=; [ "$CUR_BIN" = "$BIN" ] && flag=--export; out=$(echo "$PW" | "$CUR_BIN/credmgr" unlock $flag 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); LAST_UNLOCK=$out; }
 cm()    { CREDMGR_TOKEN=$TOKEN "$CUR_BIN/credmgr" "$@"; }
 trap 'stop; rm -rf "$E"' EXIT
 
@@ -76,8 +85,8 @@ CUR_BIN="$BIN"
 init_vault d1
 expect "init printed a root recovery code" '[ ${#RC} -gt 20 ]'
 login; expect "unlock with the init passphrase" '[ -n "$TOKEN" ]'
-cm node create fld --parent global --label Fields --workdir "$E/work/fld" >/dev/null 2>&1
-expect "node create" '[ $? -eq 0 ]'
+cm node create fld --parent global --label Fields --workdir "$E/work/fld" >/dev/null 2>&1; NODE_RC=$?
+expect "node create" '[ $NODE_RC -eq 0 ]'
 OUT=$(bulk_text | cm set PROD_DB --node fld --bulk 2>&1); RC1=$?
 expect "set --bulk creates one entry" '[ $RC1 -eq 0 ]'
 expect "set --bulk never prints a value" '! echo "$OUT" | grep -qF -e "$V_PASS" -e "$V_HOST" -e "$V_USER"'

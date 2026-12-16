@@ -1,0 +1,24 @@
+{
+  "nodeId": "orphan",
+  "entries": [
+    {
+      "id": "e_df5edf26eb34",
+      "name": "FX_SEALED",
+      "ref": 1006,
+      "type": "other",
+      "sensitivity": "low",
+      "fieldCount": 1,
+      "sha256": "fffe521d549cc7bc57cb74551f1274d138991cd9ffe5ca4e4a54642a3b41ab83",
+      "modified": 1796357430,
+      "expiresAt": null,
+      "rotatedAt": null
+    }
+  ],
+  "counts": {
+    "entries": 1,
+    "totp": 0
+  },
+  "notesSha256": null,
+  "generation": 1,
+  "hmac": "5d0203226493aa4fc2d86af2f69526f7f6651f4091319e687f90801d1a253801"
+}

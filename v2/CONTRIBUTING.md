@@ -50,9 +50,9 @@ cargo test --workspace     # about 800 tests in 50 binaries; all must pass. Real
 Cloning the repository, or forking it on GitHub, is allowed only to read it or to prepare a
 contribution ([`LICENSE`](LICENSE) §2); a fork may not be run, published or distributed.
 
-Rust via `rustup`, MSRV 1.78 (`v2/rust-toolchain.toml` pins it) for `crates/`; the desktop app in
-`apps/desktop` has its own workspace and pins its own, newer toolchain in
-`apps/desktop/src-tauri/rust-toolchain.toml` (`ADR-035` — two pins, two lockfiles, deliberately).
+Rust via `rustup`, MSRV 1.89 (`rust-version` in `v2/Cargo.toml`) for `crates/`, both workspaces pinned at 1.94.1
+(`v2/rust-toolchain.toml`, ADR-178); the desktop app in `apps/desktop` has its own workspace and its own pin file,
+`apps/desktop/src-tauri/rust-toolchain.toml` (`ADR-035` — two workspaces, two lockfiles, deliberately).
 `credmgr init` creates a real on-disk vault: build `credmgrd`, run it against an empty
 `CREDMGR_VAULT_DIR`, then `credmgr init`; `credmgr unlock` against a running daemon opens that vault
 from disk (ADR-063), so you can drive it end-to-end — `scripts/e2e-journey.sh` does exactly that

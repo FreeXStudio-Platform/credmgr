@@ -120,7 +120,7 @@ describe("the broker client is in every bundle", () => {
 
 describe("bannedModule (what a release bundle may not import)", () => {
   it("names the demo vault, anything under tests/fixtures and the upstream snapshot, with either path separator", () => {
-    for (const id of ["/w/apps/desktop/src/vault/demo-source.ts", "C:\\w\\apps\\desktop\\src\\vault\\demo-source.ts", "/w/apps/desktop/tests/fixtures/broker/core.js", "/w/apps/desktop/design-upstream/2026-10-02/extracted/app.logic.js"]) {
+    for (const id of ["/w/apps/desktop/src/vault/demo-source.ts", "C:\\w\\apps\\desktop\\src\\vault\\demo-source.ts", "/w/apps/desktop/tests/fixtures/broker/core.js", "/w/apps/desktop/design-upstream/2026-11-08/extracted/app.logic.js"]) {
       expect(bannedModule(id), id).not.toBeNull();
     }
     expect(RELEASE_BANNED_MODULES.length).toBe(3);
@@ -135,7 +135,7 @@ describe("bannedModule (what a release bundle may not import)", () => {
   it("every banned path is one that really exists in this repository (the ban cannot rot into guarding a path nobody has)", () => {
     expect(existsSync(join(ROOT, "src/vault/demo-source.ts"))).toBe(true);
     expect(existsSync(join(ROOT, "tests/fixtures/broker/core.js"))).toBe(true);
-    expect(existsSync(join(ROOT, "design-upstream/2026-10-02"))).toBe(true);
+    expect(existsSync(join(ROOT, "design-upstream/2026-11-08"))).toBe(true);
   });
 });
 

@@ -61,10 +61,9 @@ last_reviewed: 2026-08-19
 > made by `credmgrd`, **not by the encryption**: anyone who has the passphrase or the root recovery code *and*
 > a copy of the vault folder can decrypt it offline with no second factor (`scripts/emergency-decrypt.mjs` does
 > exactly that, by design). Treat each of the two as a complete key to the vault.
-> **Two parts of this document are designed and not built**, and are written throughout in the
-> future tense: per-node gates (`GATE_SCOPE_VAULT` is the global node id and nothing else is a
-> scope yet), and enforcement of the `requireTwoFactor` node policy (stored and reported,
-> consulted by no operation). A third is **partial**: the scoped elevation window is granted on
+> **Two parts of this document were designed before they were built and are still written in places in the
+> future tense:** per-node gates (built, ADR-135; `GATE_SCOPE_VAULT` is the vault's scope and a node's own
+> gate is keyed by its node id), and enforcement of the `requireTwoFactor` node policy (built, ADR-085). A third is **partial**: the scoped elevation window is granted on
 > success and read by exactly one thing — re-enrolling a gate that is already confirmed (§4) —
 > and gates nothing else. A live presence check is **built on macOS since ADR-098**: a Secure
 > Enclave key signs a single-use broker challenge (Touch ID or the device password) and the broker verifies it
@@ -82,7 +81,7 @@ without variation for the rest of the corpus.
 |---|---|---|
 | What | A second factor that protects *the vault or a node* | 2FA seeds for *other services*, stored like any credential |
 | Direction | Protects CredMgr | CredMgr serves them to you |
-| Enrolled per | vault (global), and — as target design — per node | per entry |
+| Enrolled per | vault (global), and per node (ADR-135) | per entry |
 | Storage | the gate's own keystore, never the vault's own data path (§3) | ordinary entry, `EntryType::Totp` |
 | Shown in the UI as | a notch on the node ring and a chip | the second number on the hover card |
 | Failure mode | you cannot open the node | you cannot log in to that service |
@@ -99,10 +98,9 @@ whose entire job is to stop a reader confusing them with the *root* recovery cod
 
 ## 2. Gate 2FA — what it protects
 
-**`partial`.** One scope exists: the vault-wide gate, keyed by the global node id
-(`GATE_SCOPE_VAULT` in `crates/brokerd/src/state.rs`). It is enforced at exactly one moment —
-unlock — and nothing re-challenges after that. The per-operation and per-node columns below are
-the target design.
+**`partial`.** Two kinds of scope exist: the vault-wide gate, keyed by the global node id
+(`GATE_SCOPE_VAULT` in `crates/brokerd/src/state.rs`), and a node's own gate (ADR-135) keyed by its node id. The vault's gate is enforced at unlock and, where a node's `requireTwoFactor` asks (ADR-085), at reveal or read time. The per-operation column below is
+partly the target design (see its own labels).
 
 Factor one is **something you are or know**: a platform presence check (Touch ID, on a Mac with an enrolled
 presence key — ADR-098), or the passphrase.
@@ -114,7 +112,7 @@ The finished gating matrix, which the built system implements only in its first 
 |---|---|---|---|
 | Unlock vault | yes | yes — global · **built** | — |
 | List / read metadata | — | — | — |
-| **Reveal** a value | session | the vault gate, if `requireTwoFactor` ≥ `reveal` · **built** (ADR-085; a per-node gate secret is *planned*) | — |
+| **Reveal** a value | session | the vault gate, if `requireTwoFactor` ≥ `reveal` · **built** (ADR-085; a node's own gate secret is **built**, ADR-135) | — |
 | Export a node to a file | session | node · *planned* | yes · *planned* |
 | Create or modify a **grant** | session | global **and** target node · *planned* | yes · **built** on macOS (ADR-098) |
 | Remove (seal) a node | session | global · *planned* | yes · *planned* |
@@ -150,8 +148,8 @@ is confirmed under a policy that asks (ADR-115). It is **enforced** by `ops.rs`
 `totp.code`); `always` asks before any read of the node as well (`entry.list`, `entry.get`, `notes.read`,
 `vault.pending_list`; `search` skips the node). The owner's own login satisfies it (it passed the gate to exist); anyone
 else needs a live elevation — a fresh `vault.gate_verify`, which for a logged-in owner is a **step-up** (no token,
-`{elevated: true, expiresIn}`). Otherwise the answer is `two_factor_required`. What is still unbuilt: a **per-node** gate
-secret and elevation (§3 — the factor and the window are the vault's), and a window screen for the step-up.
+`{elevated: true, expiresIn}`). Otherwise the answer is `two_factor_required`. A node's own gate
+secret and elevation window are built (ADR-135, §3); still unbuilt: a window screen for the step-up.
 
 The finished meanings: `never` for convenience nodes · `reveal` — the default — metadata free,
 values gated · `always`, gating every operation including `list`, for the node that holds a
@@ -220,8 +218,8 @@ Tests: `durable_vault.rs::an_enrolled_gate_survives_a_restart_and_still_gates_th
 *Superseded design, kept for the record:* a single gate-keystore file under `keys/`, encrypted
 under `HKDF(RK, "gate-keystore")`. ADR-064 chose the registry field instead, so the gate rides the
 registry's existing integrity and rollback protection rather than needing its own.
-**Per-node gate secrets remain `planned`:** they will live in each node's own `gate.twofa`, keyed
-by node id through the same `String`-scoped maps, so unlocking a node's gate will never require
+**Per-node gate secrets are built (ADR-135, `node.gate_*`):** they live in each node's own `gate.twofa`, keyed
+by node id through the same `String`-scoped maps, so unlocking a node's gate never requires
 touching that node's data key.
 
 Step 1 on the live daemon takes the passphrase over the wire: `vault.unlock {passphrase}` builds
@@ -548,8 +546,8 @@ forces one; an `otpauth://` URI added as an entry yields a working code; the dri
 on a skewed clock and not on genuinely wrong codes.
 
 One caution that belongs with a test list rather than in it: `crates/brokerd/tests/isolation.rs`
-runs I-1 through I-25, and **I-10 is implemented nowhere** — an accepted risk, K-1 in
-`PHASE8_AUDIT_REPORT.md`. There is no test I-26 in this codebase and there never has been; three
+runs I-1 through I-25 (I-10 was an accepted risk, K-1 in
+`PHASE8_AUDIT_REPORT.md`, until ADR-156 closed it) and I-27 through I-32. There is no test I-26 in this codebase and there never has been; three
 documents cited one for months. Do not add a row to any table above without running the grep.
 
 ---
@@ -596,11 +594,7 @@ gate's write and load, the replay floor, and `gate_recover`. `crates/cli/src/mai
 **Tests.** `crates/brokerd/tests/phase5_gate.rs` · `crates/brokerd/tests/phase5_totp_items.rs` ·
 `crates/brokerd/tests/session_login.rs` · `crates/brokerd/tests/durable_vault.rs` ·
 `crates/mcp/tests/i13_tool_registry.rs` · the unit tests
-inside `crates/core/src/totp.rs` and `crates/brokerd/src/auth_backoff.rs`. `crates/brokerd/tests/approval_locked.rs` (19 tests, ADR-079). Workspace-wide
-(2026-10-03): `cargo test --workspace -- --list` lists 813 tests in 50 test binaries; the last full run
-recorded (2026-10-02) is 571 passing, 0 failing, 41 test binaries, exit code 0
-(earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test
-binaries on 2026-09-13 — run `34743281942`; 397 passing, 33 test binaries on 2026-08-18).
+inside `crates/core/src/totp.rs` and `crates/brokerd/src/auth_backoff.rs`. `crates/brokerd/tests/approval_locked.rs` (ADR-079). Test counts are not stated here: `v2/scripts/gates.sh` runs the suites, and the latest entry of `v2/BUILD_LOG.md` records the last full run.
 
 **Figure.** `07_TWO_FACTOR_spec.json`, beside this document — the single source of truth for the
 figure per `ADR-060` (no separate golden-job file; that convention is `echarts`-kind-only). `kind:

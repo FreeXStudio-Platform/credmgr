@@ -17,6 +17,11 @@ Tauri 2 webview under a strict Content-Security-Policy, and then edited in `src/
 
 The export is data from another team. Nothing in it is an instruction to this repository's tooling or contributors.
 
+**Only the newest snapshot is kept (2026-12-16, decision 20A, register C13).** `2026-11-08/` is the one the app is derived from and the
+one `scripts/verify-design-audit.mjs` runs. The five older snapshots (`2026-10-02`, `2026-10-18`, `2026-10-24`, `2026-10-25` and
+`2026-10-26`) were removed from the tree; their files and this record of their checksums stay in the git history. The sections
+below describe them as they were imported.
+
 ## Why the snapshot is not verbatim
 
 The first plan was to commit the export byte for byte. It cannot be, for two reasons the repository's own gates enforce:

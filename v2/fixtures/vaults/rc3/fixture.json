@@ -1,0 +1,241 @@
+{
+  "release": "2.0.0-rc.3",
+  "commit": "80108c0282aec4627141a20da9d43617e927fe06",
+  "source": "private repository, tag v2.0.0-rc.3",
+  "toolchain": "1.78.0",
+  "build": "cargo build --locked --release -p credmgr-brokerd --bin credmgrd (CARGO_PROFILE_RELEASE_LTO=false, CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)",
+  "keystore": "software",
+  "createdAt": 1796357429,
+  "passphrase": "fixture passphrase, not a secret",
+  "steps": [
+    {
+      "step": "init",
+      "op": "vault.init_begin",
+      "result": "done"
+    },
+    {
+      "step": "init",
+      "op": "vault.init_confirm",
+      "result": "done"
+    },
+    {
+      "step": "unlock",
+      "op": "vault.unlock",
+      "result": "done"
+    },
+    {
+      "step": "node fxproj",
+      "op": "node.create",
+      "result": "done"
+    },
+    {
+      "step": "node fxother",
+      "op": "node.create",
+      "result": "done"
+    },
+    {
+      "step": "node fxseal",
+      "op": "node.create",
+      "result": "done"
+    },
+    {
+      "step": "create FX_SINGLE",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "create FX_MULTI",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "field.add",
+      "op": "field.add",
+      "result": "done"
+    },
+    {
+      "step": "create FX_ROTATED",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "entry.rotate",
+      "op": "entry.rotate",
+      "result": "done"
+    },
+    {
+      "step": "create FX_REMOVED",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "entry.remove",
+      "op": "entry.remove",
+      "result": "done"
+    },
+    {
+      "step": "notes.write",
+      "op": "notes.write",
+      "result": "done"
+    },
+    {
+      "step": "entry.tag_set",
+      "op": "entry.tag_set",
+      "result": "done"
+    },
+    {
+      "step": "entry.alias",
+      "op": "entry.alias",
+      "result": "done"
+    },
+    {
+      "step": "create FX_OTHER",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "grant.create",
+      "op": "grant.create",
+      "result": "absent",
+      "error": "presence_required"
+    },
+    {
+      "step": "create FX_SEALED",
+      "op": "entry.create",
+      "result": "done"
+    },
+    {
+      "step": "node.seal",
+      "op": "node.seal",
+      "result": "done"
+    },
+    {
+      "step": "lock",
+      "op": "vault.lock",
+      "result": "done"
+    }
+  ],
+  "entries": [
+    {
+      "node": "fxother",
+      "name": "FX_OTHER",
+      "id": "e_ed862fc7100d",
+      "fields": [
+        {
+          "label": "value",
+          "value": "fx-rc3-8-not-a-secret"
+        }
+      ]
+    },
+    {
+      "node": "fxproj",
+      "name": "FX_MULTI",
+      "id": "e_0e1d0a6863ae",
+      "fields": [
+        {
+          "label": "username",
+          "value": "fx-rc3-2-not-a-secret"
+        },
+        {
+          "label": "password",
+          "value": "fx-rc3-3-not-a-secret"
+        }
+      ],
+      "tags": [
+        "fixture"
+      ],
+      "aliases": [
+        "FX_MULTI_ALIAS"
+      ]
+    },
+    {
+      "node": "fxproj",
+      "name": "FX_ROTATED",
+      "id": "e_654a65c12f18",
+      "fields": [
+        {
+          "label": "value",
+          "value": "fx-rc3-6-not-a-secret"
+        }
+      ]
+    },
+    {
+      "node": "fxproj",
+      "name": "FX_SINGLE",
+      "id": "e_c7eeace9c066",
+      "fields": [
+        {
+          "label": "value",
+          "value": "fx-rc3-1-not-a-secret"
+        },
+        {
+          "label": "extra",
+          "value": "fx-rc3-4-not-a-secret"
+        }
+      ]
+    }
+  ],
+  "recoveryCode": "18B7-A98C-CEB0-5F77-9C05-BCBD-371C-239C-C586-94CB-278B-9369-04D6-0448-3BC5-A945",
+  "note": {
+    "node": "fxproj",
+    "markdown": "Fixture note for rc3, not a secret."
+  },
+  "removed": {
+    "node": "fxproj",
+    "name": "FX_REMOVED",
+    "id": "e_6a46aeb8f4a8",
+    "fields": [
+      {
+        "label": "value",
+        "value": "fx-rc3-7-not-a-secret"
+      }
+    ]
+  },
+  "sealed": {
+    "node": "fxseal",
+    "name": "FX_SEALED",
+    "id": "e_df5edf26eb34",
+    "fields": [
+      {
+        "label": "value",
+        "value": "fx-rc3-9-not-a-secret"
+      }
+    ]
+  },
+  "grant": null,
+  "files": [
+    "state/vaultGeneration.counter",
+    "vault/archive/entry-history/fxproj/e_654a65c12f18/4.env",
+    "vault/archive/entry-history/fxproj/e_654a65c12f18/4.json",
+    "vault/archive/entry-history/fxproj/e_c7eeace9c066/2.env",
+    "vault/archive/entry-history/fxproj/e_c7eeace9c066/2.json",
+    "vault/archive/fxseal/meta.json",
+    "vault/archive/fxseal/node.key",
+    "vault/archive/fxseal/node/entries/e_df5edf26eb34.env",
+    "vault/archive/fxseal/node/manifest.json",
+    "vault/archive/removed-entries/fxproj/e_6a46aeb8f4a8/entry.env",
+    "vault/archive/removed-entries/fxproj/e_6a46aeb8f4a8/removed.json",
+    "vault/audit/2026-12.log",
+    "vault/audit/2026-12.tip",
+    "vault/keys/cold/orphan.key",
+    "vault/keys/nodes/fxother.key",
+    "vault/keys/nodes/fxproj.key",
+    "vault/keys/nodes/global.key",
+    "vault/keys/root.wrap.pass",
+    "vault/keys/root.wrap.recovery",
+    "vault/nodes/fxother/entries/e_ed862fc7100d.env",
+    "vault/nodes/fxother/manifest.json",
+    "vault/nodes/fxproj/entries/e_0e1d0a6863ae.env",
+    "vault/nodes/fxproj/entries/e_654a65c12f18.env",
+    "vault/nodes/fxproj/entries/e_c7eeace9c066.env",
+    "vault/nodes/fxproj/manifest.json",
+    "vault/nodes/fxproj/notes.env",
+    "vault/nodes/global/manifest.json",
+    "vault/nodes/orphan/entries/e_df5edf26eb34.env",
+    "vault/nodes/orphan/manifest.json",
+    "vault/registry.json",
+    "vault/registry.json.prev",
+    "vault/registry.sig",
+    "vault/registry.sig.prev"
+  ]
+}

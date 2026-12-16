@@ -101,6 +101,23 @@ test.describe("item 2: restore from a backup", () => {
     await dlg.getByRole("button", { name: "Close" }).click();
     await expect(app.screen("S16 Broker unreachable")).toBeVisible();
   });
+
+  test("the dialog's delayed move to its first field does not pull focus back from a field the user already reached (T24)", async ({ app }) => {
+    await app.open({ broker: { unreachable: true } });
+    await expect(app.screen("S16 Broker unreachable")).toBeVisible();
+    // Open the dialog and put the keyboard on the SECOND field in the same task, so the 30 ms focus move cannot have run yet.
+    // (Only microtasks are awaited in between: a timer, the 30 ms move included, cannot run before the focus call.)
+    await app.page.evaluate(async () => {
+      (Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.includes("Restore from a backup")) as HTMLButtonElement).click();
+      for (let i = 0; i < 200 && !document.querySelector('[aria-label="folder to restore into"]'); i++) await Promise.resolve();
+      (document.querySelector('[aria-label="folder to restore into"]') as HTMLInputElement).focus();
+    });
+    await app.page.waitForTimeout(150); // well past the 30 ms move
+    expect(await app.page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("folder to restore into");
+    await app.page.keyboard.type("/fixture/new");
+    await expect(app.screen("S12b Restore").getByLabel("folder to restore into")).toHaveValue("/fixture/new");
+    await expect(app.screen("S12b Restore").getByLabel("backup archive file")).toHaveValue("");
+  });
 });
 
 test.describe("item 3: find by reference, node search, the audit report", () => {

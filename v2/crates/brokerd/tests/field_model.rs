@@ -20,7 +20,6 @@ use secrecy::SecretBox;
 use serde_json::{json, Value};
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
@@ -32,6 +31,7 @@ use credmgr_core::inference::EntryType;
 use credmgr_core::registry::{
     Capability, Node, NodeKind, NodePolicy, Registry, GLOBAL_ID, ORPHAN_ID,
 };
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
 use credmgr_store::manifest::{ManifestEntry, Sensitivity};
 use credmgr_store::paths::VaultPaths;
@@ -186,11 +186,7 @@ impl Mem {
     fn call(&self, op: &str, params: Value) -> (Result<Value, OpError>, Option<String>) {
         server::handle_request(
             &self.state,
-            &PeerInfo {
-                uid: 501,
-                pid: 1,
-                cwd: None,
-            },
+            &PeerIdentity::for_test_this_process(OwnerId::for_test(501), None),
             &Request {
                 id: "r".to_string(),
                 op: op.to_string(),
@@ -2043,11 +2039,7 @@ fn call(state: &BrokerState, who: &BrokerScope, op: &str, params: Value) -> Resu
 fn req(state: &Arc<BrokerState>, token: &str, op: &str, params: Value) -> Result<Value, OpError> {
     server::handle_request(
         state,
-        &PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: None,
-        },
+        &PeerIdentity::for_test_this_process(OwnerId::for_test(501), None),
         &Request {
             id: "r".to_string(),
             op: op.to_string(),
@@ -2083,11 +2075,7 @@ fn login(state: &BrokerState) -> BrokerScope {
     let token = unlocked["token"]
         .as_str()
         .expect("a real login mints a token");
-    let peer = PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let registry = state.registry.read().unwrap().clone();
     credmgr_brokerd::scope::resolve_scope(&registry, &state.tokens, &peer, Some(token)).0
 }

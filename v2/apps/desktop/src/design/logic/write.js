@@ -10,6 +10,7 @@
 import { decodeQrImageFile, errorCode, isSessionEnded, QR_IMPORT_TEXT, QrImportError, write } from "../../vault/index";
 import { fieldName } from "./inspector.js";
 import { FIELD_TYPES } from "./fields.js";
+import { focusUnlessReached } from "./focus.js";
 
 /** True only in a development or test build, which may run on the in-memory example vault with no broker (see settings.js DEMO_BUILD). Folds to `false` in a release build. */
 const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
@@ -157,7 +158,9 @@ export const writeMethods = {
       this._pvSeq=(this._pvSeq||0)+1; clearTimeout(this._pvT);
       this.setState({addName:'',singleFields:[{label:keepNote?'note':'',value:''}],bulkText:'',entryTypeOverride:keepNote?'note':null,typeOverrides:{},preview:null,previewBusy:false,dialog:done?'addEntry':null,addBusy:false,qrRead:false});
       if(nid!==this.state.selected)this.select(nid); else { this.buildEntryNodes(nid); this.renderGraph(); }
-      if(done)setTimeout(()=>{ const el=document.querySelector('.cm-modal-panel input[aria-label="entry name"]'); if(el)el.focus(); },30); // "add another": back to the name field
+      // "add another": back to the name field, 30 ms later; unless the user is already typing in another control (register row T25: the late move put the
+      // next field's text into the name box and left Save off)
+      if(done)setTimeout(()=>focusUnlessReached(document.querySelector('.cm-modal-panel input[aria-label="entry name"]')),30);
       if(seedEntry&&!done)this.openEntryDetail(nid,{id:seedEntry}); // the warning and its one-click answer are in the entry's own view
       const many=(n)=>n+(n===1?' entry':' entries');
       let note;

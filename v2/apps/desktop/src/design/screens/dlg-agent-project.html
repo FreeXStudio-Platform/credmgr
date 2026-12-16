@@ -1,0 +1,45 @@
+<!-- 30 A-6, A-8 (X07): connect one project to an assistant with its own agent token.  Three steps in one dialog: choose the project (and, for
+     Cursor and VS Code, its folder), see the change, then issue the token and write.  The token never reaches the page: the shell writes it to
+     its file under the state folder and the entry names only its public id.  It sits ahead of the settings overlay in the document, like
+     dlg-agent.html, because the focus trap acts on the first .cm-modal-panel in the page. -->
+<sc-if value="{{dlgAgentProject}}" hint-placeholder-val="{{false}}">
+<div style="position:fixed;inset:0;z-index:90;background:var(--scrim);display:flex;align-items:center;justify-content:center">
+  <div class="cm-modal-panel" data-screen-label="S21e Connect a project" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-proj-title" style="width:min(640px,94vw);max-height:86vh;overflow-y:auto;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:12px">
+    <span id="dlg-proj-title" class="t-eyebrow">{{projTitle}}</span>
+    <sc-if value="{{projFormShow}}" hint-placeholder-val="{{true}}">
+      <div class="t-body-sm">The assistant gets a token for this project only (list, read and reveal, as the project's agent access allows), for 30 days. Its entry names the token's id, never the token, so it is safe to commit. Issuing asks for Touch ID.</div>
+      <div style="display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 12px;align-items:center">
+        <span class="t-mono-label">project</span>
+        <select data-proj-node="1" aria-label="the project to connect" value="{{projNodeVal}}" onChange="{{onProjNode}}" disabled="{{projBusy}}" style="font-family:var(--f-mono)"><sc-for list="{{projNodes}}" as="o" hint-placeholder-count="5"><option value="{{o.id}}">{{o.label}}</option></sc-for></select>
+        <sc-if value="{{projNeedsFolder}}" hint-placeholder-val="{{true}}">
+          <span class="t-mono-label">folder</span>
+          <input type="text" aria-label="the project's folder, an absolute path" value="{{projFolder}}" onChange="{{onProjFolder}}" disabled="{{projBusy}}" placeholder="/Users/you/code/project" autocomplete="off" spellcheck="false">
+        </sc-if>
+      </div>
+      <sc-if value="{{projUserNote}}" hint-placeholder-val="{{false}}"><div class="t-caption">This assistant has no project settings, so the entry goes in its own file, named after the project.</div></sc-if>
+      <sc-if value="{{projErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{projErr}}</div></sc-if>
+      <sc-if value="{{projPlanShow}}" hint-placeholder-val="{{false}}">
+        <div class="t-body-sm" style="overflow-wrap:anywhere">{{projPlanPath}}</div>
+        <sc-if value="{{projPlanHasCommand}}" hint-placeholder-val="{{false}}"><div class="t-caption" style="font-family:var(--f-mono);overflow-wrap:anywhere">{{projPlanCommand}}</div></sc-if>
+        <div data-proj-diff="1" role="group" aria-label="the change to the file" style="overflow:auto;border:1px solid var(--hair);border-radius:var(--r-sm);padding:8px 0;font-family:var(--f-mono);font-size:var(--fs-sm);line-height:1.5;max-height:32vh">
+          <sc-for list="{{projDiffRows}}" as="d" hint-placeholder-count="4">
+            <div style="display:grid;grid-template-columns:20px minmax(0,1fr);padding:0 12px;background:{{d.bg}};color:{{d.fg}};white-space:pre-wrap;overflow-wrap:anywhere"><span aria-hidden="true">{{d.mark}}</span><span>{{d.text}}</span></div>
+          </sc-for>
+        </div>
+        <div class="t-caption">The id shown as a_0000000000000000 becomes the new token's id.</div>
+      </sc-if>
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="k-btn" data-proj-cancel="1" onClick="{{closeProject}}">Cancel</button>
+        <button class="k-btn" data-proj-plan="1" onClick="{{planProject}}" disabled="{{projBusy}}">{{projShowLabel}}</button>
+        <sc-if value="{{projCanConnect}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-variant="primary" data-proj-connect="1" onClick="{{confirmProject}}" disabled="{{projBusy}}">{{projConnectLabel}}</button></sc-if>
+      </div>
+    </sc-if>
+    <sc-if value="{{projDoneShow}}" hint-placeholder-val="{{false}}">
+      <div class="t-body-sm" role="status" style="overflow-wrap:anywhere">{{projDoneText}}</div>
+      <sc-if value="{{projDoneCommandShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" style="font-family:var(--f-mono);overflow-wrap:anywhere">Run this in the project folder: {{projDoneCommand}}</div></sc-if>
+      <sc-if value="{{projNotDurableShow}}" hint-placeholder-val="{{true}}"><div class="t-caption" data-proj-not-durable="1">{{projNotDurable}}</div></sc-if>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="k-btn" data-variant="primary" data-proj-done="1" onClick="{{closeProject}}">Done</button></div>
+    </sc-if>
+  </div>
+</div>
+</sc-if>

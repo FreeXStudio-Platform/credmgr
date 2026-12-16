@@ -8,9 +8,11 @@
 //! works" — a registry entry with no real transport behind it would pass
 //! I-13 and fail here.
 
+mod common;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -133,9 +135,10 @@ fn start_fixture_broker() -> Fixture {
         .expect("fixture keystore's own passphrase must unlock its own wrap");
 
     let state_handle = Arc::clone(&state);
-    let socket_path = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket_path).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     wait_for_socket(&paths.run_socket());
 
@@ -162,7 +165,7 @@ fn wait_for_socket(path: &Path) {
 /// wrote before it was told to stop (EOF on its stdin, via dropping the
 /// child's stdin handle).
 fn run_mcp_session(fixture: &Fixture, requests: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .arg("mcp")
         .current_dir(&fixture.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -188,6 +191,37 @@ fn run_mcp_session(fixture: &Fixture, requests: &[Value]) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("bad json {line:?}: {e}")))
         .collect()
+}
+
+/// 30 A-11: `credmgr mcp` started without a token, in a registered folder, says once on stderr that the broker
+/// scopes it by that folder, with the remedy; stdout (the protocol) carries nothing it was not asked for.
+#[test]
+fn mcp_without_a_token_in_a_project_folder_warns_once_on_stderr() {
+    let fixture = start_fixture_broker();
+    let output = common::credmgr()
+        .arg("mcp")
+        .current_dir(&fixture.acme_workdir)
+        .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
+        .env_remove("CREDMGR_AGENT_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .expect("run credmgr mcp");
+    assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        stderr.matches("folder_scope_deprecated").count(),
+        1,
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("credmgr agent connect <client> --project <node>"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -395,7 +429,7 @@ fn call_tool(id: u64, name: &str, arguments: Value) -> Value {
 
 /// Runs the real `credmgr` CLI against the fixture with `stdin`, returning stdout (asserting success).
 fn cli(fixture: &Fixture, args: &[&str], stdin: &str, token: Option<&str>) -> String {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut cmd = common::credmgr();
     cmd.args(args)
         .current_dir(fixture.vault_dir.parent().unwrap())
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -488,15 +522,13 @@ fn the_switchboard_end_to_end_from_a_real_mcp_client() {
 
     // The owner, through the real CLI: unlock, confirm, list, approve.
     let unlocked = cli(&fixture, &["unlock"], &format!("{PASSPHRASE}\n"), None);
-    let token = unlocked
-        .lines()
-        .find_map(|l| l.strip_prefix("export CREDMGR_TOKEN="))
-        .expect("unlock prints a token")
-        .to_string();
+    assert!(!unlocked.contains("CREDMGR_TOKEN="), "{unlocked}");
+    // Doc 30 B-1: a login bound to this test process, for the `credmgr` children it starts.
+    let token = common::login_for_children(&fixture.vault_dir, PASSPHRASE).expect("a login");
     let requests = cli(&fixture, &["settings", "requests"], "", Some(&token));
     assert!(requests.contains(&request), "{requests}");
     // Approving without a fresh confirmation is refused (the step-up), and nothing changes.
-    let refused = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let refused = common::credmgr()
         .args(["settings", "approve", &request])
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
         .env("CREDMGR_TOKEN", &token)
@@ -562,4 +594,172 @@ fn the_switchboard_end_to_end_from_a_real_mcp_client() {
         "{:?}",
         r[0]
     );
+}
+
+// ---- T15: a scripted MCP host, end to end -----------------------------------------------------------------
+//
+// No real host CLI (claude, codex, gemini) is driven here: this is the scripted host the plan calls for when
+// none is installed. It speaks to the real compiled `credmgr mcp` over stdio, against a real broker on a
+// throwaway vault, as a host would: initialize at a revision, `notifications/initialized`, tools/list, then
+// create / get / update / remove an entry.
+
+fn text_json(response: &Value) -> Value {
+    serde_json::from_str(
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .expect("text content"),
+    )
+    .expect("tool text is JSON")
+}
+
+fn call(id: u64, name: &str, arguments: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": arguments } })
+}
+
+fn init(id: u64, version: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": "initialize", "params": {
+        "protocolVersion": version, "capabilities": {}, "clientInfo": { "name": "scripted-host", "version": "0" } } })
+}
+
+const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+
+#[test]
+fn a_scripted_host_at_2024_11_05_sees_the_legacy_shape_end_to_end() {
+    let fixture = start_fixture_broker();
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            init(1, "2024-11-05"),
+            serde_json::from_str(INITIALIZED).unwrap(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            call(3, "credmgr_get", json!({ "node": "acme", "entry": "e1" })),
+        ],
+    );
+    assert_eq!(r.len(), 3, "a notification gets no answer");
+    assert_eq!(r[0]["result"]["protocolVersion"], "2024-11-05");
+    for t in r[1]["result"]["tools"].as_array().unwrap() {
+        assert!(
+            t.get("annotations").is_none() && t.get("title").is_none(),
+            "{t}"
+        );
+    }
+    assert!(r[2]["result"].get("structuredContent").is_none());
+    assert_eq!(text_json(&r[2])["value"], "s3cr3t-deploy-token");
+}
+
+#[test]
+fn a_scripted_host_at_2025_11_25_creates_gets_updates_and_removes_an_entry() {
+    let fixture = start_fixture_broker();
+    // One process, so the entry created by call 3 is there for calls 4 to 8.
+    let create = call(
+        3,
+        "credmgr_create",
+        json!({ "node": "acme", "name": "T15_THROWAWAY", "value": "t15-first-value" }),
+    );
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            init(1, "2025-11-25"),
+            serde_json::from_str(INITIALIZED).unwrap(),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+            create,
+        ],
+    );
+    assert_eq!(r[0]["result"]["protocolVersion"], "2025-11-25");
+    let tools = r[1]["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 22);
+    for t in tools {
+        assert!(
+            t["annotations"]["openWorldHint"] == false && t["title"].is_string(),
+            "{t}"
+        );
+    }
+    assert_eq!(r[2]["result"]["isError"], false, "create: {}", r[2]);
+    assert_eq!(r[2]["result"]["structuredContent"], text_json(&r[2]));
+    let made = text_json(&r[2]);
+    let entry = made["id"]
+        .as_str()
+        .or_else(|| made["entry"].as_str())
+        .unwrap_or_else(|| panic!("no id in {made}"))
+        .to_string();
+
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            init(1, "2025-11-25"),
+            call(2, "credmgr_get", json!({ "node": "acme", "entry": entry })),
+            call(
+                3,
+                "credmgr_get_metadata",
+                json!({ "node": "acme", "entry": entry }),
+            ),
+        ],
+    );
+    assert_eq!(text_json(&r[1])["value"], "t15-first-value");
+    let generation = text_json(&r[2])["generation"].as_u64().expect("generation");
+
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            init(1, "2025-11-25"),
+            call(
+                2,
+                "credmgr_update",
+                json!({ "node": "acme", "entry": entry, "value": "t15-second-value", "generation": generation }),
+            ),
+            call(3, "credmgr_get", json!({ "node": "acme", "entry": entry })),
+            call(
+                4,
+                "credmgr_get_metadata",
+                json!({ "node": "acme", "entry": entry }),
+            ),
+        ],
+    );
+    assert_eq!(r[1]["result"]["isError"], false, "update: {}", r[1]);
+    assert_eq!(text_json(&r[2])["value"], "t15-second-value");
+    assert_eq!(
+        r[2]["result"]["structuredContent"]["value"],
+        "t15-second-value"
+    );
+    let generation = text_json(&r[3])["generation"].as_u64().expect("generation");
+
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            init(1, "2025-11-25"),
+            call(
+                2,
+                "credmgr_remove",
+                json!({ "node": "acme", "entry": entry, "generation": generation }),
+            ),
+            call(3, "credmgr_get", json!({ "node": "acme", "entry": entry })),
+        ],
+    );
+    assert_eq!(r[1]["result"]["isError"], false, "remove: {}", r[1]);
+    assert_eq!(
+        r[2]["result"]["isError"], true,
+        "a removed entry must not reveal"
+    );
+    assert!(r[2]["result"].get("structuredContent").is_none());
+}
+
+#[test]
+fn a_stateless_request_and_server_discover_work_with_no_initialize_over_the_real_binary() {
+    let fixture = start_fixture_broker();
+    let r = run_mcp_session(
+        &fixture,
+        &[
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover" }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list",
+                "params": { "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } } }),
+        ],
+    );
+    assert_eq!(
+        r[0]["result"]["supportedVersions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert!(r[1]["result"]["tools"][0]["annotations"].is_object());
 }

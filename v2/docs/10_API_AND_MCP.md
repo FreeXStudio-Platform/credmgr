@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — revised 2026-11-08 for ADR-150 (reveal confirmation); awaiting re-verification. Earlier: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: revised 2026-11-08 for ADR-150 (reveal confirmation); awaiting re-verification. Earlier: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved With Known Risks @ d15a5c7, pass 2,
      reconciled 2026-08-10 under ADR-052) had drifted and was invalid: the body was edited after
      the commit it named. This rewrite invalidates it again by construction. Every claim below
@@ -68,17 +68,23 @@ last_reviewed: 2026-08-19
 
 `CredMgr V2` · the wire contract, the whole operation surface, and which parts of it exist · `2026-08-18`
 
-> **Status.** The **broker protocol is built** — framing, envelopes, the 26-variant error
-> taxonomy, the peer gate and the per-decision audit id all exist in `crates/brokerd/` and are
-> covered by the isolation suite. **63 operations are dispatched** (`crates/brokerd/src/ops.rs`);
+> **Status.** The **broker protocol is built** — framing, envelopes, the error
+> taxonomy (its variants are counted in the block below), the peer gate and the per-decision audit id all exist in `crates/brokerd/` and are
+> covered by the isolation suite. **every operation counted below is dispatched** (`crates/brokerd/src/ops.rs`);
 > since ADR-098 the five that used to refuse because their positive path needs a presence proof (and the
 > sealed read) **execute on a Mac with an enrolled Secure Enclave presence key**, and eight new ops carry
-> the proof and the Touch ID unlock (§4.2, §4.2a); with no key enrolled they still answer `presence_required`. **The CLI has 24 top-level subcommands**;
-> **the MCP server exposes 22 tools** (15, plus `credmgr_notes_read` of ADR-174, plus the six switchboard tools of ADR-155: `credmgr_settings_list/get/set/revert/request` and `credmgr_kb`; the rules, the safety tiers and every setting are in `LLM_KB.md`, generated from `credmgr_core::settings`; since the ADR-155 amendment of 2026-11-21 (wiring audit Q-1) an agent changes only the settings of its own node, the vault's only when its scope is Global, holding `update` there, reads them only while it holds `list`, and never asks for more of its own `agentAccess`). Everything else this document specifies — the other 29
-> named operations, the rest of the command surface, two more MCP tools, server-pushed event
-> frames, the scripting client, and the full native-shell allowlist — is **`planned`: designed
+> the proof and the Touch ID unlock (§4.2, §4.2a); with no key enrolled they still answer `presence_required`. **the CLI's commands are those of `v2/HELP.md`**;
+> **the MCP server exposes the tools of §3** (the original set, plus `credmgr_notes_read` of ADR-174, plus the six switchboard tools of ADR-155: `credmgr_settings_list/get/set/revert/request` and `credmgr_kb`; the rules, the safety tiers and every setting are in `LLM_KB.md`, generated from `credmgr_core::settings`; since the ADR-155 amendment of 2026-11-21 (wiring audit Q-1) an agent changes only the settings of its own node, the vault's only when its scope is Global, holding `update` there, reads them only while it holds `list`, and never asks for more of its own `agentAccess`). Everything this document specifies that is not marked `built` — the operations
+> `18_ENDPOINT_INDEX.md` marks `planned`, the command-surface rows §2.1 marks `planned`, the MCP tools §3 marks `planned`, server-pushed event
+> frames and the scripting client — is **`planned`: designed
 > here in full, dispatched nowhere.** Section 4 is the honest op-by-op map. `## Source` is where
 > every count can be re-derived.
+
+Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
+
+<!-- counts:begin -->
+broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
+<!-- counts:end -->
 
 ---
 
@@ -95,8 +101,28 @@ single-enforcement-point claim would be decoration.
 Newline-delimited JSON over a Unix domain socket at `<vault>/run/broker.sock`, one request per
 line, one response line back, one OS thread per connection. The vault directory is resolved by
 `crates/store::paths` — `CREDMGR_VAULT_DIR` overrides it; otherwise it is the platform's own
-application-data location. The socket is created `0600` inside a `0700` directory, and the
-directory mode is owned by the store's atomic helpers rather than by the listener.
+application-data location. The socket is created `0600` inside a `0700` directory.
+
+Since X03 PR-6 (`36_IPC_CRATE.md §4.4`, §8; ADR-182) the broker first takes `run/broker.lock` and holds it for its
+life, before rotation recovery, so a second broker of the same vault exits `another_broker_serving` without touching
+the vault. Taking the lock checks the folders: the vault folder must belong to the owner and not be writable by group
+or others, and the run folder must be a real directory of the owner (created `0700` if missing, then set `0700`);
+otherwise the broker exits `run_dir_unsafe`. The socket is bound with the umask at `0177`, so it is never looser than
+`0600`. A socket path over the system's limit (103 bytes on macOS) is refused before `bind` and `connect`.
+
+The listener's limits: a request line must arrive whole within 10 minutes of the broker starting to wait for it (a
+deadline for the line, not per read; the broker is not timed while it works on a request, such as a Touch ID prompt),
+a reply must be written within 60 s or it is dropped with the connection, and at most 128 connections are served at
+once (more wait in the kernel's backlog). Running out of descriptors or memory in `accept` is waited out (100 ms) rather
+than ending the broker.
+
+Every client (CLI, MCP server, desktop shell) refuses a request line holding a newline before connecting; after
+connecting and before writing a byte, it checks that the listening process runs as the same account from a
+`credmgrd` it trusts — the one beside the client's own executable, `/Applications/CredMgr.app`'s on macOS, and for the
+shell the one its login agent starts (IPC-9a). A debug build also trusts `CREDMGR_BROKER_PATH` and a server in its own
+process; a release build ignores both. A refusal says "the program answering on the broker socket is not a credmgrd
+this credmgr trusts; nothing was sent. If you have just upgraded, restart the broker." A client gives the broker 30 s
+to take a request and refuses a reply over 256 MiB.
 
 There is **no network listener of any kind** (ADR-025, ADR-019). The Windows named-pipe half of
 this transport is `planned` — the design is in `16_CROSS_PLATFORM.md`; the current listener is
@@ -104,7 +130,8 @@ this transport is `planned` — the design is in `16_CROSS_PLATFORM.md`; the cur
 
 **Evidence.** `crates/brokerd/src/server.rs` (`run`, `serve_connection`);
 `crates/brokerd/tests/isolation.rs` drives `handle_request` directly, and
-`crates/cli/tests/broker_integration.rs` drives a real socket end to end.
+`crates/cli/tests/broker_integration.rs` drives a real socket end to end. The PR-6 rules: `crates/ipc/tests/listener.rs`,
+`crates/ipc/tests/limits.rs`, `crates/ipc/src/trust.rs` and `crates/brokerd/tests/broker_lock.rs`.
 
 ### 1.2 The request and response envelopes — **`built`**
 
@@ -145,6 +172,11 @@ so a caller's own error and the log's account of it use one vocabulary rather th
 { "id": "1", "ok": false, "error": "approval_pending",
   "request": "rq_8f2c", "expiresIn": 120,
   "message": "The vault is locked. The operator has been notified and can approve this single request." }
+
+// ←  vault unlocked, value waiting for the operator's approval (L1): the message never says "locked"
+{ "id": "1", "ok": false, "error": "approval_pending",
+  "request": "rq_8f2c", "expiresIn": 120,
+  "message": "The vault is unlocked; this request needs the operator's approval. They have been notified and can approve it (credmgr approve <request>). Do not ask them to unlock." }
 
 // ←  the vault is unlocked but this one node is locked (ADR-077): the login is still good
 { "id": "1", "ok": false, "error": "node_locked", "node": "acme",
@@ -200,12 +232,14 @@ removes.
 
 | Invariant | Status | Evidence / what is missing |
 |---|---|---|
-| A peer whose uid is not the vault owner has its connection closed before the first frame is read | **`built`** | `server.rs::serve_connection` calls `peer::identify_peer` then `peer_is_owner` before constructing a reader |
+| A peer whose uid is not the vault owner has its connection closed before the first frame is read | **`built`** | `server.rs::serve_connection` calls `credmgr_ipc::Incoming::identify`, which reads the kernel credentials and compares the owner before the connection has a reader (X03 PR-1); `isolation.rs::i33_…`, `crates/ipc` `owner_gate_refuses_any_other_owner` |
 | Every request either carries a token or is resolved from the caller's cwd to a minimum scope | **`built`** | `scope.rs::resolve_scope`; I-11 proves a cwd-scoped caller cannot reach another node under any argument |
 | A request that presents a token the broker does not hold is refused as `session_expired`, never resolved from cwd — except `vault.status`/`unlock`/`gate_verify`/`gate_recover`/`recover` (ADR-163)/`init_begin`/`init_confirm`/`lock` | **`built`** (ADR-068) | `server.rs::handle_request_at`, `TOKENLESS_OK_OPS`; `session_login.rs::a_token_the_broker_never_issued_is_refused_not_resolved_from_cwd` |
 | A session token appears only in the response of the op that mints it (`vault.unlock`, `vault.gate_verify`) — never in the audit log, an `audit.tail`/`audit.get` response, a log line, an error or a `Debug` print; the audit `actor` is `<Origin>` or `<Origin>:s_<16 hex>` | **`built`** (ADR-077) | `server.rs::audit_actor`/`scrubbed`, `token.rs::redact_bearer_tokens`; `audit_actor.rs` (4 tests); the endpoint matrix's all-secrets plaintext invariant and its `audit.tail` rows judge the bytes. Alpha vaults written before this still hold dead `cmt_…` strings in their audit files — `v2/SECURITY.md` |
 | A token's scope is fixed at issue and cannot be raised at runtime | **`built`** | `token.rs` exposes no mutator for `node_id`/`capabilities`; `BrokerScope::holds` is a ceiling checked *in addition to* `resolve()` |
 | A token presented from a cwd that disagrees with its `boundWorkdir` proceeds, and writes an anomaly record | **`built`** | I-12; `server.rs::record_anomaly` — the anomaly never blocks the request that raised it |
+| A login is honoured only from the process tree it was minted for (`self`, `wrapper`, `terminal`; ADR-184, `30_TOKENS_AND_AGENT_SCOPE.md` B-1…B-8): from elsewhere it is `session_expired` (`anomaly.login_outside_its_process`), through a program other than a shell or `credmgr` it is `presence_required` with a `remedy` until the owner approves that program (`session.program_allowed`) | **`built`** on macOS and Linux; Windows mints unbound logins until 2.1 | `binding.rs`, `server.rs::mint_binding`; `isolation.rs` I-37, I-38; `login_binding.rs` |
+| An agent token presented from a folder registered to another project is refused with `node_access_denied` (A-15) | **`built`** (ADR-184) | `scope.rs`; `isolation.rs::i39e` |
 | `grant.create` and `node.reparent` refuse every origin that cannot prove live presence | **`built`** (ADR-098) | both arms require a verified presence proof — a Secure Enclave signature over the exact params, single-use, bound to the session — and otherwise answer `PresenceRequired`; an agent or fixture token can never hold one; I-23 for `reparent`, `crates/brokerd/tests/presence.rs`. `grant.create` also needs a fresh vault second factor when one is enrolled, asked before the proof (`two_factor_required`, ADR-174); `crates/brokerd/tests/grant_ops.rs` |
 | Values appear only in `entry.reveal` and `totp.code` responses — never in list, get, search, audit or event frames | **`built`** | `ops.rs` returns a plaintext in exactly those two arms; `entry.get` (ADR-078) returns field ids, labels, types and masking and **no value**; the audit module's own contract is that it never records a value or a label |
 | Every request that mutates an *existing* entry carries the caller's last-seen `generation`; a stale value returns `conflict` rather than overwriting, and writes are serialised per node | **`built`** | `entry.update`/`rotate`/`remove`/`restore`/`undo` and the four `field.*` ops all require `params.generation` (each of those arms in `ops.rs` reads `params["generation"]`); `state.node_write_lock` serialises; I-25 proves exactly one of two concurrent writers wins. **`entry.create` is the exception, not covered by this row** — it bumps `generation` but reads no `params.generation` (its `ops.rs` arm), because there is nothing yet to conflict with — nor, for the same reason, `entry.create_batch` (`ADR-073`). `notes.write` requires `params.generation` too (`ADR-072`) |
@@ -263,14 +297,19 @@ Backwards-compatible with V1 where it can be, explicitly broken where V1 was wro
 which is also the MCP server (`credmgr mcp`) and therefore one artefact to sign and one to trust
 (`16 §2`).
 
-### 2.1 The built command surface — **`built`, 24 top-level subcommands**
+### 2.1 The built command surface — **`built`**
 
 ```bash
 credmgr init                            # first-run vault creation; passphrase from stdin,
                                         # prints the recovery code once (ADR-061)
 credmgr status [--ack | --log]          # --log: where the diagnostic log is, without asking the
                                         # broker (ADR-159)
-credmgr unlock                          # passphrase from stdin; prints `export CREDMGR_TOKEN=…`
+credmgr unlock [--export]               # passphrase from stdin; opens the vault and prints no login
+                                        # since 2.0.0 (ADR-184); --export prints `export CREDMGR_TOKEN=…`,
+                                        # a login bound to this terminal session for 8 hours
+credmgr session [--touch-id] [-- <command>]
+                                        # runs <command> (or $SHELL) with a login bound to it and its
+                                        # children; the login dies when it exits (ADR-184)
 credmgr gate verify [--code-on-argv <n>]
                                         # completes an unlock that returned two_factor_required; the
                                         # authenticator code is typed at a prompt or read from stdin,
@@ -358,13 +397,10 @@ credmgr agent token ls [--node <id>] | rotate <id> [--expires …] | revoke <id>
 credmgr --version                       # version, commit, dirty flag and platform
 ```
 
-Counting every nested subcommand arm as its own command — `node`'s 7 (`create`/`workdir`/`rename`/
-`policy`/`ls`/`seal`/`restore`), `grant`'s 2 (`ls`/`revoke`), `gate`'s 3 (`verify`/`enroll`/`recover`),
-`pending`'s 3 (`list`/`accept`/`discard`), `notes`' 3 (`show`/`set`/`clear`) and `field`'s 5
-(`ls`/`add`/`set`/`rm`/`mv`) — gives 47, not 24 (41 until 2026-10-03, when `field` landed; 34 until
-2026-10-02, when `import`, `notes` and `node rename`/`policy` landed; 27 until 2026-09-24), which is how an
-earlier count in this corpus was wrong. The dispatch table in `crates/cli/src/main.rs::run` has 24
-top-level arms plus `help` and `--version`.
+The dispatch table in `crates/cli/src/main.rs::run` has one arm per top-level command plus `help` and `--version`; `v2/HELP.md`
+documents each. This document quotes no CLI count: counting every nested arm (`node`'s, `grant`'s, `gate`'s, `pending`'s,
+`notes`' and `field`'s subcommands) as its own command gives a larger number than counting the top-level arms, which is how
+earlier counts in this corpus disagreed. The dated figures once written here (24 top-level, 47 nested, on 2026-10-03) are superseded.
 
 **Several fields (ADR-078).** An entry made by `set --bulk` holds one field per `label: value` line (or per
 `///` block, `08 §3`); the CLI parses it with `credmgr_core::parser` — the same code the desktop preview
@@ -388,7 +424,12 @@ value, write it on one line with `\n` escapes in double quotes. A batch that sto
 on `node policy` and `grant` refuses an option (anything starting `--`) where the reason text belongs,
 rather than recording it as the reason.
 
-`credmgr unlock` is a real login: on success it prints an `export CREDMGR_TOKEN=…` line, and the
+**Since 2.0.0 (ADR-184, `30_TOKENS_AND_AGENT_SCOPE.md §4.4`)** `credmgr unlock` opens the vault and prints no login.
+`credmgr session -- <command>` (a `wrapper` login) and `credmgr unlock --export` (a `terminal` login) are the two ways
+to get one, and each is bound to the processes it was minted for; `CREDMGR_LEGACY_UNLOCK=1` keeps the old output,
+bound as `terminal`, through every 2.x release (ADR-189 rule 4). What follows describes the login itself.
+
+`credmgr unlock --export` is a real login: on success it prints an `export CREDMGR_TOKEN=…` line, and the
 token is presented on every subsequent request through the environment — never as a flag, for
 exactly the reason a value is never a flag. Since ADR-065 that login reaches every project in the
 vault, so the CLI prints a `#` warning line beside it (ignored by `eval`) to keep it out of any
@@ -428,12 +469,13 @@ missing surface and the broker's missing surface (§4.3) stay one list rather th
 | `credmgr export --node <n> --out <file>` | `node.export` | Will require 2FA, presence and an explicit `--out`. Will never write to stdout. |
 | `credmgr env --node <n>` | `node.export` | Will emit `KEY=value` lines to a file, never to a terminal. |
 | `credmgr batch --node <n>` | `entry.create_batch` | Will open `$EDITOR` and create several entries from one paste, one per `///` block. The op takes multi-field items since `ADR-078`; `credmgr import` is the only command that calls it today. |
-| `credmgr generate [--length N] [--no-symbols] [--pronounceable \| --hex] [--copy \| --json]` | `util.generate` | **Built** (ADR-087): the password alone on stdout, its strength on stderr. `--hex` (rc.2) makes lower-case hex. `--copy` (rc.2, macOS) puts it on the clipboard instead of stdout via `pbcopy` and clears it after 30 s only if the clipboard still holds it; `credmgr get --copy` and `credmgr totp --copy` do the same. |
+| `credmgr generate [--length N] [--no-symbols] [--pronounceable \| --hex] [--copy \| --json]` | `util.generate` | **Built** (ADR-087): the password alone on stdout, its strength on stderr. `--hex` (rc.2) makes lower-case hex. `--copy` (rc.2, macOS) puts it on the clipboard instead of stdout via `pbcopy` and clears it after 30 s only if the clipboard still holds it; off macOS it is refused with `platform_unsupported` and nothing is copied (X14: no concealed clipboard there yet); `credmgr get --copy` and `credmgr totp --copy` do the same. |
 | `credmgr totp <name> [--node <id>] [--field <label> \| --field-id <id>] [--copy \| --json]` | `totp.code` | **Built** (rc.2): the current code alone on stdout, never the seed; the seconds it stays valid (`validForSeconds`, 1–30) on stderr, or in `--json`. |
 | `credmgr node rm` / `reparent` | `node.seal`/`node.reparent` | `seal` and `restore` exist as `credmgr node seal` / `credmgr node restore`, `policy` and a rename as `credmgr node policy` / `credmgr node rename` (§2.1); `credmgr node reparent` exists since ADR-098 and asks for Touch ID itself (§4.2). |
 | `credmgr pending ls` / `accept` / `discard` | `vault.pending_*` | **Built since 2026-09-24** (`ADR-069`) as `credmgr pending` — §2.1. Kept in this table only because it predates the command; it said no command reached the three ops. |
 | `credmgr audit --purge` | `audit.purge` | Will be human-only and 2FA-gated, and will never be reachable from an agent transport. |
 | `credmgr scan` | `entry.*` | Will scan a work folder for credential-shaped files and offer to adopt them into the node. |
+| `credmgr agent connect <client> --project <node>` and `credmgr mcp --agent <public id>` | — | **Built** (ADR-184, A-6…A-9): issues an agent token for one project (Touch ID), writes it to `<state>/agents/<id>.token` (owner-only, never in the vault folder or a git tree) and the client's per-project config naming only the public id; `mcp --agent` reads that file and nothing else. A client with no per-project config form is refused before a token exists. Until vault format 3 (X17) a broker restart revokes agent tokens, and both say so |
 | `credmgr mcp --print-config [<client>]` | — | **Built** (ADR-141): the exact MCP configuration for `claude-code`, `claude-desktop`, `cursor`, `vscode`, `windsurf`, or generic JSON, on stdout. No file read or written, no server started. |
 | `credmgr agent detect` / `connect` / `disconnect` / `init` | — (no broker op, ADR-146) | **Built** (ADR-142, ADR-143): finds the clients, shows the diff and writes only the `credmgr` entry on `--yes` or a typed `y` (backup first, never Claude Code's `~/.claude.json`); `init` writes `CREDMGR.md` into a work folder. |
 | `credmgr prompt [--node <id>]` | `whoami` / `graph.snapshot` | **Built** (ADR-143): the Vault Protocol prompt (`17 §5`) from the live vault, names and structure only. |
@@ -495,7 +537,7 @@ Fifteen tools are registered. Two more are specified here and are not.
 There is no tool for `field.reorder`: ordering is presentation only, and an agent has no use for it
 (`FORBIDDEN_OPS` is unchanged; the three field writes are no wider than `credmgr_update` and
 `credmgr_remove`, which an agent already holds). I-13 pins the registry to exactly this reviewed set
-(22 tools since ADR-174), so another cannot appear without a reviewed change.
+(the set since ADR-174), so another cannot appear without a reviewed change.
 
 Every registered tool is a thin, verbatim forwarder: `call_tool` looks the name up, forwards
 `arguments` to the named op unchanged, and unwraps the envelope. There is no tool-specific logic,
@@ -696,6 +738,14 @@ back — never touching a key they did not add and never writing Claude Code's `
 for one with no known config path. **Not built, and not a gap:** an audit-log record and a one-click undo button
 for a connect; it is a file written by the owner's own process, and the backup beside it is the trail (ADR-142).
 
+**`built` (ADR-184, `30 §3.4`): per-project registration first, the global entry as fallback.** `credmgr agent connect
+<client> --project <node>` and the app's Settings → Agents write a **per-project** entry (the client's project-level
+config file) that runs `credmgr mcp --agent <public id>`; the bearer stays in the state folder's token file, so the
+config can be committed. The single global entry above remains the fallback, scoped by cwd while `vault.folderScope`
+is `scope` (every vault until format 3, X17) and answered with the `folder_scope_deprecated` warning; removing the
+fallback is a 2.1 decision (Q-1). Until format 3 a broker restart revokes agent tokens, so a per-project entry needs
+reconnecting after one.
+
 Directories are registered with `credmgr node create … --workdir <dir>` or
 `credmgr node workdir <id> <dir>…` (ADR-066); until 2026-09-24 nothing could set them. If cwd
 matches no registered `workdirs`, scope falls back to `global` with `list` only, and
@@ -709,7 +759,7 @@ level, and no guidance field.
 `18_ENDPOINT_INDEX.md` maps V1's surface onto V2's and is the index. This section is the
 inventory: what the broker dispatches, what it refuses, and what the finished surface will be.
 
-### 4.1 Built and reachable — 50 operations
+### 4.1 Built and reachable — 111 operations
 
 | Namespace | Operations |
 |---|---|
@@ -751,7 +801,7 @@ Additive fields (ADR-077); nothing here changes an existing key.
 
 | Op | Field | Meaning |
 |---|---|---|
-| `vault.status` | `{locked: bool, initialized: bool, pendingApprovals: N}` | `initialized` is false only before `vault.init_confirm` (no durable vault and no registry on disk), so a client can offer "create a vault" without guessing. The bridge defaults a missing `initialized` to `true`. `pendingApprovals` (`ADR-090`) is a bare count of the agent requests still waiting for a person (unexpired, undecided); it names no node, entry or requester. The bridge leaves it out of the page's copy when it is 0. |
+| `vault.status` | `{locked: bool, initialized: bool, pendingApprovals: N}` | `initialized` is false only before `vault.init_confirm` (no durable vault and no registry on disk), so a client can offer "create a vault" without guessing. The bridge defaults a missing `initialized` to `true`. `pendingApprovals` (`ADR-090`) is a bare count of the agent requests still waiting for a person (unexpired, undecided); it names no node, entry or requester. The bridge leaves it out of the page's copy when it is 0. X09 (ADR-188) adds `sessionLock: {state: "active"|"degraded"|"unavailable", mechanism, missing: [...], reason, restarts}` (whether the broker itself can lock on sleep, screen lock and leaving the console, and if not why: `helper_missing`, `helper_untrusted`, `helper_starting`, `helper_exited`, `no_gui_session`, `source_unavailable`) and `lastLock: {reason, at} | null` (why the vault last locked: `sleep`, `screen_locked`, `left_console`, `idle`, `session_watch_lost`, `slept_unobserved`, `owner`, `shutdown`); both additive, on the passive path, no vault data. |
 | `entry.list` | `entries: [{id, name, type, sensitivity, fieldCount, modified, rotatedAt, expiresAt, hasTotp}]` | Beside `ids`/`names`/`generation`; same gate and filter; only fields the plaintext manifest holds; `rotatedAt`/`expiresAt` are `null` when absent; `hasTotp` is true when the entry carries a TOTP seed (ADR-080; never the seed). **Returned to human sessions only** (`HumanUi`, `Cli`, `Native`); an `Origin::Agent` caller — MCP, a tokenless cwd-scoped process, an explicit agent token — never receives the key. |
 | `notes.read` | `{node, markdown, modified, generation}` | `generation` is the manifest generation a following `notes.write` must be based on (read before the note, so a racing write can only make it stale). A caller holding `notes` without `list` can therefore write. |
 | `totp.code` | a code, or `malformed_request` | A stored value that is not a usable seed is a typed refusal whose message says why — not base32, or fewer than 80 bits — never the value. Seeds may be stored padded, lower case or grouped. The floor is 80 bits (16 base32 characters), a recorded deviation from RFC 4226 §4's 128 (ADR-077). |
@@ -778,7 +828,7 @@ Additive on every existing op; the one new op is `util.generate`. Examples are t
 | `entry.undo` | `{node, id, generation, mode?}` | the old keys plus `"ok":true` and `"restored":{"action":"field.remove","entry":"e_…","fieldCount":3}` (or `{"action":"entry.remove","entry":…,"name":…}`); a field edit older than seven days is `not_undoable` (ADR-086). `credmgr_undo` is unchanged. |
 | `vault.approval_decide` | `{request, approved, passphrase, code?}` — **only while the vault is locked** | `{"request":"rq_…","node":"acme","entry":"e_…","approved":true,"authorisedBy":"factors"}`; wrong passphrase `wrong_passphrase`, no code with a gate `two_factor_required`, a wrong code or any recovery code `gate_verification_failed` (ADR-088). A reveal on a wholly locked vault now answers `approval_pending` (it used to be `vault_locked`). From a login (no `passphrase`), `approved: true` needs a presence proof once a key is enrolled: `presence_required` without one (ADR-173); `approved: false` never does. |
 | `vault.approval_get` | `{request?}` — **read-only, works on a locked vault, decrypts nothing** (`ADR-090`) | with `request`: `{"request":"rq_…","node":"acme","entry":"e_…","nodeLabel":"Acme","entryName":"API_KEY","command":"entry.reveal","state":"pending","expiresIn":97,"requestedAt":1800000100}`; without: `{"pending":[…that shape…]}`, oldest first. A `privateNames` node's `nodeLabel` and `entryName` are `null` with `"nameHidden":true` (always, on a locked vault; the owner's login sees them); `cwd` is the owner's only. An unknown, expired or taken id is `not_found`. On an unlocked vault only the owner's login may ask (`capability_not_held` otherwise). Not an MCP tool. |
-| `maintenance.doctor` | `{apply?, purgeExpiredSeals?: bool}` | `fixes[]` gains `{"node":"old","type":"purged-expired-seal","sealedAt":…,"archiveRemoved":true}` (or `would-purge-expired-seal` with `apply: false`) (ADR-089) |
+| `maintenance.doctor` | `{apply?, purgeExpiredSeals?: bool}` | `fixes[]` gains `{"node":"old","type":"purged-expired-seal","sealedAt":…,"archiveRemoved":true}` (or `would-purge-expired-seal` with `apply: false`) (ADR-089) The normal answer carries `findings[]`: `{kind: "session_lock", state, reason, restarts, message}` while the broker cannot observe session events (ADR-188), empty otherwise. |
 | `node.policy` | — | `"notEnforced": []` |
 
 ### 4.1d The 2.0.0 broker operations — wire shapes (ADR-130…135, 2026-11-06)
@@ -1020,7 +1070,7 @@ passphrase and recovery wraps stay; Touch ID is an extra door on this Mac only. 
 | Op | Params → result | Gate |
 |---|---|---|
 | `agent.token_issue` | `{node, label, capabilities: [list\|read\|reveal\|create\|update…], expiresIn?}` → `{id, label, node, capabilities, effectiveCapabilities, createdAt, expiresAt, lastUsedAt, rotatedAt, token, shownOnce: true}`. `token` is `cma_` + 64 hex, in this answer and nowhere else; `id` is `a_` + 16 hex. `capabilities` must be a non-empty subset of what the node's `agentAccess` gives agents (else `malformed_request` naming the capability); `expiresIn` is 60–604800 seconds, 86400 by default, never unlimited; at most 32 live tokens; not the Orphaned node and not Global (`malformed_request`: issue it for the project the agent works on) | the owner's login (`capability_not_held` to any agent), `admin` on the node, a fresh second factor where enrolled, then a Touch ID proof (`presence_required` with a challenge; the Touch ID sentence names the node, the capabilities, the life and the label). No passphrase fallback: with no presence key enrolled it is unreachable. CLI `credmgr agent token issue` |
-| `agent.token_status` | `{node?}` → `{tokens: [{id, label, node, capabilities, effectiveCapabilities, createdAt, expiresAt, lastUsedAt, rotatedAt}], max, defaultExpiresIn, maxExpiresIn}` — metadata only; replaces the planned `{hasToken, last4}` | the owner's login. CLI `credmgr agent token ls` |
+| `agent.token_status` | `{node?}` → `{tokens: [{id, label, node, capabilities, effectiveCapabilities, createdAt, expiresAt, lastUsedAt, rotatedAt, durable}], max, defaultExpiresIn, maxExpiresIn}` — metadata only; replaces the planned `{hasToken, last4}` | the owner's login. CLI `credmgr agent token ls` |
 | `agent.token_rotate` | `{id, expiresIn?}` → as `token_issue`, with a new `token` and expiry; node and capabilities unchanged; the old secret is refused on its next request | as `token_issue`. CLI `credmgr agent token rotate` |
 | `agent.token_revoke` | `{id}` → `{revoked: true, id, label, node}`; the next request with the token answers `session_expired` | the owner's login; no proof (it only removes access). CLI `credmgr agent token revoke` |
 
@@ -1031,9 +1081,16 @@ descendants, no grants — with the token's capabilities intersected at every re
 `Agent:a_…(revoked|rotated|expired|node_gone)`. The audit records of an issue, rotate or revoke carry
 `token a_…; node …; caps …; expires …`. Tokens live in the broker's memory only: a broker restart revokes them all, and a
 token's life is checked against both the wall clock and a monotonic deadline. **Sealing a node revokes its tokens**, and a
-token whose node is not in the registry is dead, so `node.restore` or a reused id never revives one. A token presented
-from a folder registered to another node still works on its own node and writes `anomaly.agent_token_workdir_mismatch`,
-filed under the token's node and naming neither the other node nor the folder.
+token whose node is not in the registry is dead, so `node.restore` or a reused id never revives one. **Since ADR-184 (A-15, Q-6)** a token
+presented from a folder registered to **another project** is refused with `node_access_denied` (rule `A-15`, naming the
+token's public id only) and writes `anomaly.agent_token_workdir_mismatch` with `decision: "deny"`, filed under the
+token's node and naming neither the other node nor the folder; it is honoured with an unreadable cwd, outside every
+folder and in another folder of its own project.
+
+**Lifetimes and durability (ADR-184, A-2, A-3, Q-3).** `expiresIn` is 60 seconds to 180 days (15552000), 30 days by
+default; at most 256 tokens are live. Every `agent.token_status` row carries `durable`: `false` until vault format 3
+(X17) writes the tokens into the signed registry; until then a restart revokes them all, as above. Before the first
+unlock after a restart a presented token answers `vault_locked`, not `session_expired`, so a client keeps it (A-4).
 
 **Who asked.** A reveal approval or a switchboard setting request made with an agent token carries `agentToken: {id,
 label}` in `approval.list|get` and `settings.request_list|get` for the owner only, and is keyed by the token's public
@@ -1092,13 +1149,11 @@ The desktop shell's JS-to-Rust bridge is **allowlisted**: anything not registere
 not callable from the webview, and that allowlist is the boundary that keeps a UI bug from
 becoming a vault bug. `18_ENDPOINT_INDEX.md §4` indexes the target command list.
 
-**`built`: a command for every one of the 63 broker ops**, each a thin pass-through to one op —
+**`built`: a command for every broker op**, each a thin pass-through to one op —
 eight hand-written as of 2026-08-18 (`ADR-057`: `vault.status`, `vault.unlock`,
 `vault.gate_verify`, `vault.lock`, `whoami`, `graph.snapshot`, `entry.list`, `entry.reveal`) and
-forty-six generated from one `bridge_ops!` table (`ADR-062`'s thirty-four on 2026-09-24, five more the
-same day for `ADR-071`…`ADR-073`, `maintenance.rotate_root` for `ADR-076`, five for `ADR-078` and `util.generate`
-for `ADR-087`) — plus the
-shell's own three commands (`entry_copy`, `copy_text`: the concealed clipboard; `fields_preview`: the
+the rest generated from one `bridge_ops!` table (`ADR-062`, extended with each later op) — plus the
+shell's own commands (`commands::SHELL_COMMANDS`: among them `entry_copy`, `copy_text`, the concealed clipboard, and `fields_preview`, the
 local bulk-paste preview, ADR-078 D5), a typed TypeScript client (`apps/desktop/src/lib/bridge.ts`), and a real
 Content Security Policy on the window. They do not reshape, summarise or re-interpret what the
 broker said, for the same reason the MCP tools do not.
@@ -1205,18 +1260,17 @@ that fails when the registry disagrees with it.
 `16_CROSS_PLATFORM.md` for the named-pipe transport and the keystore tiers §1.4's last row waits
 on.
 
-**Code.** `crates/brokerd/src/protocol.rs` (the envelope and the 26-variant `OpError`, including `PresenceRequired` and `PresenceFailed`);
+**Code.** `crates/brokerd/src/protocol.rs` (the envelope and the `OpError`, including `PresenceRequired` and `PresenceFailed`);
 `crates/brokerd/src/server.rs` (framing, the peer gate, `record_decision`, `record_anomaly`, the
 auth-backoff wiring); `crates/brokerd/src/scope.rs` (cwd and token scope resolution);
 `crates/brokerd/src/ops.rs` (63 dispatched ops, counted with `tools.corpus_check.broker_ops()` —
 the authority for every `built` marking in §4); `crates/brokerd/src/state/durable.rs` (§1.4's
 live unlock);
-`crates/mcp/src/tools.rs` (15 registered tools, `FORBIDDEN_OPS`) and `crates/mcp/src/server.rs`
+`crates/mcp/src/tools.rs` (the registered tools, `FORBIDDEN_OPS`) and `crates/mcp/src/server.rs`
 (the three JSON-RPC methods); `crates/core/src/fields.rs` and `crates/brokerd/src/entry_doc.rs` (§4.1b); `crates/core/src/presence.rs`, `crates/keystore/src/secure_enclave.rs` and `native/macos/presence` (§4.2, §4.2a);
-`crates/cli/src/main.rs` and `crates/cli/src/fields.rs` (24 top-level match arms — counting every
-nested `node`/`grant`/`gate`/`pending`/`notes`/`field` arm as well gives 47, §2.1);
+`crates/cli/src/main.rs` and `crates/cli/src/fields.rs` (the top-level match arms of `run`, §2.1);
 `apps/desktop/src-tauri/src/commands.rs` (a bridge command per broker op — 8 hand-written, the rest from the
-`bridge_ops!` table — with the shell's own `entry_copy`, `copy_text`, `fields_preview` and, since ADR-098, the Touch ID prompt commands in `src/presence.rs` registered beside them in `src/lib.rs`; the per-op command counts in this document were last re-derived at 53 and have not been re-measured for ADR-098);
+`bridge_ops!` table — with the shell's own `entry_copy`, `copy_text`, `fields_preview` and, since ADR-098, the Touch ID prompt commands in `src/presence.rs` registered beside them in `src/lib.rs`);
 `scripts/emergency-decrypt.mjs` (envelope versions 1 and 2).
 
 **Tests.** `crates/brokerd/tests/isolation.rs` — I-11 (cwd scoping), I-12 (token/workdir
@@ -1230,13 +1284,7 @@ recovery path. `crates/brokerd/tests/durable_vault.rs` — §1.4's live unlock, 
 and `node.set_workdirs`, and — ADR-071…073 — `node.update`, `node.policy`, `notes.*` and
 `entry.create_batch`; `rotate_root.rs`, `adr077_ops.rs` and `audit_actor.rs` — ADR-076, ADR-077;
 `field_model.rs`, `field_seal_joint.rs`, `seal_durable.rs`, `approval_locked.rs` and `isolation.rs` I-27…I-29 — ADR-078, ADR-079.
-`cargo test --workspace -- --list`: 813 tests in 50 test binaries (45 compiled test executables plus
-five doc-test targets that find no doc test), counted 2026-10-03 on this tree. The last full pass/fail
-run recorded is 571 passing, 0 failing, 41 test binaries (2026-10-02; earlier: 448
-passing, 37 binaries on 2026-09-24; 406 passing, 35 test binaries on 2026-09-13 — run
-`34743281942`; 397 passing, 33 test binaries, verified 2026-08-18); the run on this tree is the
-orchestrator's gate, recorded in `BUILD_LOG.md`. The desktop shell's own suite, outside the workspace
-(`cargo test` in `apps/desktop/src-tauri`): 186 tests listed in 12 test executables.
+Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 
 **Verification.** `python3 -m tools.corpus_check endpoints` proves, in both directions, that every
 op named in `18_ENDPOINT_INDEX.md` exists in `ops.rs` and every op `ops.rs` dispatches is named

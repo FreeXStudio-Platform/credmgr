@@ -159,7 +159,7 @@ fn is_padded_base64_line(line: &str) -> bool {
         || (bytes.iter().any(u8::is_ascii_lowercase) && bytes.iter().any(u8::is_ascii_uppercase));
     !body.is_empty()
         && (pads == 2 || (pads == 1 && looks_random))
-        && whole.len() % 4 == 0
+        && whole.len().is_multiple_of(4)
         && bytes
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/')
@@ -201,7 +201,7 @@ fn looks_like_assignment(line: &str) -> bool {
         .any(|b| b.is_ascii_digit() || *b == b'+' || *b == b'/')
         || (bytes.iter().any(u8::is_ascii_lowercase) && bytes.iter().any(u8::is_ascii_uppercase));
     let base64_tail =
-        (1..=2).contains(&pads) && whole.len() % 4 == 0 && base64_alphabet && looks_random;
+        (1..=2).contains(&pads) && whole.len().is_multiple_of(4) && base64_alphabet && looks_random;
     !base64_tail
 }
 

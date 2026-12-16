@@ -117,7 +117,7 @@ ensure_cyclonedx() {
   cargo cyclonedx --version >/dev/null 2>&1 && return 0
   [[ "${CREDMGR_RELEASE_NO_INSTALL:-0}" == 1 ]] && rl_die "cargo-cyclonedx is not installed (cargo +stable install --locked cargo-cyclonedx)"
   rl_info "cargo-cyclonedx is missing - installing it with the stable toolchain (CREDMGR_RELEASE_NO_INSTALL=1 forbids this)"
-  # From a neutral directory with +stable: this tree pins rustc 1.78, which is too old to build it.
+  # From a neutral directory with +stable: this tree pins an exact rustc (1.94.1, ADR-178), which may be older than the one cargo-cyclonedx needs.
   ( cd "${TMPDIR:-/tmp}" && cargo +stable install --locked cargo-cyclonedx ) || rl_die "could not install cargo-cyclonedx"
   cargo cyclonedx --version >/dev/null 2>&1 || rl_die "cargo-cyclonedx installed but 'cargo cyclonedx' still does not run"
 }
@@ -152,6 +152,9 @@ cp target/release/credmgr target/release/credmgrd "$STAGE/bin/"
 # ADR-098: the Secure Enclave / Touch ID helper ships beside the CLI and the broker (they find it there).
 "$V2/native/macos/presence/build.sh" "$WORK/native" >/dev/null || rl_die "the Touch ID helper did not build (needs Xcode's swiftc)"
 cp "$WORK/native/credmgr-presence" "$STAGE/bin/"
+# X09 / ADR-188: the session-lock helper ships beside the broker too; credmgrd starts it only from its own directory.
+"$V2/native/macos/session-watch/build.sh" "$WORK/native" >/dev/null || rl_die "the session-lock helper did not build (needs Xcode's swiftc)"
+cp "$WORK/native/credmgr-session-watch" "$STAGE/bin/"
 cp packaging/com.credmgr.brokerd.plist "$STAGE/packaging/"
 cp RELEASE.md CHANGELOG.md SECURITY.md LICENSE "$STAGE/"
 

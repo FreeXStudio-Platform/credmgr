@@ -1,0 +1,189 @@
+{
+  "_comment": "Recorded credmgr-presence helper replies (design 29 section 7.1, devkey_protocol_vectors). Both helper clients parse every reply here: crates/keystore (the broker and CLI client, tests/conformance) and the desktop shell (apps/desktop/src-tauri/tests/presence_vectors.rs). A change to either client's parsing that changes an answer below fails its test. Values are generated, not taken from a real key.",
+  "version": 1,
+  "vectors": [
+    {
+      "name": "probe_touchid_production",
+      "cmd": "probe",
+      "reply": {
+        "ok": true,
+        "secureEnclave": true,
+        "biometry": "touchid",
+        "passcode": true,
+        "variant": "credmgr-presence-variant:production"
+      },
+      "expect": {
+        "probe": {
+          "secureEnclave": true,
+          "biometry": "touchid",
+          "passcode": true,
+          "production": true
+        }
+      }
+    },
+    {
+      "name": "probe_unattended_test_helper",
+      "cmd": "probe",
+      "reply": {
+        "ok": true,
+        "secureEnclave": true,
+        "biometry": "none",
+        "passcode": false,
+        "variant": "credmgr-presence-variant:unattended-test"
+      },
+      "expect": {
+        "probe": {
+          "secureEnclave": true,
+          "biometry": "none",
+          "passcode": false,
+          "production": false
+        }
+      }
+    },
+    {
+      "name": "probe_intel_mac_without_a_chip",
+      "cmd": "probe",
+      "reply": {
+        "ok": true,
+        "secureEnclave": false,
+        "biometry": "none",
+        "passcode": true,
+        "variant": "credmgr-presence-variant:production"
+      },
+      "expect": {
+        "probe": {
+          "secureEnclave": false,
+          "biometry": "none",
+          "passcode": true,
+          "production": true
+        }
+      }
+    },
+    {
+      "name": "enroll_presence",
+      "cmd": "enroll",
+      "reply": {
+        "ok": true,
+        "blob": "AQIDBAUGBwg=",
+        "public": "BFFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE="
+      },
+      "expect": {
+        "enrolled": {
+          "blob": "AQIDBAUGBwg=",
+          "public": "BFFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVFRUVE="
+        }
+      }
+    },
+    {
+      "name": "sign",
+      "cmd": "sign",
+      "reply": {
+        "ok": true,
+        "signature": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIg=="
+      },
+      "expect": {
+        "signature": "IiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIiIg=="
+      }
+    },
+    {
+      "name": "error_cancelled",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "cancelled",
+        "detail": "dismissed"
+      },
+      "expect": {
+        "error": {
+          "device": "cancelled",
+          "desktop": "presence_cancelled"
+        }
+      }
+    },
+    {
+      "name": "error_locked_out",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "locked_out",
+        "detail": "biometry locked"
+      },
+      "expect": {
+        "error": {
+          "device": "locked_out",
+          "desktop": "presence_locked_out"
+        }
+      }
+    },
+    {
+      "name": "error_unavailable",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "unavailable",
+        "detail": "no chip"
+      },
+      "expect": {
+        "error": {
+          "device": "unavailable",
+          "desktop": "presence_unavailable"
+        }
+      }
+    },
+    {
+      "name": "error_failed",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "failed",
+        "detail": "something"
+      },
+      "expect": {
+        "error": {
+          "device": "failed",
+          "desktop": "presence_error"
+        }
+      }
+    },
+    {
+      "name": "error_bad_request",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "bad_request",
+        "detail": "unknown cmd"
+      },
+      "expect": {
+        "error": {
+          "device": "malformed",
+          "desktop": "presence_error"
+        }
+      }
+    },
+    {
+      "name": "error_unknown_code_is_failed",
+      "cmd": "probe",
+      "reply": {
+        "ok": false,
+        "error": "something_new"
+      },
+      "expect": {
+        "error": {
+          "device": "failed",
+          "desktop": "presence_error"
+        }
+      }
+    },
+    {
+      "name": "error_not_json",
+      "cmd": "probe",
+      "raw": "this is not JSON",
+      "expect": {
+        "error": {
+          "device": "failed",
+          "desktop": "presence_error"
+        }
+      }
+    }
+  ]
+}

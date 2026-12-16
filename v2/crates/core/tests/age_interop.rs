@@ -4,7 +4,9 @@
 //!    parses the header, checks the MAC, unwraps the file key from either stanza type and reads the
 //!    chunked payload (including the empty file, an exact multiple of 64 KiB and one byte over).
 //! 2. The real `age` binary, when one is on `PATH` (or named by `CREDMGR_AGE_BIN`): an X25519 file made
-//!    here must open with `age -d -i <identity>`. The test passes vacuously without it, and says so.
+//!    here must open with `age -d -i <identity>`. The test passes vacuously without it and says so, unless `CREDMGR_STRICT_SKIPS=1`, which makes it fail instead (S26).
+
+mod common;
 
 use base64::engine::general_purpose::STANDARD_NO_PAD as B64;
 use base64::Engine;
@@ -248,11 +250,11 @@ fn the_real_age_binary_opens_what_this_writes() {
     let keygen =
         std::env::var("CREDMGR_AGE_KEYGEN_BIN").unwrap_or_else(|_| "age-keygen".to_string());
     let Ok(generated) = Command::new(keygen).output() else {
-        eprintln!("skipped: no `age-keygen` on PATH (set CREDMGR_AGE_KEYGEN_BIN)");
+        common::skip_or_panic("`age-keygen` on PATH (set CREDMGR_AGE_KEYGEN_BIN)");
         return;
     };
     if !generated.status.success() || Command::new(&bin).arg("--version").output().is_err() {
-        eprintln!("skipped: no usable `age` binary");
+        common::skip_or_panic("a usable `age` binary (set CREDMGR_AGE_BIN)");
         return;
     }
     let identity_file = String::from_utf8(generated.stdout).unwrap();

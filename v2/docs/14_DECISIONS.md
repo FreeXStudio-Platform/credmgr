@@ -1112,6 +1112,17 @@ conflict + capability + locked refusal; remove manifest-removal + archive + conf
 renaming, day-8 expiry, never-removed not-found, capability refusal) — 24 new tests, all real
 `ops::dispatch` calls against a real `BrokerState`, no mocked authorization boundary.
 
+**Amendment (P-12, 2026-11-30) · a ref is never handed out twice, across a restart too.** The counter was
+monotonic only for a broker's life: at unlock it continued past the highest ref in the *live* manifests, so a
+removed entry's ref (and a sealed node's) was handed to the next new entry after a restart, and restoring the
+removed one then left two live entries with one ref (found by T17's wire probe: ref 1001 reused). The signed
+registry now carries `refHighWater`, the highest ref ever issued, written on every registry write; unlock
+continues past the larger of it and the highest live ref. A registry written before the amendment has no mark:
+that one load also reads the verified removed-entry records and the sealed-node manifests, and the next write
+records the mark. A record that fails its tag is skipped there (it is reported and purged elsewhere) and never
+stops an unlock. Tests: `crates/brokerd/tests/p12_ref_restart.rs` (restart after a removal, the signed mark,
+a registry without the mark).
+
 ---
 
 ## ADR-049 · `audit.tail`/`audit.get` built for real, plus the write-side gap they exposed:
@@ -1711,6 +1722,14 @@ apply-vs-dry-run and its refusal to resign a tampered manifest, `--rebuild-regis
 before-presence ordering, backup's real encrypted output and retention pruning) — plus
 `crates/mcp/tests/i13_tool_registry.rs`'s existing walk confirming all three stay absent from the
 MCP surface.
+
+**Amendment (S10, decision 15A, 2026-11-30) · `verify` refuses an agent in the broker.** The op's help
+metadata already called `verify` human-only and the MCP already kept it off its surface, but the broker gated it
+on `list` alone, so an agent on the socket (cwd scope or agent token) got the full report, tampered-manifest
+findings included. `maintenance.verify` now calls `refuse_agent` first, like `doctor` and `backup`: an
+`Origin::Agent` caller gets `capability_not_held` (`admin`) whatever it holds. Human callers (UI, CLI) are
+unchanged. Tests: `crates/brokerd/tests/maintenance.rs` (`verify_refuses_an_agent_caller_even_with_every_capability`,
+`verify_still_runs_for_a_cli_caller`).
 
 ---
 
@@ -3680,7 +3699,8 @@ cannot reopen a stored blob.
    `approval_pending` nothing could complete; an approval whose vault locked before the requester came back
    is `approval_denied` with reason `"locked"`. Request ids are 128-bit. Fail-closed stays the default
    throughout: undecided at 120 seconds is denied. In-memory fixtures (ADR-042's tests) behave as before.
-5. **Node ids** are `[a-z0-9][a-z0-9_-]{0,63}`; `global`, `orphan`, `removed-entries` and `entry-history`
+5. **Node ids** are `[a-z0-9][a-z0-9_-]{0,15}` (amended by S29, 2026-11-30: it was `{0,63}`, but an envelope
+   header holds at most 16 bytes of node id, so a longer id was created and then failed at its first entry write); `global`, `orphan`, `removed-entries` and `entry-history`
    are reserved. Enforced where an id is chosen (`node.create`); an id that already exists is never refused
    at load — a weaker path-safety check guards the file moves for those.
 6. **Root-key rotation (ADR-076) re-wraps everything this ADR added.** A rotation re-seals the cold key
@@ -5727,3 +5747,905 @@ private repository (K-15).
 **Built on 2026-11-20:** (2), (4), (5)–(12), (23), on branches `feat/adr174-d1` (5–8), `feat/adr174-d2` (9–12) and
 `feat/adr174-d3` (2, 4, 23); each lane amends the ADR it closes. Already true of the code: (13), (14), (24)–(30). Recorded for
 later phases: (1), (3), (15)–(22).
+
+## ADR-175 · Audit appends are serialised, and an answered token-less status poll is not recorded (2026-11-27)
+
+**Status:** accepted (operator's standing go-ahead of 2026-11-20 on open work; found in the rc.3 built-app press).
+
+**Context.** The rc.3 press (`RELEASE_VERIFICATION.md §18`) made the audit report say the hash chain did not verify, three
+times in a row. On the throwaway vault every line chained correctly, but the signed `.tip` named 111 lines and a last hash
+that matched no line in the log. `server::serve` gives each connection its own thread and requests hold the barrier shared
+(ADR-076), while `audit::append` read the log, wrote it back and then signed the tip with no lock: two appends that read the
+same last line both wrote "line N", one record was overwritten, and the tip of the lost one survived. From then on K-9
+(ADR-156) rightly refused to sign over a log the tip does not vouch for, so the trail failed to verify for good. The poller
+that made two writes at once common was the app's own: the approval notifier (ADR-173) and the Lock screen (ADR-090) ask
+`vault.status` without a token every four to five seconds, and each answer was recorded as an `Agent` call (278 of 426
+records on the press vault).
+
+**Decision.**
+1. `credmgr_store::audit::append` holds a process-wide lock across its read, log write and tip write. Across processes the
+   vault lock (`flock`, ADR-076) already keeps a second broker out. A root-key rotation re-signs tips under the exclusive
+   barrier, so no append runs beside it.
+2. An answered request that ADR-090 already calls passive (no token, `vault.status` or `vault.approval_get`) writes no audit
+   record. A refused one is still recorded, and so is every request made with a token. These polls carry no vault data and
+   are not use of the vault; recording them hid the records that matter and labelled the owner's own app as an agent.
+
+**Not changed.** A trail that already fails to verify stays failed: K-9 does not sign over damage, and this ADR does not add
+a repair. A vault that met the race keeps saying so until the month rolls over; the records it holds are still chained.
+
+**Tests.** `crates/store/src/audit.rs::concurrent_appends_keep_every_record_and_a_verifying_tip` (red before the lock: the
+appends failed outright); `crates/brokerd/tests/passive_status_audit.rs`.
+
+## ADR-176 · Order of work to 2.0.0: the multi-OS foundation first, then macOS finished, then the release (2026-11-27)
+
+**Status:** accepted for the order of work (operator's instruction of 2026-11-27). The list of foundation items is
+**proposed**, not decided: it waits for the operator's answer to "Decisions to confirm" in `OPEN_WORK_REGISTER.md`.
+
+**Context.** ADR-147 item 2(d) moved "the Windows and Linux keystores and the named-pipe transport" to `2.1`. The
+groundwork those ports stand on moved with them, although it is not port work: three copies of the client transport
+that only speak Unix sockets, peer identity that assumes a Unix uid and a readable working directory, non-Unix
+placeholders that compile and silently do nothing (an exclusive vault lock that returns `Ok(())`), a keystore trait the
+code does not actually go through, and an owner login that is a bearer token in the environment. Several of these fix
+a file format, a crate boundary or a token rule, so changing them after `2.0.0` breaks vaults or scripts that already
+exist. Evidence, with file and line: section B of `OPEN_WORK_REGISTER.md` (repository root).
+
+**Decision (operator, 2026-11-27).**
+1. The order of work is: **(1) build the foundation that lets CredMgr run on more than one operating system; (2)
+   finish the macOS version with every function implemented; (3) release `2.0.0`.**
+2. This supersedes ADR-147 item 2(d) **only for the groundwork**. The Windows and Linux ports themselves stay in `2.1`.
+3. ADR-147 item 3 stands unchanged: `2.0.0` is macOS on Apple Silicon only, and no document may promise Windows or
+   Linux for `2.0.0`.
+4. The rule of this project also stands: each foundation item is documented before it is built (the `MISSING` rows
+   M01 to M09 in the register name the documents).
+
+**Proposed, awaiting confirmation.** Foundation rows X01 to X09 before `2.0.0` (minimum Rust version; fail-closed
+non-Unix stubs; one `credmgr-ipc` crate with an opaque owner identity; one implementation of the folder rules; a
+Windows compile-only CI leg; platform-neutral device-key and counter-anchor traits with a keystore field in the wrap
+files; agent tokens as the primary scope; the owner token bound to its process; session-lock observers in the broker).
+Use-without-reveal (ADR-153 phase 1), a signed opt-in updater and import from other password managers are proposed
+for `2.0.0` as well. Each has its own row, size and dependency in the register; none is built until confirmed.
+
+**Rejected.** Promising Windows or Linux for `2.0.0` (ADR-147 item 3). Leaving the groundwork in `2.1`: the format and
+token changes would then land on vaults and scripts already in use.
+
+**Consequence.** `OPEN_WORK_REGISTER.md` was rewritten as the single list of open work, and
+`docs/FINISH_LINE_PLAN.md` (repository root `docs/`) holds the route. No code changes with this ADR.
+
+## ADR-177 · The proposals of ADR-176 are confirmed: what moves into 2.0.0 and what is scheduled for 2.1 (2026-11-27)
+
+**Status:** accepted (operator, 2026-11-27: "do as you recommend", in answer to the seven decisions listed in
+`OPEN_WORK_REGISTER.md`).
+
+**Decision.**
+1. **Foundation before 2.0.0:** register rows X01 to X09 (minimum Rust version; fail-closed non-Unix stubs; one
+   `credmgr-ipc` crate with an opaque owner identity; one implementation of the folder rules; a Windows compile-only
+   CI leg; device-key and counter-anchor traits with a keystore field in the wrap files; agent tokens as the primary
+   scope; the owner token bound to its process; session-lock observers in the broker).
+2. **Use-without-reveal is in 2.0.0** (ADR-153 phase 1, K-25): the `use` capability, `cmref:` references,
+   `credmgr run` and the MCP tools that go with them. ADR-174 item 3 (no plaintext `.env` export) is unchanged and
+   becomes correct once `credmgr run` exists.
+3. **The owner login token is bound to the process that asked for it before 2.0.0.** Re-opens the
+   `eval "$(credmgr unlock)"` idiom inherited from V1; the binding rule is specified before it is built (row M07).
+4. **A signed, opt-in updater is built, in the desktop app and never in `credmgrd`** (ADR-153 item 4 stands).
+   Assumption A-6 permits it; `21_RELEASE_AND_INTEGRITY.md` §4 is amended when the design is written (row M08).
+5. **Import from other password managers is in 2.0.0** (1Password, Bitwarden, Apple Passwords, KeePass exports).
+6. **Scheduled for 2.1:** the printable emergency kit built on the recovery code; an SSH agent with Enclave-bound
+   keys and a git credential helper; a FIDO2 second factor; the opt-in breach check. Emergency decrypt of Orphaned
+   entries stays declined (ADR-174 item 14).
+7. ADR-147 item 3 stands: `2.0.0` is macOS on Apple Silicon only.
+
+**Consequence.** ADR-020 (one global MCP registration scoped by working directory) is re-opened by item 1 and is
+superseded when the token-scope design (row M07) is accepted. Each item is documented before it is built; no code
+changes with this ADR.
+
+## ADR-178 · Minimum Rust version 1.89 for the security workspace, and one pinned toolchain for both workspaces (2026-11-30)
+
+**Status:** Accepted (2026-11-30, owner decision 1A; register row X01; written 2026-11-27 for ADR-176 and ADR-177
+item 1). Applied by the pull request that accepts it: the toolchain pins, `rust-version`, the CI references and the
+compiler lints the newer toolchain raises; no dependency is upgraded and no crate is added (item 5). Companion design:
+`32_PLATFORM_SEAMS_AND_CI_MATRIX.md` (the fail-closed rule, the Windows compile-only leg and the CI matrix that carries
+the MSRV leg).
+
+**In one paragraph.** The security workspace's minimum Rust is 1.89; both workspaces build with one pinned compiler,
+1.94.1. Why: the fix for RUSTSEC-2026-0387 (`crypto-bigint` >= 0.7.6) needs a RustCrypto generation that requires
+Rust 1.85 or newer, so the 1.78 pin was the blocker for it; the foundation rows X03 (`credmgr-ipc`), X06
+(`DeviceKey`/`CounterAnchor`) and the importer (35) need a floor above 1.78 as well (`edition2024` manifests at 1.85,
+`File::try_lock` at 1.89, `zbus` 6 at 1.89); and two compilers per release (1.78.0 for the daemon, 1.94.1 for the app's
+copy of the same `core`) is a defect, not a feature.
+
+**Context.**
+
+*What is pinned today.* Two toolchain files, two Cargo workspaces, two lockfiles:
+
+- `v2/rust-toolchain.toml` pins `channel = "1.78.0"` and governs everything run from `v2/`: the six crates of the
+  security workspace (`core`, `store`, `keystore`, `brokerd`, `cli`, `mcp`), so `credmgrd`, `credmgr` and the MCP
+  server. `v2/Cargo.toml` `[workspace.package]` sets `rust-version = "1.78"` and every member inherits it.
+  `v2/Cargo.lock` is lockfile `version = 3`.
+- `v2/apps/desktop/src-tauri/rust-toolchain.toml` pins `channel = "1.94.1"` and governs the desktop shell only, its
+  own workspace (`exclude = ["apps/desktop/src-tauri"]`, ADR-035), with no `rust-version` field and its own
+  `Cargo.lock` (`version = 4`). The shell links `credmgr-core` by path, so the copy of `core` inside the shipped app
+  is compiled by 1.94.1 while the copy inside `credmgrd` is compiled by 1.78.0.
+- CI repeats the pins by hand: `security.yml` uses an action pinned to the 1.78.0 toolchain for `v2-deny`,
+  `v2-audit`, `v2-isolation`, `v2-airlock`, `v2-endpoint-matrix`, and `toolchain: '1.94.1'` for
+  `v2-desktop-bridge`, which also builds `credmgr-brokerd` and `credmgr-cli` with `cargo +1.94.1` (`security.yml:164`)
+  — so the security workspace is already known to build on 1.94.1. `build.yml` runs `{1.78.0, stable}`.
+
+*What the 1.78 floor has cost.* Rust 1.85 stabilised Cargo's `edition2024` manifest feature; below it Cargo cannot
+parse a manifest that uses it. That one wall produced ADR-035 (the shell's separate workspace), ADR-036 (the crypto
+crates held a generation back, `zeroize_derive = "=1.4.2"`, `proptest = "=1.4.0"`), the `base64ct = "=1.6.0"` pin in
+`crates/keystore/Cargo.toml`, the `totp-rs` feature trimming in `crates/core/Cargo.toml`, ADR-133's hand-written
+`age` format, and the third scoped `unsafe` block in `credmgr-brokerd` (`state/rotate/vault_lock.rs:118-131`,
+`libc::flock`), because the 1.78 standard library has no file lock.
+
+*What the foundation and the 2.1 ports need.* Read from crates.io on 2026-11-27 (API `rust_version` field of the
+newest stable release) or from the copy in the local Cargo registry where marked "lock":
+
+| Need | Crate / feature | Version looked at | Declared minimum Rust | Source |
+|---|---|---|---|---|
+| Named pipes (X03, X12) | `interprocess` | 2.4.4 (lock) · 2.4.10 (latest) | 1.75 | registry `Cargo.toml` · crates.io API |
+| Win32 bindings, raw | `windows-sys` | 0.61.2 (lock and latest) | 1.71 | registry · crates.io API |
+| Win32 bindings, COM/WinRT (Hello, NCrypt) | `windows` | 0.62.2 | 1.82 | registry (desktop lock) · crates.io API |
+| TPM 2.0 (X11) | `tss-esapi` | 7.7.0 (latest stable) | 1.85.0 | crates.io API |
+| D-Bus, Secret Service, logind (X09 Linux, X11) | `zbus` | 6.5.0 (latest) | 1.89 | crates.io API |
+| Secret Service client | `secret-service` | 6.0.0 · 5.2.0 | 1.89.0 · 1.87.0 | crates.io API |
+| Secret Service client | `oo7` | 0.7.3 | 1.95 | crates.io API |
+| Cross-OS keyring | `keyring` | 4.2.0 | 1.88.0 | crates.io API |
+| Unix syscalls (alternative to raw `libc`) | `nix` · `rustix` | 0.32.0 · 1.1.5 | 1.69 · 1.65 | crates.io API · registry |
+| Already used | `libc` | 0.2.189 (lock) | 1.65 | registry |
+| File lock without `unsafe`, and `LockFileEx` on Windows | `std::fs::File::{lock, try_lock, unlock}` and `TryLockError` | std | **1.89.0** | `doc.rust-lang.org/std/fs/struct.File.html` ("since 1.89.0"; `flock` on Unix, `LockFileEx` on Windows) |
+| `edition2024` manifests | Cargo | — | 1.85 | Rust 1.85 release |
+
+Confirmed in review (2026-11-27) against primary sources: the Rust 1.89.0 release announcement (2025-08-07) lists
+`File::lock`, `File::lock_shared`, `File::try_lock`, `File::try_lock_shared` and `File::unlock` as stabilised; the
+`std::fs::TryLockError` page marks it stable since 1.89.0; the `std::fs::File` page documents `try_lock` as
+`flock(LOCK_EX | LOCK_NB)` on Unix and `LockFileEx(LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY)` on Windows,
+and says this mapping "may change in the future" — so the exclusion tests, not the documentation, are what prove the
+vault lock after the switch. On Windows a file opened only for append cannot be locked; the lock file is opened
+read-write. Unconfirmed: the crates.io figures were read through a fetch-and-summarise tool, not by downloading each
+manifest;
+each must be re-read from the crate's own `Cargo.toml` when the crate is added. Not checked at all: whether the
+current majors of `sha2`/`hkdf`/`chacha20poly1305` build on 1.89 without further pins (they need ≥ 1.85 for
+`edition2024`; their own `rust-version` was not read), and whether `peer_cred` on `UnixStream` is stable (it was not
+at the time of writing, so `peer.rs` keeps its `unsafe`).
+
+**Decision.**
+1. **The security workspace's minimum supported Rust version is 1.89.** `v2/Cargo.toml` `[workspace.package]`
+   `rust-version = "1.89"`. Reason: 1.89 is the first release with `std::fs::File::try_lock`, which replaces the
+   `flock` `unsafe` block and gives the Windows build a real `LockFileEx` exclusion for free (the fail-closed rule,
+   X02); it is above every floor the ports need except `oo7`; it is old enough (stable since 2025) that no
+   contributor or packager is excluded.
+2. **Both workspaces pin the same exact toolchain**, in both `rust-toolchain.toml` files: `1.94.1`, the version the
+   shell already uses and CI has already built the broker and CLI with. Releases of `credmgrd`, `credmgr` and the
+   app are then built by one compiler. `rust-version` (the floor) and the pin (the build compiler) are different
+   things and are allowed to differ.
+3. **The floor is proven, not asserted:** a CI leg type-checks the security workspace on exactly `1.89.0` on every
+   ready pull request (`cargo check --workspace --all-targets`) and runs its full test suite on `1.89.0` weekly
+   (`32_PLATFORM_SEAMS_AND_CI_MATRIX.md §5.3`, the `msrv` leg). A floor no job builds on is a comment.
+4. **The two workspaces stay separate** (ADR-035's structure stands, its reason changes): separate lockfiles keep
+   Tauri's large graph out of the security crates' lock and out of `cargo deny`'s view of them. What changes is that
+   the shell may now depend by path on a security-workspace crate whose own manifest builds at the pin — in
+   particular the planned `credmgr-paths` (the folder rules, X04) and `credmgr-ipc` (X03), retiring the hand-copied
+   `vault_paths.rs` and `presence.rs::state_dir` (`28_IPC_AND_PEER_IDENTITY.md §4.4`). It still never links
+   `credmgr-store` or `credmgr-keystore`: crypto and key files have no business in the shell process (ADR-001,
+   `28_IPC_AND_PEER_IDENTITY.md §5`). The shell's `rust-version`, if it declares one, is the same 1.89.
+5. **This ADR changes the toolchain only.** It does not upgrade any dependency, does not remove any `=` pin, does
+   not change `resolver = "2"` and does not touch either `Cargo.lock`. Each of those is a separate change with its
+   own review: un-pinning the ADR-036 crypto generation is a crypto-library major upgrade, not a compiler bump.
+6. **Raising it later.** The floor moves only by an ADR that names the dependency or standard-library feature that
+   needs it and the version that first provides it. The pin moves at most once per CredMgr minor release, in its own
+   pull request, with every gate run on both workspaces, never during a release-candidate freeze, and only to a
+   stable release at least two weeks old. Both pins move together. The pin is never below the floor.
+7. **Resolver (recommended, separate pull request after this one):** `resolver = "3"` (MSRV-aware, Cargo 1.84+), so
+   a future `cargo update` prefers versions whose `rust-version` the floor satisfies instead of silently resolving
+   something only a newer compiler can build.
+
+**Outcome of applying it (2026-11-30).** Both `rust-toolchain.toml` files read `1.94.1`; `v2/Cargo.toml` reads
+`rust-version = "1.89"`; `build.yml` and `security.yml` name 1.94.1. The compiler lints that 1.94.1 raises over 1.78
+(`manual_is_multiple_of`, `unnecessary_map_or`, `manual_pattern_char_comparison`, `manual_contains`,
+`doc_lazy_continuation`) were fixed in the code, none allowed. The advisory
+RUSTSEC-2026-0387 is **not** cleared by this ADR: the fixed `crypto-bigint` 0.7 arrives only with `p256` 0.14, which
+needs `ecdsa` 0.17, `elliptic-curve` 0.14, `rand_core` 0.10 and eight crates this tree does not contain today
+(`cmov`, `cpubits`, `ctutils`, `hybrid-array`, `primefield`, `r-efi`, `serdect`, `wnaf`) and a changed random-number
+API at every `SigningKey::random` call site. That is the crypto-library major upgrade item 5 keeps out of this
+change; the ignore stays in `deny.toml` and `.cargo/audit.toml`, now with the real blocker as its reason.
+
+**Rejected.**
+- *Stay at 1.78.* Keeps the hand-rolled `flock`, leaves the Windows vault lock with nothing to call, and blocks
+  `tss-esapi`, `zbus`, `keyring` and `windows` outright; every port would start by re-litigating this.
+- *1.85 (the `edition2024` floor).* Unblocks manifests and `tss-esapi`, but not `File::lock`, `zbus` 6 or
+  `keyring` 4; it would be raised again within the foundation.
+- *1.95, to admit `oo7`.* Raises the floor for one optional Linux crate whose job `zbus`/`secret-service` also do.
+  Re-open when X11 chooses its Secret Service client.
+- *Pin = floor in the security workspace (today's model, at 1.89.0).* Keeps two compilers per release (1.89.0 for
+  the daemon, 1.94.1 for the app's copy of the same `core`).
+- *A floating `stable` channel.* Not reproducible; a release must name its compiler.
+- *Merge the two workspaces into one.* Puts Tauri's graph into the security lock and its advisories into the
+  security crates' `cargo deny` result.
+
+**Consequence.**
+- **Re-verification before merge:** `cargo build --workspace --locked`, `cargo test --workspace --locked`,
+  `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo fmt --check` on 1.94.1 and on 1.89.0;
+  the endpoint matrix, airlock and journey scripts; `cargo deny check` and `cargo audit`; the shell's
+  `cargo test --locked`. Expect new clippy lints between 1.78 and 1.94 to fail `-D warnings`; they are fixed in the
+  same pull request, not allowed.
+- **Lockfiles:** with `--locked`, any attempt by the newer Cargo to rewrite `v2/Cargo.lock` (it is `version = 3`)
+  fails the build visibly instead of changing silently; whether Cargo 1.94 keeps a v3 lock untouched was not
+  verified and is the first thing the pull request shows. No dependency resolves differently under resolver v2: the
+  v2 resolver ignores `rust-version`. The risk runs the other way: some crates already in `v2/Cargo.lock` may only
+  have been building because nothing newer than 1.78 was ever asked of them — unaffected by a newer compiler.
+- **Edits that come with it:** both `rust-toolchain.toml` files and their comments; `v2/Cargo.toml`'s
+  `rust-version` and comments; the comment blocks in `crates/core/Cargo.toml` and `crates/keystore/Cargo.toml` that
+  explain pins "for the 1.78 MSRV" (the pins stay; the comments must say they are now kept by choice, pending a
+  separate upgrade); every toolchain reference in `build.yml` and `security.yml` (the action SHA pinned to 1.78.0
+  and the matrix value); the self-hosted workflow needs no edit — it reads `v2/rust-toolchain.toml` and rustup
+  installs the new pin into the runner user's own toolchain directory on first use, which needs that runner to
+  reach the Rust distribution server once.
+- **Documents that become wrong:** `16_CROSS_PLATFORM.md` §2 (table, "MSRV 1.78"), §2.1 (the generation-behind
+  paragraph), §8.1 (the toolchain split); ADR-035's reason (structure stands); ADR-036's "re-attempt when the pin
+  moves" becomes a live option; the `brokerd/src/locked_key.rs` and `vault_lock.rs` module comments that justify
+  `unsafe` by "no safe wrapper in the MSRV's standard library" (true for `mlock`, no longer for `flock`).
+- **Unblocks:** X02 (a real vault lock on Windows through `File::try_lock`), X03/X04 (the shell may share
+  `credmgr-paths` and `credmgr-ipc`), X06/X11 (`tss-esapi`, `zbus`), X09's Linux mapping (`zbus` for logind), X12
+  (`windows`, `windows-sys`, `interprocess` already fine), and re-trying the `age` crate in place of ADR-133's
+  hand-written format if wanted (not proposed here).
+
+**Tests.** The `msrv` CI leg (build + test on 1.89.0, Linux); the existing gates on the 1.94.1 pin; a guard in
+`tools/` that fails when the two `rust-toolchain.toml` files name different channels or when `rust-version` is
+absent from `v2/Cargo.toml`; after X02, `crates/brokerd/src/state/rotate/vault_lock.rs` carries no `unsafe` (its
+`#![allow(unsafe_code)]` at `:35` goes) and the existing exclusion tests still pass (`crates/brokerd/tests/rotate_root.rs`
+from `:2663`, `crates/brokerd/tests/startup_output.rs::a_second_broker_on_the_same_vault_refuses_without_naming_the_socket`).
+
+## ADR-179 · An audit month damaged before ADR-175 can be acknowledged, never repaired: a signed marker re-anchors the chain and the damage stays visible for good (2026-11-27)
+
+**Status:** proposed (register row S20). Amends ADR-175's "Not changed" paragraph, which said "this ADR does not add a
+repair".
+
+**Context.** Before ADR-175, two concurrent `audit::append` calls could both chain to the same last line: one record
+was overwritten and the signed `<year-month>.tip` was left naming a line count and a last hash that match no line
+(`crates/store/src/audit.rs:148-214` before the `APPEND_LOCK` at `:143-162`). From then on K-9 (ADR-156 item 6) does
+what it must: `tip_vouches_for` (`audit.rs:224-271`) refuses to sign a new tip over a log the old tip does not vouch
+for, so every later append writes its record (still correctly chained) and leaves the tip as it was, and
+`audit::verify` (`audit.rs:328-377`) fails the month for good (`tip.line_count != lines.len() || tip.last_hash !=
+last_hash`, `:369-374`). `audit.report` turns that into `chain.verified: false` for every period that touches the month
+(`crates/brokerd/src/ops/stable_ops.rs:611-622`), and `credmgr verify` says the same. Waiting for the month to roll
+over only moves the failure out of the default period; the month never verifies again.
+
+The damage has one signature, and it is **not unique to the race**. After the race the chain from genesis is intact,
+the tip's HMAC verifies under the root key, `tip.line_count` is at most the number of lines, and the line at position
+`tip.line_count` hashes to something other than `tip.last_hash`. Because the chain is plain SHA-256 and only the tip is
+keyed (`audit.rs:10-17`), a same-user attacker who edits a record and recomputes every later `prev` produces exactly
+the same signature. No check can tell the race from that edit. So the smallest safe remedy is not a repair at all: it
+is an explicit, permanent, signed statement by the owner that a stretch of records was not vouched for, after which
+the chain is anchored again from that point.
+
+**Decision.**
+
+1. **A new owner-only broker op, `audit.acknowledge_gap`** (+1 op: 111 → 112 on today's base; 116 → 117 once
+   `33_USE_WITHOUT_REVEAL.md`'s five ops have landed). Wire:
+   ```jsonc
+   // → params
+   { "month": "2026-11",
+     "expect": { "tipLines": 111, "tipHash": "<64 hex>" },   // the tip the owner was shown; guards a stale screen
+     "passphrase": "…" }                                       // only when no presence key is enrolled (item 3)
+   // ← value
+   { "month": "2026-11", "marker": "a_9c0e…", "state": "acknowledgedGap",
+     "unanchoredRecords": 140, "oldTip": { "lines": 111, "lastHash": "<64 hex>" } }
+   ```
+   A broker op, not an offline CLI action and not a doctor option, because it must sign with the root key (only a
+   running, unlocked broker holds it; a client holds no key, ADR-001), must be bound to the owner's presence proof over
+   these exact params (presence proofs are verified in the broker, ADR-098), and must itself be recorded in the trail it
+   changes. Rejected: (a) an offline `credmgr audit repair` with the broker stopped, like ADR-166's restore: the CLI
+   would have to derive the root key from a typed passphrase, which is a second place that opens the vault, and no
+   presence proof can bind to it; (b) a `maintenance.doctor` option: the doctor's `apply` runs many fixes in one call,
+   and an act whose whole point is the owner's deliberate, recorded consent should not be one flag among them. The
+   doctor reports the finding and names the op (item 7).
+2. **Only one shape of damage qualifies.** The broker verifies the month and accepts the call only when all of these
+   hold: the log parses and its chain is intact from genesis; the tip file exists, parses and its HMAC verifies under
+   the current root key; `tip.line_count ≤ lines.len()`; the line at position `tip.line_count` does not hash to
+   `tip.last_hash` (if it does, the month either verifies or is K-9's one-line crash lag, which the next append heals);
+   and `expect` equals the tip as read; **and the month is not later than the vault's `auditSerialisedSince`** (below).
+   Every other failure is refused `malformed_request` naming which (`chain broken at line i`, `tip missing`, `tip signed
+   under another key`, `log shorter than its tip`, `month verifies`, `tip changed since it was shown`, `month is after
+   the audit lock existed`) and stays failed: a broken chain, a truncated log, a missing or foreign tip are not what the race
+   leaves and are never acknowledged by this op.
+
+   **`auditSerialisedSince`** is a new field of the signed registry (HMAC under the root key with the rest of it),
+   `"YYYY-MM"`, written once, at the first unlock by a build that contains this ADR, as the month of that unlock, and
+   never changed afterwards (a vault created by such a build writes its creation month). The race of ADR-175 cannot
+   happen in a month that begins after a build holding `APPEND_LOCK` was running, so damage there is not the race and
+   is never acknowledgeable. Forging or moving the field needs the root key. This narrows the op to the months it
+   exists for; it is an **on-disk format change** under `31_FORMAT_VERSIONING_AND_UPGRADE.md` F4 (a new registry
+   key path).
+3. **Gates, in this order, each before anything is written:** the owner's login (refuse `Origin::Agent` and every
+   project login first, `capability_not_held`), `admin` on Global, the vault unlocked, a fresh vault second factor where
+   one is enrolled (`require_fresh_second_factor`, `two_factor_required`), then a presence proof over the exact params
+   where a presence key is enrolled (`require_presence(…, "audit.acknowledge_gap", params, …)`; `presence_reason`
+   reads "Acknowledge damage in the audit trail of <month>"). With no presence key enrolled, the current passphrase in
+   `params.passphrase` instead, verified like `vault.set_passphrase` verifies it and counted in the unlock back-off
+   (ADR-156 item 1 takes the same fallback). On `FORBIDDEN_OPS` (and I-13's completeness test requires it, since
+   `docs/help/ops.json` classes it `human_only`).
+4. **What it writes, and only this.** Under `APPEND_LOCK` (ADR-175) and the request barrier: (a) one new record
+   **appended** to the damaged month's log, chained normally (`prev` = hash of its last line): `actor` the owner
+   session's public id, `action: "audit.gap_acknowledged"`, `decision: "allow"`, `detail` =
+   `old tip lines=<n> last=<hex64> hmac=<hex64>; at acknowledgement lines=<m> hash_at_tip=<hex64> last=<hex64>`. No
+   free text, no name, no value. (b) A new tip for that month signed under the root key over the log including the
+   marker. This is the **one** place a tip is signed without `tip_vouches_for`, and only with the marker as the last
+   line beneath it. (c) The op's ordinary per-request record in the **current** month (`audit.acknowledge_gap`, the
+   month in `detail`), so the act shows in the current period's report even when the damaged month is closed.
+   Nothing is deleted, edited, reordered or truncated; no record is rewritten; the old tip's contents survive inside
+   the marker, which the new tip vouches for.
+5. **Verification gains a third state, forever distinguishable.** `audit::verify` returns
+   `MonthState::{Clean, AcknowledgedGap { marker_line, acknowledged_at, unanchored }, Failed(err)}`. A month is
+   `AcknowledgedGap` when its chain is intact, its tip vouches for the whole log, and the log contains one or more
+   `audit.gap_acknowledged` records whose `detail` is consistent with the lines before them (the recorded `m` equals
+   the marker's position, `hash_at_tip` and `last` equal the hashes of those lines now). Records before the last
+   marker are reported as **unanchored before <date>**: chained, now covered by the new tip against any later change,
+   but not vouched for by any key at the moment the owner acknowledged them. Removing or editing a marker breaks the
+   chain or the tip (`Failed`); forging one needs the root key. `maintenance.rotate_root`'s `resigned_tip`
+   (`audit.rs:307-322`) accepts `Clean` and `AcknowledgedGap` (it re-signs the new tip, the marker stays).
+6. **What the owner sees.** Before: `audit.report` `chain: { months: ["2026-11"], verified: false }`; `credmgr verify`
+   "audit 2026-11: chain does not verify"; the app's audit screen a red line. After, **`verified` keeps its meaning —
+   every month is `Clean` — and stays `false`** for a period that touches an acknowledged month, so no existing reader
+   (an older app, a script) can show an acknowledged month as verified. The answer gains, additively:
+   `states: [{ "month": "2026-11", "state": "acknowledgedGap", "acknowledgedAt": …, "marker": "a_9c0e…",
+   "unanchoredRecords": 140 }], acknowledgedGaps: 1, failed: 0`. The app shows, in amber, never green and never with
+   the word "verified": "November 2026 has an acknowledged gap. 140 earlier records may have been changed, removed or
+   added; the cause cannot be known. You acknowledged it on 27 November. Every record after that point is checked
+   again." `credmgr verify` prints the same and exits 0 with `--allow-acknowledged`, 3 otherwise (a script that wants
+   "clean" still gets a non-zero answer).
+7. **The doctor names it.** `maintenance.verify` / `credmgr doctor` reports a qualifying month as
+   `audit-gap-acknowledgeable` with the month and the old tip, and the remedy `credmgr audit acknowledge-gap --month
+   2026-11` (which shows the old tip, asks the owner to type the month back, then sends the op; the CLI handles the
+   second factor and Touch ID as for `grant.create`). The app: an "Acknowledge…" button on the red audit line opens a
+   dialog that says what the op does and does not do (above), then Touch ID.
+
+**Consistency with what stands.** **ADR-174 item 13 (no `audit.purge`; the full chain is kept):** nothing is removed or
+rewritten; the op only appends one record per acknowledged month and one in the current month. **K-9 (ADR-156: never
+sign over damage):** K-9's purpose is that damage stays visible. The new tip is signed only over a log that ends with
+an explicit, chained statement of the damage, carrying the old tip, and verification reports the month as
+`AcknowledgedGap` with the unanchored count from then on; `append` itself keeps refusing to sign over any log its tip
+does not vouch for, so no silent path is added. **ADR-175:** this ADR amends its "this ADR does not add a repair";
+the lock it added stays the fix, and this op is only for months damaged before it.
+
+**Against "an attacker who edited the log uses repair to bless it".** The op **cannot tell** the race from tampering:
+editing any record before the tip's position and recomputing every later `prev` (no key needed, the chain is plain
+SHA-256), deleting a middle record and re-chaining, or replaying an older genuine tip of the same month (tips carry no
+counter) and then editing a record before its position, each leave exactly the qualifying shape. So an acknowledged gap
+means **"records before the marker may have been altered, removed or inserted; the cause is unknown"**, and every view
+says so (item 6). What stands between such an attacker and a quieter trail (red → amber) is: the owner's login, a
+fresh second factor and a presence proof (or the passphrase), checked in the broker; the month limit of item 2
+(only months up to `auditSerialisedSince`, so tampering in any later month stays red for good); one acknowledgement per
+month; and a permanent, chained marker carrying the old tip. A person holding all of the owner's factors is the owner
+as far as the vault can tell. An attacker with the root key could forge tips today without this op; nothing changes for
+that case (`05_THREAT_MODEL.md`'s same-user, key-holding adversary).
+
+**Format.** On-disk changes, all format-affecting under `31_FORMAT_VERSIONING_AND_UPGRADE.md` F4: the registry field
+`auditSerialisedSince` (a new key path); and a **meaning** change of the audit log (F4's "changes a meaning" clause):
+a month containing an `audit.gap_acknowledged` marker under a tip that covers it is `AcknowledgedGap`, while an older
+build that knows no marker would verify the same bytes as clean. The format bump is what stops an older build from
+opening such a vault and showing the month green. The record type, the tip format and the chain are unchanged. Both belong to **format 3**, 2.0.0's one bump, when this ADR is built for 2.0.0 (register row S20); built later, they need a bump of their own. The third verification state and the `states` answer are computed, never stored.
+
+**Not changed.** The chain format, the tip format and its signed bytes (`line_count|last_hash`), `append`'s K-9 rule,
+the 12-month retention, `audit.tail`/`audit.get`/`audit.range`. No new wire error code from this ADR. No MCP tool. Agents see
+`audit.gap_acknowledged` records in `audit.tail` exactly as any other record (redacted feed).
+
+**Rejected.** Rewriting or deleting records to make the chain verify (ADR-174 item 13; it would make a tampered log
+look clean). Re-signing the old tip over the current log on the owner's word with no marker (blesses whatever is there,
+indistinguishably). A per-month "ignore" flag in the registry (a second place the truth about the log lives, and not
+chained to it). Accepting any failed month (would acknowledge truncation, a missing tip or a broken chain, which the race
+cannot produce). Automatically acknowledging months whose damage predates the ADR-175 build (the timestamp is in the log
+an attacker could have edited).
+
+**Counts.** Broker ops +1 (`audit.acknowledge_gap`); bridged commands +1 (`audit_acknowledge_gap`, a table row; no
+bearer, no value); MCP tools unchanged; no new wire error code from this ADR; CLI: `credmgr audit acknowledge-gap`, a
+subcommand of `audit` (no new top-level command). Every place an op is wired: the dispatch arm in `ops.rs`; the
+`presence_reason` table; `docs/help/ops.json` `{capability: admin, agent_reach: human_only}` (regenerated with
+`tools/gen_help.py`); `FORBIDDEN_OPS` in `crates/mcp/src/tools.rs` (required by I-13's
+`the_forbidden_list_names_every_human_only_op`, `crates/mcp/tests/i13_tool_registry.rs:394-425`); the Tauri command
+`audit_acknowledge_gap` and its `bridge.ts` function and `SHELL_COMMANDS`/bridge-table row; the `18_ENDPOINT_INDEX.md`
+audit row; the endpoint matrix row (owner allowed on a seeded raced month; agents, a project login and a token
+refused; a clean month, each non-qualifying damage and a month after `auditSerialisedSince` refused);
+`10_API_AND_MCP.md §4`; the `LLM_KB.md` regeneration; and isolation test **I-49** (no agent token, cwd agent, project
+login or token-less caller can call it, and it is refused for a month after `auditSerialisedSince`).
+
+**Tests.** `crates/store/src/audit.rs` (unit): `a_raced_month_is_acknowledged_and_then_verifies_as_an_acknowledged_gap`
+(build the race exactly: two records at one position, the tip naming the lost one, later appends that K-9 leaves
+unsigned); `an_edit_before_the_marker_after_acknowledgement_fails`; `removing_the_marker_fails`;
+`a_forged_marker_without_the_root_key_fails`; `a_broken_chain_a_truncated_log_a_missing_tip_and_a_foreign_tip_are_refused`;
+`a_clean_month_and_a_one_line_crash_lag_are_refused`; `a_month_after_audit_serialised_since_is_refused_even_with_the_race_shape`;
+`an_edit_and_rechain_before_the_tip_has_the_same_shape_and_is_reported_as_cause_unknown`; `a_second_acknowledgement_of_an_acknowledged_month_is_refused`;
+`rotate_root_resigns_an_acknowledged_month_and_keeps_the_marker`. `crates/brokerd/tests/audit_gap.rs`: the gate order
+(agent, project login and token refused before anything is read; second factor before presence; no proof spent on a
+refusal); the passphrase fallback without a presence key and its back-off; `expect` mismatch refused; the two records
+written and no other byte of the log changed (byte comparison of the prefix); `audit.report`'s states before and after;
+an acknowledged closed month plus the current-month record. `crates/mcp/tests/i13_tool_registry.rs` (forbidden, by
+the completeness test). Desktop: the dialog, the amber line, the drift guards. `crates/cli/tests`: the typed-month
+confirmation and `verify --allow-acknowledged` exit codes.
+
+**Review (2026-11-27).** Adversarial second pass. Citations checked: `audit.rs:144` (`APPEND_LOCK`, 144-162),
+`:224-271` (`tip_vouches_for`), `:307` (`resigned_tip`), `:328-376` (`verify`, the `line_count`/`last_hash` test at
+`:369`), `stable_ops.rs:609-623`; all hold. Findings: (1) the qualifying shape is produced by edit-and-rechain,
+by middle deletion with re-chaining, and by an old-tip replay combined with an edit, so the op cannot tell race from
+tampering — the record now says "cause unknown" everywhere and is narrowed to months up to a signed
+`auditSerialisedSince`; (2) the draft redefined `chain.verified: true` to include acknowledged months, which an older
+reader would show green — reverted, `verified` stays clean-only; (3) an older build verifies an acknowledged month as
+clean, so the ADR is format-affecting (meaning change plus the new registry field) and needs 31's bump; (4) the wiring
+list lacked the dispatch arm, presence reason, bridge, KB and an isolation test — added (I-49). **Outside this ADR,
+for the register:** tips carry no counter, so a same-user attacker who kept an earlier tip file can truncate a month
+back to that tip's line count and the month verifies (or verifies after the next append); this is existing behaviour,
+not introduced here, and belongs to the foundation work on counters (29_DEVICE_KEY_AND_COUNTER_ANCHOR.md) or to a
+later ADR. Consistency: ADR-174 item 13 holds (append only, nothing rewritten); K-9 holds (the only unvouched signature
+is over a log ending in the marker); on `FORBIDDEN_OPS`. Fit to build once the operator accepts the month limit and
+the format bump.
+
+## ADR-180 · A sealed node's retained originals end automatically once its seven days are over: the owner is told at the next unlock, and they go after an hour of unlocked use (2026-11-27)
+
+**Status:** proposed (register row F31).
+
+**Context.** ADR-027 promises that a seal keeps the originals and the node key for seven days and that "at day 7 both
+are destroyed and only the cold copy remains". ADR-089 item 3 built the destruction (K-7 WP6) only as an opt-in
+doctor option: `maintenance.doctor {purgeExpiredSeals: true}` (`crates/brokerd/src/ops.rs:7786-7812`, CLI
+`credmgr doctor --purge-expired-seals`) calls `BrokerState::purge_expired_seals` (`crates/brokerd/src/state/seal.rs:
+1298-1349`). A plain doctor run never purges, so in practice the originals stay until the owner thinks to ask: the
+promise is kept only on request. What is true already: after the window, `node.restore` refuses with
+`archive_expired` (`seal.rs:667-670`), so expired originals are unusable through the broker; they are dormant files
+(`archive/<id>/node/` envelopes sealed to the node key, `archive/<id>/node.key` wrapped under the root key,
+`archive/<id>/meta.json`) and a seal record in the signed registry. The app shows "restorable until <date>" on each
+sealed node (`apps/desktop/src/design/logic/settings.js:73`, from `graph.snapshot`'s `meta.sealed[].expiresAt`,
+`ops.rs:3937`); there is no countdown and no warning before the end, and nothing says afterwards that it happened.
+
+Two facts constrain how the broker can keep the promise itself. Destruction drops the seal record, which is a write to
+the registry signed under the root key, so it needs the vault **unlocked** (the purge already refuses with
+`vault_locked` otherwise, `seal.rs:1299-1301`). And the broker may not be running on day 7, or may be locked for days.
+So the honest promise is "after day 7, the originals end once the vault has been unlocked and the owner told", not
+"at day 7" (item 1 gives the exact rule and the review below why it is not "at the first unlock").
+
+**Decision.**
+
+1. **When: told first, destroyed later.** Destruction never happens at the moment the owner first learns of it:
+   (a) **Notice.** At every successful unlock (`vault.unlock`, `vault.gate_verify` completing an unlock,
+   `vault.recover`) and on the maintenance tick, the broker lists seals whose window is over by the wall clock
+   (item 2) and, for each not yet noticed in this broker run, records in memory `noticed_at_mono` (the monotonic
+   clock) and reports it to the owner's login in `vault.status.sealsEnding` (item 8): node, label, `sealedAt`, and
+   **this Mac's current date**, with the sentence "The restore window of “acme” is over by this Mac's clock (today:
+   <date>). Its originals will be destroyed in about an hour of unlocked use. If this date is wrong, correct the clock
+   now; the project can still be restored until then." The notice counts as given when an owner `vault.status`
+   answer carried it (the app and `credmgr status` both read it after unlock).
+   (b) **Destroy.** The existing purge runs for a noticed seal at the first maintenance tick, or the first unlock,
+   at which the vault is unlocked **and at least one hour of monotonic time has passed since the notice was given in
+   this broker run**. The tick is a new `BrokerState::tick_maintenance(now, mono_now)` called beside `tick_autolock`
+   on the existing 30-second ticker (`crates/brokerd/src/server.rs:1002-1005`), doing work at most once a minute.
+   A broker restart forgets the notice and gives it again (a delay, never an early destruction). A locked vault, or a
+   vault held only in memory, skips silently; there is no attempt while locked and no root key is kept for it.
+   (c) **Never during another write that depends on the archive:** not while a `node.restore` of that node, a
+   `vault.restore`/`credmgr restore`, an import, or a format upgrade (`31_FORMAT_VERSIONING_AND_UPGRADE.md` U1,
+   which runs first at unlock and commits before anything else) is in progress; the purge takes the same request
+   barrier those take. Best effort: a failure is written to the diagnostic log and the audit trail and never fails
+   the unlock.
+2. **What qualifies:** exactly the existing rule, `now - sealedAt > RECOVERY_WINDOW_SECONDS`, re-checked under the
+   node's write lock and the persist lock (`seal.rs:1306-1314`), so a restore that wins the race keeps its node. The
+   same wall clock already decides when a restore is refused; the automatic purge adds no new dependence on it, only
+   makes its consequence permanent (item 6 says what that means for a wrong clock).
+3. **What is destroyed, and what remains.** Destroyed: the seal record (the commit) and `archive/<id>/` with everything
+   in it, the node's envelopes and its wrapped node key included. New in this ADR: the files are overwritten with
+   zeros, synced and unlinked before the directory is removed, with the helpers `orphan.destroy` uses
+   (`shred` and `shred_tree`, `crates/brokerd/src/state/destroy.rs:86` and `:363`, made `pub(super)`; ADR-131 item 4), instead of the bare `remove_dir_all` of `seal.rs:1319-1323`;
+   the doctor path gets the same change. Remains: the node's entries in **Orphaned**, sealed to the cold key, with their
+   **names** (ADR-120), readable only by the owner with a second factor and Touch ID (`orphan.reveal`), until the owner
+   destroys them with `orphan.destroy` (ADR-131). The node id becomes free. **So the values are not destroyed at day
+   7:** ADR-027 destroys the way back to the live node; the sealed copy stays until the owner ends it. Every document
+   that says "values are destroyed after seven days" is corrected to say this.
+4. **Crash safety.** The protocol is the existing one: the registry write that drops the record commits, the files go
+   after. One gap is closed: a crash between the two left `archive/<id>/` with no record, and nothing ever removed it
+   (`seal.rs:1286-1296`). Load-time housekeeping (`housekeep_after_load`, `seal.rs:895`) now also removes, with the
+   zero-overwrite helper, an `archive/<id>/` whose id is neither a live node nor a sealed record, after the ADR-131
+   journal has been processed. That writes no signed state, which is the discipline housekeeping keeps.
+5. **Recorded.** Each purge appends the existing record (`action: "maintenance.purge_seal"`, `node_id`, `decision:
+   "allow"`), with `actor: "system:seal-expiry"` (the doctor path keeps `system:maintenance.doctor`) and `detail:
+   "restore window ended <YYYY-MM-DD>; retained originals destroyed; the entries stay in Orphaned"`. A purge that fails
+   appends `decision: "deny"` with the error tag. Never a name, never an entry id.
+6. **Guard rails, because this is irreversible.**
+   - Nothing restorable is ever destroyed: a seal inside its window is never touched, and the check is repeated under
+     the locks.
+   - Nothing reachable is lost: the entries stay in Orphaned (item 3); only originals the broker already refuses to
+     restore go.
+   - A wrong clock (set forward by mistake or by malware; a restored VM snapshot or a dead clock battery usually
+     sets it back, which only delays): the broker cannot tell a wrong wall clock from a right one, and has no other
+     time source (no network, by design). The guard is item 1: the window's end is shown to the owner **with this
+     Mac's date** before anything is destroyed, and destruction waits for an hour of **monotonic** time, which a
+     clock change does not advance; correcting the clock in that hour makes the window open again and the seal
+     restorable (`node.restore` reads the same clock). Residual risk, accepted and said in the seal dialog ("the
+     seven days are counted by this Mac's clock"): a clock that is wrong and goes unnoticed for an hour of unlocked
+     use. Every notice and purge is in the audit trail with the time used; and a same-user attacker who wanted the
+     originals gone could delete the files directly, so the timer gives an attacker nothing.
+   - No setting turns it off. ADR-027 is a promise to the owner that a sealed project's live keys do not linger; a
+     "keep forever" switch would make the seal dialog's sentence false. The owner who wants a project back restores it
+     within the seven days.
+   - The doctor option stays (for a run on demand, or before a backup); it finds nothing left after the timer has run.
+7. **Told beforehand.** The sealed node's row (Settings, and the graph's sealed list) keeps "restorable until <date>"
+   and, within the last 24 hours of the window, turns amber: "Restorable for N more hours. After that only the sealed
+   copy in Orphaned remains." Computed in the app from `expiresAt`, so no broker change. The seal confirmation dialog
+   adds: "After seven days the originals are destroyed the next time the vault is unlocked."
+8. **Told before and afterwards.** `vault.status` gains, for the owner's login only, `sealsEnding` (item 1 (a):
+   `{node, label, sealedAt, macDate, destroyAfterMinutes}`) and `sealsEnded`: the purges since the last unlock, each
+   `{node, label, sealedAt, endedAt}` (both in memory, cleared at lock, additive fields, no new op, nothing on disk). The app shows a
+   notice ("The restore window of “acme” ended; its originals were destroyed. Its entries are still in Orphaned.") and
+   the Settings list shows ended seals for 30 days, read from `audit.tail` (`maintenance.purge_seal` records).
+   `credmgr status` prints the same line.
+9. **Backups and restore, honestly.** A backup taken before the window ended holds the seal record and the archive,
+   and so the originals, sealed as they were. Restoring such a backup (`credmgr restore`, ADR-166) brings the seal record
+   back; if its window is over, the next unlock purges it again, so the product never reopens an expired seal. The
+   backup file itself still holds the originals for as long as it exists, and anyone with it and the passphrase (and
+   the authenticator code where a gate is enrolled) can open them offline. The same holds for the copy
+   `31_FORMAT_VERSIONING_AND_UPGRADE.md` §6.3 keeps before a format upgrade (it carries `archive/` unchanged, U11);
+   `credmgr upgrade --revert` brings the seal record back, and the next unlock notices and purges it again.
+   Zero-overwriting does not reach earlier copies on a copy-on-write file system, in a snapshot or in Time Machine
+   (ADR-131 item 4's caveat applies word for word).
+
+**Not changed.** The seven-day window, `node.restore`'s refusal after it, the seal and restore commit protocols, what
+Orphaned holds, `orphan.destroy`, the doctor option and its dry run. No new op, no new MCP tool, no new error code, no
+new setting.
+
+**Rejected.** Purging while locked (needs the root key to drop the signed record; keeping a key resident for it would
+undo the lock). Purging inside load-time housekeeping (housekeeping never writes signed state, `seal.rs:44-50`).
+A separate launchd job or the desktop app as the timer (neither holds the root key; the broker is the one place that
+does). Deleting the archive and leaving the record (a record pointing at missing files makes `node.restore` fail
+mid-way and `maintenance.verify` report damage). A setting to keep originals (item 6). A longer grace after day 7 (it
+would only move the clock question by a day while breaking ADR-027's wording).
+
+**Counts.** Broker ops unchanged (no new op; the automatic path calls the existing state function). No MCP tool, no
+new wire error code from this ADR. `vault.status` gains two owner-only, in-memory fields. **No on-disk format change**:
+nothing new is written (the notice lives in memory; the zero-overwrite changes how files are removed, not what is
+stored). Nothing for format 3 or a later bump; `sealsEnding` and `sealsEnded` are in-memory answer fields. `18_ENDPOINT_INDEX.md`'s `maintenance.doctor` and `node.seal` rows and `06_ACCESS_GRAPH.md §9` gain one
+sentence each.
+
+**The one wording, and every place that must carry it.** *"A sealed project can be restored for seven days, counted
+by this Mac's clock. After that, CredMgr tells you the next time the vault is unlocked and destroys the originals about
+an hour of unlocked use later; the entries stay in Orphaned until you destroy them."* Places that promise the seven
+days today and change with this ADR: ADR-027's "At day 7 both are destroyed" (`14_DECISIONS.md`, a superseding note,
+not an edit); `06_ACCESS_GRAPH.md` §9 (line 668); `02_ARCHITECTURE.md` (line 699); `09_UI_UX_SPEC.md` (line 217);
+`v2/README.md` (lines 56 and 130-133, which today say expired seals are purged only by `credmgr doctor
+--purge-expired-seals`); the repository root `README.md` (line 122); the app's
+`apps/desktop/src/design/screens/S12-settings.html` (line 231), `logic/settings.js` (line 73) and
+`screens/help.html` (line 24); the seal confirmation dialog; `credmgr node seal`'s help text and `docs/help`.
+
+**Tests** (the fixed-clock pattern of `crates/brokerd/tests/seal_durable.rs`, `const NOW: i64 = 1_800_000_000` and
+`DAY`, and `tick_maintenance(now)` taking `now` as `tick_autolock` does, so no test waits).
+`crates/brokerd/tests/seal_durable.rs`: `an_expired_seal_is_noticed_at_unlock_and_purged_an_hour_of_monotonic_time_later`
+(seal at `NOW`, lock, unlock at `NOW + 8 * DAY`: noticed, not purged; tick at mono + 59 min: not purged; tick at
+mono + 61 min: record gone, archive gone, Orphaned rows and names intact, one `system:seal-expiry` record);
+`a_wall_clock_jump_does_not_shorten_the_hour`; `correcting_the_clock_inside_the_hour_keeps_the_seal_restorable`;
+`a_restart_forgets_the_notice_and_never_purges_early`; `no_purge_while_a_restore_or_upgrade_holds_the_barrier`;
+`the_ticker_purges_an_expired_seal_while_unlocked_and_not_while_locked`; `a_seal_inside_its_window_is_never_purged`
+(`NOW + 6 * DAY`); `a_restore_that_wins_the_race_keeps_its_node` (the existing pause seam, `seal.rs` test seams);
+`a_crash_after_the_commit_leaves_a_directory_that_the_next_load_removes` (fault seam after the registry write);
+`a_failed_purge_never_fails_the_unlock`; `purged_files_are_overwritten_before_unlink`;
+`a_restored_backup_with_an_expired_seal_is_purged_at_its_next_unlock`; the existing
+`a_seal_is_purged_only_after_its_seven_days_and_only_when_asked` is amended (the plain doctor run at `NOW + 8 * DAY`
+finds the seal already purged when an unlock and the hour preceded it). `vault.status` `sealsEnding` and `sealsEnded`
+owner-only (agents and project logins never see them). Desktop: the amber row and the notice against the fixture
+broker.
+
+**Review (2026-11-27).** Adversarial second pass. Citations checked: `ops.rs:7786-7812`, `:3935-3938`;
+`seal.rs:44-50`, `:667-670`, `:895`, `:1298-1349` (bare `remove_dir_all` at `:1321`); `destroy.rs:86`, `:363`;
+`server.rs:999-1005`; the app's seal text is at `settings.js:73`, not `:65` (corrected). Findings: (1) the draft
+destroyed at the first unlock after day 7 with no warning in that moment, so a clock set forward (or a mis-set date)
+destroyed irreversibly with nothing the owner could do — now notice first, with the Mac's date, then destroy after
+an hour of monotonic time, which a clock change cannot advance and in which correcting the clock reopens the window;
+(2) no rule kept the purge away from a running restore, import or 31's format upgrade — added (the request barrier;
+the upgrade runs and commits first at unlock); (3) 31's pre-upgrade copy keeps the originals like a backup — said;
+(4) the seven-day promise had no single wording and its places were not listed — both added. Residual, accepted: a
+wrong clock unnoticed for an hour of unlocked use. No format change, no new op. Fit to build once the operator
+accepts the notice-then-destroy timing and the wording.
+
+## ADR-182 · `credmgr-ipc`: design 28 is built as answered on 2026-11-30, to the build design of `36_IPC_CRATE.md` (2026-11-30)
+
+**Status:** Accepted (2026-11-30; the owner accepted the recommended answers Q-1 to Q-9 of `36_IPC_CRATE.md`; register
+rows X03 and M01). Applied pull request by pull request in the order of `36_IPC_CRATE.md §7`; PR-1 (the crate, and the
+broker moved onto it with no change in behaviour) is built. Design: `36_IPC_CRATE.md`; contract:
+`28_IPC_AND_PEER_IDENTITY.md`.
+
+**Context.** Three client transports (CLI, MCP server, desktop shell) are copies of one another and differ in request
+ids, echo checks, timeouts and buffer wiping; the broker's listener and peer identity sit in `crates/brokerd/src/server.rs`
+and `peer.rs`, behind `#[cfg(unix)]` gates that also stop the broker library from compiling for Windows
+(`36_IPC_CRATE.md §2`). Design 28 specified one crate for all of it and was reviewed on 2026-11-27. On 2026-11-30 the
+owner answered its questions with the recommendations (D24): no Windows pipe code before 2.0.0; the client checks the
+server by executable path in 2.0.0 and by code signature after Developer ID signing; the four step-6 changes. Decision
+29 of the same day (the absorb rule; ADR-181 is reserved for it) adds no outside dependency, which rules out design 28's
+`windows-sys`. Reading the code also showed that design 28's L-4 relies on a lock the broker does not hold for its life.
+
+**Decision.**
+
+1. One crate, `credmgr-ipc`, owns the endpoint, framing, listener, client, peer identity and the process table. It
+   depends on `std`, `libc` (Unix) and `zeroize` only, and on no other crate of ours, so it does not wait for X04.
+2. `OwnerId`, `PeerIdentity` and `Endpoint` are opaque. `OwnerId` has no getter and no production constructor from a
+   uid; `PeerIdentity`'s fields are private and only the listener makes one outside tests (feature `test-utils`).
+3. The wire format does not change. Clients gain fresh request ids with an echo check, wiped buffers, a 256 MiB reply
+   cap and a refusal of an LF inside a request.
+4. The broker holds `run/broker.lock` (`File::try_lock`, ADR-178's 1.89 floor) for its life, taken before rotation
+   recovery; only the holder removes a stale socket and binds. Design 28's L-4 is corrected.
+5. Before `bind` the broker checks the vault folder (owned by the owner, not group- or world-writable) and the run
+   folder (`lstat`: a directory owned by the owner), then sets `0700`, a umask of `077` around `bind`, and `0600`.
+6. The idle timeout is a deadline per request line, so a slow drip cannot hold a thread past it. Accepted with it, as
+   recommended in `36_IPC_CRATE.md §9` (Q-2 to Q-4): a 60 s server write timeout, at most 128 connections with backpressure,
+   transient accept errors retried instead of ending the broker, and a 30 s client write timeout.
+7. The client checks the server before writing a byte (IPC-9a, S28 step 1): the same owner, and an executable that is
+   the `credmgrd` beside the client, the app bundle's, or one the caller names; debug builds also accept
+   `CREDMGR_BROKER_PATH` and an in-process server. The code-signature form (IPC-9) follows Developer ID signing.
+8. Windows compiles in 2.0.0 and refuses: every call into the crate returns `IpcError::Unsupported`, `credmgrd` and
+   `credmgr` refuse to start (exit 78, `32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`), and an unknown target is a compile
+   error. The 2.1 pipe module uses hand-written `extern "system"` declarations, not `windows-sys` or `interprocess`.
+9. The work lands as the eight pull requests of `36_IPC_CRATE.md §7`, the first of them with zero behaviour change.
+
+**Rejected.** `windows-sys` and `interprocess` (outside dependencies the absorb rule removes); keeping the `#[cfg(unix)]`
+gate on `server` by moving the audit helpers (the code left in `server` is not Unix); holding `rotation.lock` for the
+broker's life (the broker takes it itself during a rotation); a per-read idle timeout (reset by every byte); trusting
+every place the shell might find a `credmgrd` (a trusted path that does not exist yet, in a folder the owner can write,
+is one a squatter can create).
+
+**Consequence.** Three transport copies and `peer.rs` go; `interprocess` and three crates it pulls leave `Cargo.lock`.
+`credmgr-mcp`, `credmgrd` and `credmgr` stop failing the Windows check for transport reasons (the remaining failures are
+X02's and X14's). Test harnesses that host a broker in the test process set `CREDMGR_BROKER_PATH` for the `credmgr`
+child. Residuals, stated in `36_IPC_CRATE.md §8.6`: a replaced `credmgrd` and a listen-fork-exec squatter pass the
+executable check until a signature check and a cryptographic proof exist; whether macOS reports the listening process on
+the client's end is measured first in the pull request that wires the check.
+
+**Tests.** `36_IPC_CRATE.md §7` per pull request, among them: I-33 (a broker given another owner closes a real client's
+connection before the first frame), `owner_gate_refuses_any_other_owner`, `crates/brokerd/tests/adr174_k6.rs` unchanged,
+`two_brokers_started_together_leave_one_serving`, `a_slow_drip_line_is_closed_at_the_deadline`,
+`the_client_end_reports_the_listening_process`, `the_client_refuses_a_server_that_is_not_the_sibling_credmgrd`,
+`no_socket_code_outside_ipc` and `ipc_has_no_permissive_windows_arm`.
+
+## ADR-183 · Accept design 29 (device key, counter anchor, keystore-backend contract) (2026-11-30)
+
+**Status:** Accepted (2026-11-30; the owner answered the six open questions of `29_DEVICE_KEY_AND_COUNTER_ANCHOR.md §9`
+with the recommendations; register rows X06 and M02). Applied in the order of `29 §8`; steps 1 to 5 are built (the
+`DeviceKey`, `MachineSeal` and `CounterAnchor` traits, the test backends and conformance suite, the start-up probe and
+the additive `keystore.status`). Design: `29_DEVICE_KEY_AND_COUNTER_ANCHOR.md`.
+
+**Context.** The keystore crate held a `PlatformKeystore` trait whose `read_counter`/`write_counter` nothing called,
+a `SecureEnclaveKeystore` that was never used for durable vaults, and an empty-passphrase placeholder keystore built at
+broker start. Presence, the Touch ID unlock wrap and the machine lock each spoke to their backend directly. Design 29,
+reviewed on 2026-11-27, replaced them with three backend-neutral traits and a start-up probe, so the Linux and Windows
+ports add backends rather than call sites. It left six questions for the owner.
+
+**Decision.** The owner's answers:
+
+1. **No hardware rollback counter on macOS for 2.0.0.** Rollback protection on macOS stays the file counter (K-8
+   unchanged); a keychain anchor ships only if step 8's measurement shows it resists a Time Machine restore. No
+   keychain item is called "hardware".
+2. **F03's Developer ID need is settled by measurement.** A Secure Enclave machine-seal key is measured on the rc
+   build; if it works ad-hoc-signed, R01 leaves F03's dependencies.
+3. **The anchor's lifecycle.** A counter anchor is created by `keystore.bind`, removed by `keystore.unbind` and
+   re-created by a recovery unlock. There is no separate op for it.
+4. **Downgrades warn; only the anchor refuses.** A weaker machine-lock or device wrap than the vault recorded is a
+   sticky, audited warning until the owner binds again or unbinds, never a refusal. A missing or mismatched anchor
+   refuses.
+5. **The desktop shell keeps its own helper client** (ADR-035's boundary), held to the broker's parsing by the shared
+   protocol vector test (`crates/keystore/tests/vectors/helper_replies.json`, read by both halves), rather than linking
+   `credmgr-keystore` into the shell's workspace.
+6. **Opening an older or moved copy needs explicit confirmation from format 3** (R15): the CLI prompt and the app
+   dialog arrive with step 6, which is built with X17.
+
+**Rejected.** Labelling a keychain item as hardware protection; a separate anchor op (a further weakening path);
+refusing a weaker wrap (it locks out an owner who restored on a new machine); linking the keystore crate into the shell
+(it brings crypto dependencies that `28 §5` keeps out).
+
+**Consequence.** `PlatformKeystore`, `SecureEnclaveKeystore`, the dead counters and the start-up placeholder are
+gone; the passphrase wrap is a pair of plain functions; `BrokerState::daemon` takes no keystore. `keystore.status`
+gains `machineLock`, `deviceWrap`, `rollback`, `probe`, `downgraded` and `words` (additive, R27), with the words from
+one table in `crates/core/src/keystore_words.rs`. No on-disk format changes until step 6.
+
+**Tests.** `crates/keystore/tests/conformance` (§7.1: `dk_*`, `ms_*` including `ms_file_tier_bytes_unchanged`, `ca_*`,
+`devkey_protocol_vectors`), `crates/brokerd/tests/probe.rs`, and the unchanged `tests/machine_lock.rs`,
+`tests/presence.rs`, `upgrade_fixtures.rs` and `golden_formats.rs`.
+
+## ADR-184 · Accept design 30 (agent tokens first, the owner login bound to its process), built in two parts: X07 and X08 now, durability and the two settings with format 3 (2026-12-04)
+
+**Status:** Accepted (2026-11-30, the owner's answers to `30_TOKENS_AND_AGENT_SCOPE.md §10`, Q-0 to Q-6, every
+recommendation; recorded 2026-12-04 with the build). Register rows X07, X08 and M07; the format-3 parts move to X17.
+Design: `30_TOKENS_AND_AGENT_SCOPE.md`.
+
+**Context.** Design 30 makes an agent token the primary scope of an agent (part (a), X07) and binds the owner's login
+to the process that asked for it (part (b), X08). Three of its pieces are vault-format-3 content
+(`31_FORMAT_VERSIONING_AND_UPGRADE.md` §3.2, §3.3's V3 row, F4, §6.6 step 7): durable agent tokens
+(`agentTokens`, `agentTokenTombstones` in the signed registry) and the stored settings `vault.folderScope` and
+`vault.loginBinding`. Format 3 is register item X17, built later in the same integration bundle, and nothing is
+released in between.
+
+**Decision.** The owner's answers:
+
+- **Q-0.** From 2.0.0 `credmgr unlock` prints no login. `credmgr session -- <command>` (a `wrapper` login) and
+  `credmgr unlock --export` (a `terminal` login, 8 hours) are the two ways to get one. `CREDMGR_LEGACY_UNLOCK=1` keeps
+  the old output, bound as `terminal`, through 2.0.x; it is removed in 2.1.0. The repository's own scripts that used
+  `eval "$(credmgr unlock)"` change in the same change.
+- **Q-1.** The folder-scope fallback (a token-less agent scoped by its working folder) stays in 2.0.x with its warning
+  (`folder_scope_deprecated`); removing it is a 2.1 decision.
+- **Q-2.** `credmgr unlock --export` stays, bound as `terminal`.
+- **Q-3.** Agent tokens last 30 days by default and 180 days at most; at most 256 are live.
+- **Q-4.** A shell is exactly a full path `/etc/shells` lists.
+- **Q-5.** X07 is built in full for clients: the CLI (`credmgr agent connect <client> --project <node>`,
+  `credmgr mcp --agent <public id>`) and the app's Settings → Agents.
+- **Q-6.** An agent token presented from a folder registered to another project is refused with `node_access_denied`
+  (A-15).
+
+**The split.** This change builds X08 in full and X07's parts that need no format change. X17 adds the format-3 fields
+and wires what is left, through the seams in `crates/brokerd/src/format3_seams.rs`:
+
+1. agent tokens written to and loaded from the registry (`agent_tokens_loaded`, `AGENT_TOKEN_PERSISTED_OPS`,
+   `agent_tokens_durable`); until then a broker restart revokes every agent token, and the CLI and the app say so in
+   one short sentence (`credmgr_core::agentcfg::NOT_DURABLE_NOTE`) that X17 removes;
+2. `vault.folderScope` (`folder_scope`): until then every vault reads as `scope`, the value A-10 gives a vault created
+   before the setting existed;
+3. `vault.loginBinding` (`login_binding_mode`): until then every vault reads as `standard`, the design's default.
+
+K-6 stays closed: ADR-174 item 4's project-login folder rule is unchanged, and the binding is checked in addition to
+it, never instead (B-7).
+
+**ADR-020 is superseded.** An agent's scope is its agent token (ADR-164 as amended here): a per-project MCP entry
+runs `credmgr mcp --agent <public id>` and the broker scopes it to that token's node. The single global, token-less
+registration remains only as a fallback on platforms where the broker can read a peer's working directory, and only
+while `vault.folderScope` is `scope` (the value every vault reads as until X17 stores the setting; new vaults are
+created with `recognise` once it does). Its rejected alternative ("N configs to drift") is answered by
+`credmgr agent connect` writing each entry, and its consequence ("cwd is spoofable, so the token is the authority")
+now holds on every path but the fallback. Whether `scope` is removed in 2.1 is decided by a later ADR.
+**Amends** ADR-164 decisions 4 and 6 (lifetimes, A-3; durability, A-2, lands with X17) and supersedes its review
+decision P2-10 (A-15); ADR-056 and ADR-065 (a login carries a binding; `credmgr unlock` mints none by default).
+
+**Rejected.** Waiting for X17 to build any of design 30 (it leaves the inherited-login hole open for the length of the
+bundle); inventing a pre-format-3 place for the two settings (a second format change); dropping `--export` (Q-2).
+
+**Consequence.** `vault.unlock`, `vault.gate_verify` and `vault.recover` take `params.bind` and `params.login`
+(additive) and answer `binding`; `agent.token_issue` accepts lifetimes from 60 seconds to 180 days; a login presented
+from outside its process tree answers `session_expired` (`anomaly.login_outside_its_process`), and one presented
+through a program other than a shell or `credmgr` answers `presence_required` until the owner approves that program
+(`anomaly.login_through_unapproved_program`, `session.program_allowed`). Linux reads the process table today, so the
+binding is enforced there too; the broker does not run on Windows before 2.1 (`30 §5`).
+
+**Tests.** `crates/brokerd/tests/login_binding.rs`; `isolation.rs` I-34c, I-36, I-37a–d, I-38a–h, I-39a, I-39c–e
+(`13_TEST_PLAN.md §4.3h`; I-34a/b, I-35 and I-39b assert format-3 behaviour and are written with X17); the four tests
+of `adr174_k6.rs`, unchanged; `crates/brokerd/tests/agent_tokens.rs`; `crates/cli/tests/{agent_connect,
+unlock_surface}.rs` and `broker_integration.rs::unlock_prints_no_login_and_credmgr_session_hands_one_to_its_command`;
+`crates/mcp/src/token_file.rs`; `crates/paths/src/agent_token_file.rs`; the endpoint matrix rows for `login: false`, a
+bogus `bind`, a bound login's answer and the 60-second and 180-day bounds.
+
+**Where the build differs from design 30, and why.**
+
+1. `credmgr run --agent` (A-7a) is not built: `credmgr run` is design 33's (register S01), not yet built.
+2. The repository's scripts use `credmgr unlock --export`, not M-3's `credmgr session --`: they restart `credmgrd`
+   and lock the vault mid-run, which ends a session's login; the export form is the documented equivalent (Q-2).
+3. B-6's approval needs an owner presence proof, which `presence.challenge` gives only to an owner login; a project
+   login therefore cannot complete B-6 and stays refused through an unapproved program (the stricter reading).
+4. `presence_required` gains an additive `remedy` field (B-6's "the way round it") instead of a new error code.
+5. `CREDMGR_LEGACY_UNLOCK=1` also applies to `credmgr gate verify`, which prints the same login.
+6. Minted answers carry an additive `session` (the login's public id) beside `binding`, so the CLI and audit can name it.
+7. Signal forwarding for `credmgr session` is `credmgr_ipc::forward_signals`, the one crate allowed `unsafe`.
+8. `credmgr recover` mints no login; it says to use `credmgr session`.
+9. The A-15 refusal names `list` as its capability (it refuses the token whatever the op).
+10. Endpoint-matrix row "a login presented by a spawned helper process is `session_expired`" and the e2e journey steps
+    of `30 §8` are not added: the matrix speaks from one process, and the journey needs a Mac with a presence key.
+    I-37a and I-38 prove both with a fake process table.
+11. A vault created now also reads `vault.folderScope` as `scope`: A-10's `recognise` for a new vault is a stored value,
+    which needs format 3. X17 writes it at `vault.init_confirm`.
+12. `credmgr agent connect --project` refuses a client with no per-project config form (Codex, Gemini, Zed) before a
+    token exists, rather than writing a global entry that would carry the token.
+
+## ADR-188 · Session-lock observers in the broker: a supervised Swift helper, `credmgr-session-watch`, with three fail-safe rules (2026-12-04)
+
+**Status:** Accepted (2026-12-04; the owner accepted the recommended answers of `32_PLATFORM_SEAMS_AND_CI_MATRIX.md §4`
+on 2026-11-30; register row X09). Built for macOS; the Linux and Windows observers stay planned (X11, X12). Design:
+`32_PLATFORM_SEAMS_AND_CI_MATRIX.md §4`, rows 22 and 23 of its §2 table.
+
+**Context.** Only the open desktop app locked the vault when the Mac slept, its screen locked or the user switched
+away; a broker running without the app (Start at login, an agent session) kept the vault unlocked until its idle timer
+ran out. `BrokerState::external_lock_signal` existed with no production caller. `credmgrd` denies unsafe code, so it
+cannot call IOKit or the CGSession API itself, and the workspace takes no new outside crate for it.
+
+**Decision.**
+
+1. **A separate helper.** `credmgr-session-watch` (`v2/native/macos/session-watch/`, Swift, ADR-098's shape) watches
+   `IORegisterForSystemPower`, the distributed `com.apple.screenIsLocked` notification and a two-second CGSession poll,
+   and writes one JSON line per event: `ready` (which sources it observes), `will_sleep` / `screen_locked` /
+   `left_console` with a sequence number, and `{"alive":N}` every ten seconds. The broker writes only `{"ack":N}` after
+   it has locked for a `will_sleep`; the helper holds the sleep until that ack or two seconds, and never vetoes one. It
+   is sent no secret, holds none, and cannot unlock anything.
+2. **Started by `credmgrd` only, from its own directory.** Release builds ignore the `CREDMGR_SESSION_WATCH_HELPER`
+   override (ADR-148's rule for `credmgr-presence`); the helper must be a regular executable file, not writable by group
+   or others, whose canonical directory is the broker's. It runs with an empty environment, `/` as its directory and no
+   standard error. The team-identifier check waits for R01, as it does for `credmgr-presence`.
+3. **SL-1, heartbeat.** Two missed heartbeats (2.25 heartbeat intervals of silence, on the broker's monotonic clock)
+   count as an exit: the broker kills the helper.
+4. **SL-2, loss locks.** An observer that was observing and stops (it exits, or falls silent; a malformed line is ignored and counts as silence) locks an unlocked
+   vault with the reason `session_watch_lost`, audited, before the state shows `helper_exited`; the broker restarts the
+   helper with a doubling back-off (one second to sixty). A helper that never said `ready` locks nothing (an SSH start).
+5. **SL-3, the slept-through backstop.** On the 30-second auto-lock tick, a wall-clock advance more than 90 seconds
+   beyond the monotonic advance, with no `will_sleep` seen, locks with `slept_unobserved`. It needs no helper and runs on
+   every OS.
+6. **One lock path, one record.** Every session lock goes through `external_lock_signal` / `session_lock`: when the
+   vault was unlocked, one `vault.lock` audit record (`actor system:session_lock`, `detail reason: <word>`) is written
+   before the keys are zeroised; a lock on a locked vault writes nothing and keeps the earlier reason.
+7. **Reported, never implied.** `vault.status` gains `sessionLock { state, mechanism, missing, reason, restarts }` and
+   `lastLock { reason, at }` (additive, passive path); `maintenance.doctor` gains a `session_lock` finding with the
+   sentence of `32 §4.6` whenever the state is `degraded` or `unavailable`. Fallback reasons: `helper_missing`,
+   `helper_untrusted`, `helper_starting`, `helper_exited`, `no_gui_session`, `source_unavailable`.
+
+**Rejected.** FFI to IOKit inside `credmgrd` (a fourth unsafe module); a new crate (`objc2`/`core-foundation`) in the
+broker; suppressing the app's follow-up `vault.lock` record on a locked vault (`32 §4.5`: a rule about what is not
+recorded would need its own ADR, as ADR-175 was, and nothing is recorded there anyway once the vault is locked);
+`zbus`/`windows-sys` now (new outside crates; the ports bring them).
+
+**Consequence.** A broker without the app locks on sleep, screen lock and leaving the console on macOS once the helper
+is built and shipped beside it (tarball `bin/`, `CredMgr.app/Contents/MacOS`); the Mac App Store edition does not carry
+it yet (sandbox entitlements not decided) and reports `helper_missing`. On Linux and Windows the observer reports
+`unavailable` / `source_unavailable`; the idle timer and SL-3 still lock. The K-5 sentence of `04_CRYPTO_AND_KEYS.md §2`
+is amended accordingly. The desktop shell does not yet forward `sessionLock`/`lastLock` through `auth_state`.
+
+**Tests.** `crates/brokerd/tests/session_watch.rs` (fake observer and real helper scripts: each event locks and
+audits, SL-1, SL-2, restart with back-off and `helper_exited` meanwhile, an untrusted or missing helper is not started,
+SL-3 with injected clocks, the helper is sent nothing but the ack), the unit tests of `session_watch.rs` (parser, ready
+mapping, status shape, doctor sentence), and the endpoint-matrix rows of `vault.status` and `maintenance.doctor`. The
+Swift helper is not compiled in CI (Linux runners); `build.sh --test` and its `--emit` flag cover it on a Mac.
+
+## ADR-189 · Numbered releases: 2.0.0 now, then a minor version per feature batch and a patch per fix; no more release candidates (2026-12-04)
+
+**Status:** Accepted (2026-12-04, the owner's instruction in the live session: every batch of added work moves the
+version number, for example 2.4.5, instead of adding to an `rc` suffix). Supersedes the version labels of the roadmap
+in ADR-147, ADR-153 and ADR-177; their content decisions stand.
+
+**Context.** Four release candidates (`2.0.0-rc.1` to `rc.4`) were cut and none was published; the only public release
+is `2.0.0-beta.1`. Each candidate added features, and the suffix hid that. The roadmap named content by version
+(`2.0.0`: use without reveal, import, the updater, vault format 3; `2.1`: ports and sync; `2.2`: licence; `2.3`: the
+first paid tier), so a version could not be cut until all of its content was done.
+
+**Decision.**
+
+1. **This tree is `2.0.0`**, the first numbered release of the V2 line: the content of the integration bundle of waves 1
+   and 2 (`CHANGELOG.md [2.0.0]`). It is unsigned and not notarised until R01; that is stated wherever it is offered.
+2. **From here, SemVer as it is written.** A batch of features merged together is the next **minor** version
+   (`2.1.0`, `2.2.0`, ...); a release of fixes only is the next **patch** (`2.1.1`); a change that removes or breaks
+   behaviour a user or a script relies on, or a vault format an older 2.x build must keep opening, waits for the next
+   **major** (`3.0.0`). No release uses a pre-release suffix; an unpublished build carries the version it will ship as.
+3. **Versions are given at release time, not in advance.** The roadmap's version labels become milestones: what ADR-177
+   assigned to "2.0.0" and is not built (use without reveal, import, the signed updater, vault format 3 with durable agent
+   tokens) ships in the next minor releases, in ADR-177's order; "2.1", "2.2" and "2.3" in older documents name those
+   milestones, not version numbers. A document that says a feature is "planned for 2.0.0" means that milestone.
+4. **Compatibility promises get longer, never shorter.** A promise written "through 2.0.x" (`CREDMGR_LEGACY_UNLOCK`,
+   ADR-184 Q-0) or a removal written "in 2.1" (the folder-scope fallback, ADR-184 Q-1) now holds through every 2.x
+   release; the removal waits for `3.0.0`.
+5. **The CHANGELOG says what is in a release and what is not.** Each version section ends with a "Not in this release"
+   list naming the planned work that did not make it.
+
+**Rejected.** Numbering this tree `2.4.0` (one minor per unpublished candidate): it would claim that four releases
+shipped when none did, and the documents' "through 2.0.x" promises would read as already expired. Keeping `rc`
+suffixes: the owner's instruction.
+
+**Consequence.** `v2/Cargo.toml`, the desktop manifests and every pinned test read `2.0.0`; the CHANGELOG section that was
+`[2.0.0-rc.4]` is `[2.0.0]`. The format table of `31_FORMAT_VERSIONING_AND_UPGRADE.md §8` gives format 3 to "the release
+that ships X17" instead of `2.0.0`. Older documents keep their wording under rule 3 until they are next edited.
+
+## ADR-190 · One minor version per landed feature batch since the public beta: this tree is 2.9.0 (2026-12-14)
+
+**Status:** Accepted (2026-12-14, the owner's instruction in the live session: "increment the version number for any new
+features we add ... don't get stuck on V 2.0.0"). Amends ADR-189 rules 1 and 3 and its "Rejected" paragraph; ADR-189's
+SemVer rule 2, rule 4 (compatibility promises hold through every 2.x release) and rule 5 (a "Not in this release" list)
+stand.
+
+**Decision.**
+
+1. **The version counts feature batches, not publications.** `2.0.0` is the `2.0.0-beta.1` feature set. Each dated row
+   of the CHANGELOG timeline since then that brought features is one minor version, oldest first: `2.1.0` (Touch ID,
+   2026-11-07) to `2.7.0` (recovery, the machine lock, agent tokens, 2026-11-20), the seven batches the unpublished
+   `2.0.0-rc.2` build carried; `2.8.0`, the unpublished `2.0.0-rc.3`; `2.9.0`, this tree (waves 1 and 2, 2026-12-04).
+   The CHANGELOG sections that were `[2.0.0-rc.3]` and `[2.0.0-rc.2]` are `[2.8.0]` and `[2.7.0]`.
+2. **From here, at merge time.** A pull request that merges a feature batch to `main` moves the minor version in the same
+   change; one that merges only fixes moves the patch version; nothing waits for a release to be numbered. A release
+   publishes whatever version `main` carries.
+3. **Only published builds are tags on the public repository.** `2.1.0` to `2.8.0` are history in the CHANGELOG, not
+   releases; nothing is tagged for them. The private tags `v2.0.0-rc.2` and `v2.0.0-rc.3` stay as they are.
+
+**Rejected.** Keeping `2.0.0` for this tree (ADR-189's choice): the owner's instruction. Two minors for waves 1 and 2:
+they merged together as one bundle (PR 103), and one merge is one batch under rule 2.
+
+**Consequence.** `v2/Cargo.toml`, the crates, the desktop manifests, both lockfiles and the pinned tests read `2.9.0`;
+`31_FORMAT_VERSIONING_AND_UPGRADE.md §8` names the row `2.9.0`; README, SUPPORT, SECURITY and RELEASE name `2.9.0` as
+this tree. Roadmap names ("planned for 2.0.0", "2.1") in older documents are milestones under ADR-189 rule 3.

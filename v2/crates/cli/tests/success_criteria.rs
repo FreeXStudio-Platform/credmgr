@@ -7,10 +7,12 @@
 //! already set — never a mock, never an in-process function call standing in
 //! for the wire protocol.
 
+mod common;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -170,9 +172,10 @@ fn start_fixture_broker() -> Fixture {
         .expect("fixture keystore's own passphrase must unlock its own wrap");
 
     let state_handle = Arc::clone(&state);
-    let socket_path = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket_path).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     wait_for_socket(&paths.run_socket());
 
@@ -206,7 +209,7 @@ fn credmgr_with_token(
     args: &[&str],
     token: Option<&str>,
 ) -> (bool, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut command = common::credmgr();
     command
         .args(args)
         .current_dir(cwd)
@@ -228,7 +231,7 @@ fn credmgr_with_token(
 /// JSON-RPC over stdin, and returns every response line — the literal "MCP
 /// agent" success criterion 1 names, not a stand-in.
 fn run_mcp_session(fixture: &Fixture, cwd: &Path, requests: &[Value]) -> Vec<Value> {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .arg("mcp")
         .current_dir(cwd)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -513,7 +516,7 @@ fn success_criterion_6_fresh_credentials_land_in_exactly_one_node_and_nothing_le
     }
 
     // A credential, populated live through the CLI (never imported).
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .args(["set", "API_KEY", "--node", "contoso"])
         .current_dir(&contoso_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)

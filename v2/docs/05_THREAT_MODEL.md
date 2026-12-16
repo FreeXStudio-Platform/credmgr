@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved With Known Risks @ d15a5c7, pass 2,
      reconciled 2026-08-10 under ADR-052) attested a body written before the Rust broker existed:
      it described a Node.js runtime (AR-3), a JavaScript crypto library as the remedy for AR-6,
@@ -58,8 +58,8 @@ last_reviewed: 2026-08-19
 `CredMgr V2` · which adversaries this design defeats, which it does not, and the risks accepted on the record · `2026-08-18`
 
 > **Status.** The controls in §4 are **built and tested in-process**: the isolation suite runs
-> I-1…I-25 with I-10 unimplemented, plus I-27…I-29 for the field model (`crates/brokerd/tests/isolation.rs`; accepted risk K-1 in
-> `PHASE8_AUDIT_REPORT.md`), and `cargo test --workspace -- --list` lists 813 tests across 50 binaries (2026-10-03; the last full run recorded passed 571 across 41 on 2026-10-02, 448 across 37 on 2026-09-24).
+> I-1…I-25 with I-10 closed by ADR-156, plus I-27…I-32 (`crates/brokerd/tests/isolation.rs`; I-10 was accepted risk K-1 in
+> `PHASE8_AUDIT_REPORT.md`), and test counts are not stated here (`v2/scripts/gates.sh` runs the suites).
 > Since 2026-08-31 they are also **reachable at runtime**: `crates/brokerd/src/main.rs` calls
 > `server::run` and serves the socket, and `credmgr init` creates a vault (`ADR-061`) — so the
 > guarantees below are now properties of a daemon an attacker could actually meet, not only of
@@ -90,7 +90,7 @@ readers to trust the wrong thing. Each row was checked against source on 2026-08
 | §8: "5 cross-node denials raise a UI alert" | The limiter is built and I-16 proves it trips. The boolean it returns is discarded at the call site, and no screen is wired to raise anything. | `crates/brokerd/src/rate_limit.rs`, `server.rs` denial hook |
 | §8: "`credmgr verify` reports the break without unlocking" | `audit::verify` walks the chain and checks the tip HMAC, and is unit-tested — but nothing calls it. `maintenance.verify` checks manifests, cross-binding and dangling envelopes, not the audit chain. | `crates/store/src/audit.rs::verify`; `grep -rn "audit::verify" crates/` → no callers |
 | §8: "`credmgr audit` … grants unused for 30+ days" | `credmgr audit` reads the log. No stale-grant sweep exists; `audit.report` is dispatched nowhere. | `crates/cli/src/main.rs::cmd_audit`, `crates/brokerd/src/ops.rs` |
-| AR-1 resolution: "Pass 2 to decide" | Pass 2 decided it (A-7 → ADR-029): plaintext names by default, per-node `privateNames` opt-out. The field exists on the node policy and **no code reads it**. | `crates/core/src/registry.rs` `private_names`; `grep` finds no consumer |
+| AR-1 resolution: "Pass 2 to decide" | Pass 2 decided it (A-7 → ADR-029): plaintext names by default, per-node `privateNames` opt-out. The field exists on the node policy and, since ADR-083 (2026-10-24), the broker enforces it for every reader that is not the owner's login. | `crates/core/src/registry.rs` `private_names`; `crates/brokerd/src/ops.rs` (`hides_names`) |
 
 ## 1. What is being protected
 
@@ -104,8 +104,8 @@ Timeless. The asset list does not change with build status; only the controls do
 | Vault topology — node names, entry names, counts, grant edges | Low–Medium | Reconnaissance, and a target list |
 | Audit log | Medium | The ability to detect and reconstruct an incident |
 
-For scale: the V1 vault this product replaces holds 185 credentials of exactly these classes.
-V2 creates its own vault and imports nothing (`11_MIGRATION.md`), so that number is a measure of
+For scale: the operator's existing V1 vault, which this product replaces, holds credentials of exactly these classes.
+V2 creates its own vault and imports nothing (`11_MIGRATION.md`), so that is a measure of
 what a single operator's vault realistically contains, not of what any V2 vault holds today.
 
 ## 2. Adversaries
@@ -161,12 +161,27 @@ The single enforcement point (ADR-001). It is the only process that ever holds a
 key, and it holds every unlocked one at once, in a hot set that `lock()` zeroises in place. Its
 ingress is one Unix domain socket at `<vault>/run/broker.sock`, mode `0600`, and every connection
 is identified by `getsockopt` peer credentials before a single byte of the request is parsed —
-uid as a hard gate, pid→cwd as an advisory signal only (`crates/brokerd/src/peer.rs`).
+uid as a hard gate, pid→cwd as an advisory signal only (`crates/ipc`, `Incoming::identify`, since X03 PR-1; it was
+`crates/brokerd/src/peer.rs`).
+
+Since X03 PR-6 (`36_IPC_CRATE.md §8.1`, §8.2, §8.5) the broker holds `run/broker.lock` for its life, so only one broker
+serves a vault and only the holder replaces a stale socket; it refuses a vault folder another account owns or can
+write and a run folder that is a symlink or not its own (P-1…P-3); it binds the socket owner-only from the start (L-3).
+Its limits bound accidents from the owner's own processes, not intent: a 10-minute deadline per request line, 60 s
+per reply, 128 connections at once, and `accept` survives running out of descriptors. Those processes can still stop
+the broker outright, so availability against them is not defended here.
 
 `crates/core` is I/O-free by construction, which is what makes the access rules exhaustively
 testable: I-17 fuzzes `resolve()` over random graphs in a crate that cannot touch a file.
 
 ### 3.3 The client process — **`built` for the CLI and the MCP server**
+
+Since X03 PR-6 every client checks whom it is talking to before it writes a byte (IPC-9a, `36_IPC_CRATE.md §4.5.1`,
+§8.4): the listening process must run as the same account from a trusted `credmgrd` (beside the client, the app
+bundle's, or the shell's login-agent broker). This stops a same-account squatter on `run/broker.sock` that is not one
+of those executables from receiving the next passphrase. It does not stop a replaced `credmgrd`, listen-fork-exec, or
+pid reuse (§8.4 items 1–3; IPC-9 and IPC-9b). On macOS it depends on `LOCAL_PEERPID` reporting the listening process on
+the client's end, which is measured on Linux and not yet on macOS (`36_IPC_CRATE.md §9` Q-6).
 
 A revealed value crosses the socket into whichever client asked for it. For the CLI that is a
 terminal, where the operator's own scrollback is the residual exposure (A5), and `set` takes its
@@ -306,7 +321,7 @@ is what makes the statement checkable rather than mutual flattery.
 | Attack | V1 outcome | V2 control | V2 outcome | Status · evidence |
 |---|---|---|---|---|
 | Agent in project B asks for project A's credential | **succeeds** | Broker resolves the caller's scope, checks the access graph, denies | Structured refusal, no leak in the error, audit record naming the requesting cwd | **`built`** — `i1_cross_node_reveal_is_denied_with_no_leak` |
-| Agent lists every credential to find targets | returns all 185 | `entry.list` is scope-filtered at the broker | Only its own node, its ancestors, and granted targets | **`built`** — `i2_entry_list_covers_self_and_global_never_out_of_scope` |
+| Agent lists every credential to find targets | returns all of them | `entry.list` is scope-filtered at the broker | Only its own node, its ancestors, and granted targets | **`built`** — `i2_entry_list_covers_self_and_global_never_out_of_scope` |
 | Agent searches for a name it should not see | matches | `search` spans only reachable nodes; an out-of-scope hit is indistinguishable from no match | Zero results, identical to a genuine miss | **`built`** — `i3_search_only_matches_in_out_of_scope_node_returns_zero_results_same_as_no_match` |
 | Sub-node reads sideways into an unrelated project | n/a | R0–R8 resolution: ancestors and depth-2 siblings yes, other projects never | Denied | **`built`** — `i4_subnode_reads_parent_and_sibling_and_global_never_other_projects` |
 | Parent node reads its children by default | n/a | Descendant read is opt-in, never implied by the tree | Denied unless enabled | **`built`** — `i8_parent_cannot_read_children_by_default`, `i9_descendant_read_opt_in_reaches_children_but_not_other_projects` |
@@ -328,7 +343,11 @@ is what makes the statement checkable rather than mutual flattery.
 | Reveal while the vault is locked | n/a | Topology still lists; a reveal that would otherwise be permitted opens a one-tap approval path instead of failing | `approval_pending`, not a denial | **`built`** — `i14_locked_vault_still_lists_topology_but_reveal_requires_approval`, `i18_create_while_locked_lands_in_pending_and_update_is_refused_until_accepted` |
 | Per-node "always require 2FA" policy on a wallet node | n/a | `requireTwoFactor` is stored, published in `graph.snapshot` and **enforced** since 2026-10-24: with a confirmed gate, a reader that is not the owner's own login gets `two_factor_required` for a value (`reveal`) or any read (`always`) until a fresh gate verification | The factor and its five-minute window are the **vault's**, not the node's; a per-node gate secret is unbuilt | **`built`** against the vault gate (ADR-085) — `crates/brokerd/tests/part4_two_factor.rs` |
 | Malware as the user, vault **locked** | reads the key file → everything | The root key is behind the keystore; no file on disk is usable alone | Meaningfully improved, bounded by the Software tier | **`partial`** — same tier gap as the stolen-laptop row |
-| Malware as the user, vault **unlocked** | everything | It connects as the right uid and needs no token at all: with no token presented, `resolve_scope` falls through to cwd, so a `chdir` into a registered workdir yields that node's `agentAccess` capabilities | **Not stopped.** See §5 | **`built` as described** — `crates/brokerd/src/scope.rs` steps 2–3; AR-5 |
+| An agent started from a terminal where the owner exported a login inherits `CREDMGR_TOKEN` | everything | Since 2.0.0 `credmgr unlock` exports nothing; the login of `--export` is bound to the terminal's session leader and that of `credmgr session` to the wrapper; a program other than a shell (`/etc/shells`) or a trusted `credmgr` on the path between the requester and that anchor needs a fresh presence proof naming it (`30_TOKENS_AND_AGENT_SCOPE.md` B-5, B-6) | `presence_required` until the owner approves it with Touch ID; refused if declined or if no presence key exists | **`built`** (macOS and Linux; the Touch ID dialog itself unverified off a Mac) — I-38 (`isolation.rs` `i38a`…`i38h`) |
+| A login string copied to another terminal, a launchd job, cron, or a detached process | everything | The binding's anchor must be the requester or its ancestor, start time and owner checked at every step (B-4); a login whose anchor is gone or runs another executable is revoked (B-3) | `session_expired`, `anomaly.login_outside_its_process` | **`built`** — I-37 (`i37a`…`i37d`) |
+| A same-account process reads the login from another process's environment and uses it from inside the anchor's tree, through an approved program | everything | — | **Not stopped** (A6) | accepted, AR-7 |
+| An agent token file or MCP entry read by another project's agent | n/a | The entry carries only the public id; the token file is `0600` but readable by any same-account process; presented from a folder registered to another project it is refused (A-15) | The reader gets one node's reach from outside that other project's folders, the same bound as one registered folder (AR-5) | accepted, AR-8; refusal **`built`** — `i39e_an_agent_token_from_another_projects_folder_is_refused` |
+| Malware as the user, vault **unlocked** | everything | It connects as the right uid and needs no token at all: with no token presented, `resolve_scope` falls through to cwd. While `vault.folderScope` is `scope` (every vault until format 3 stores the setting, X17) a `chdir` into a registered workdir yields that node's `agentAccess` capabilities and `whoami` warns `folder_scope_deprecated`; with `recognise` (new vaults once X17 lands) it gives Global / `list` | **Not stopped** while `scope` applies; not stopped for agent tokens it can read (AR-8). See §5 | **`built` as described** for `scope` — `crates/brokerd/src/scope.rs` steps 2–3; `recognise` waits for X17 (I-35); AR-5 |
 | Code execution inside the broker while unlocked | n/a | — | **Not stopped.** Every unlocked node key, and the resident root key, is exposed | AR-2, accepted |
 
 ## 5. Why scope resolution still helps against A2 — and exactly where it stops
@@ -357,15 +376,15 @@ design actually delivers:
    presenting a token bound to a different directory, which is logged as an anomaly (I-12), or
    changing directory into a project that is not yours, which is a portfolio-rule violation with
    its own trail.
-3. **It removes single-call exfiltration.** A `list` that returns 185 names is a reconnaissance
+3. **It removes single-call exfiltration.** A `list` that returns every name in the vault is a reconnaissance
    gift. Scope-filtered listing means the attacker must already know what to look for (I-2, I-3,
    I-22).
 4. **It bounds a partial compromise.** One workdir, or one leaked agent token, is one node — not
-   the vault. **A leaked login token is the exception** since ADR-065: a token minted by
-   `vault.unlock`/`vault.gate_verify` reaches every node but Orphaned until the vault locks or the
-   session goes unused for the idle timeout (15 minutes by default, on its own clock even while
-   agent traffic keeps the vault unlocked). That is accepted risk K-6
-   (`PHASE8_AUDIT_REPORT.md §4`); the CLI prints a warning beside the exported token.
+   the vault. A leaked login is bound to the process tree it was minted in (or, for the desktop app and one-shot
+   logins, to one process): outside that tree it is refused, and inside it any program other than a shell or
+   `credmgr` must first be approved with a presence proof (`30_TOKENS_AND_AGENT_SCOPE.md` §4, ADR-184). Inside the
+   tree it still reaches every node but Orphaned until it ends — with its anchor, at lock, after the idle timeout,
+   and for `--export` after 8 hours — which is what remains of K-6's exported-login risk (AR-7).
 
 What it does **not** do is stop a determined attacker with code execution as the owner. No
 user-space vault does. That is the honest line, and it is the same line V1's own documentation
@@ -393,8 +412,8 @@ draws.
 ## 7. Accepted risks
 
 Each carries a description, a bound, an owner and a resolution path, per the portfolio's
-`Approved With Known Risks` contract. **These six identifiers are cited across the corpus and are
-stable**; their contents were corrected in this pass where source disagreed with them (§0).
+`Approved With Known Risks` contract. **These identifiers are cited across the corpus and are
+stable** (AR-7 to AR-9 were added by ADR-184); their contents were corrected in this pass where source disagreed with them (§0).
 
 | ID | Risk | Bound — what it does **not** affect | Owner | Resolution path / trigger |
 |---|---|---|---|---|
@@ -402,18 +421,21 @@ stable**; their contents were corrected in this pass where source disagreed with
 | **AR-2** | The broker holds every unlocked node key in memory simultaneously — and, on a live passphrase-unlocked vault, the root key (ADR-063, as amended 2026-09-24) | Sealed nodes and explicitly node-locked nodes are excluded; the passphrase is never resident; `lock()` zeroises the hot buffers and the resident root key in place. *(Corrected 2026-09-24: this cell said the root key is not retained after the hot set is derived — true only before the live unlock existed. The Software tier must keep either the root key or the passphrase resident to write, and the passphrase re-derives the same key.)* | CredMgr agent | Accepted, bounded by auto-lock. The idle timer is built (30-second tick); the sleep/screen-lock half needs a native observer to call `external_lock_signal`, which nothing does yet |
 | **AR-3** | Zeroisation is best-effort against the operating system, not against the language | Ciphertext at rest is unaffected. Rust's `zeroize` covers the buffers the broker owns, and `StaticSecret`'s `Drop` covers transient per-use copies | CredMgr agent | Accepted permanently. What survives: pages the OS may have swapped or captured in a hibernation image, and transient copies the JSON response path makes on the way out of the process — neither is addressable from user space. *(Superseded the Node.js-heap framing, which described a runtime this project no longer uses.)* |
 | **AR-4** | Grants are enforced at the broker rather than cryptographically wrapped, so they collapse if the broker is compromised | The same blast radius as AR-2 — no *additional* exposure beyond what a compromised broker already has | CredMgr agent | Accepted permanently. The alternative — key-wrapped grants — loses instant revocation, which is the property that makes granting safe enough to do at all |
-| **AR-5** | Working-directory-derived scoping is spoofable by `chdir` | A presented token overrides cwd entirely, and a token/cwd disagreement is logged as an anomaly (I-12). **The bound is narrower than previously stated:** when *no* token is presented, cwd is not merely an audit signal — it is the authority (`resolve_scope` step 2) | CredMgr agent | Accepted permanently for the agent path. Mitigated in the human path by session tokens (ADR-056), which the CLI and the desktop bridge both hold |
+| **AR-5** | Working-directory-derived scoping is spoofable by `chdir` | A presented token overrides cwd entirely, and a token/cwd disagreement is logged as an anomaly (I-12). **The bound is narrower than previously stated:** when *no* token is presented, cwd is not merely an audit signal — it is the authority (`resolve_scope` step 2) | CredMgr agent | Since 2.0.0 it applies only while `vault.folderScope` is `scope` (every vault until format 3 stores the setting, X17; then the value of vaults created before 2.0.0); otherwise the folder only recognises an agent and narrows a project login, and never widens a caller's reach (ADR-184). Accepted for the agent path. Mitigated in the human path by session tokens (ADR-056), which the CLI and the desktop bridge both hold |
+| **AR-7** | Same-account code can use an exported login from inside its tree | Needs code execution as the owner and a path to the anchor through shells, `credmgr` or a program the owner approved with a presence proof; the login still ends with its anchor, at lock, after 15 idle minutes and, for `--export`, after 8 hours | CredMgr agent | None for 2.0.0; a trusted-UI path (logins only through the desktop app) would close it |
+| **AR-8** | An agent token readable on disk (`<state>/agents/<id>.token`, `0600`) | One node, the capabilities on the token cut to the node's ceiling, at most 180 days, revocable at once, audited by public id; a copied vault folder holds no token | CredMgr agent | A token sealed to the Secure Enclave and released per client is a later design |
+| **AR-9** | The presence prompt is a hint: the program named in B-6's sentence comes from the process table (as in K-21) | The named program is the topmost non-shell process on the path, which a process below it cannot remove without detaching, and detaching breaks B-4; the dialog also shows its full path | the user at the dialog | Accepted |
 | **AR-6** | The sealed box is a hand-assembled HPKE-shaped construction rather than a reviewed HPKE implementation | The primitives are not hand-rolled: `x25519-dalek`, `hkdf`, `sha2` and `chacha20poly1305` from the RustCrypto set, following the RFC 9180 DHKEM(X25519, HKDF-SHA512) shape, with the node id and entry id bound into the AEAD's additional data | CredMgr agent | Re-review when the MSRV pin permits. *(The previous resolution named a JavaScript package, which is unreachable from this workspace; the real candidate is a maintained Rust HPKE crate whose dependency tree clears the 1.78 pin.)* |
 
-Four further risks — **K-1** (I-10 unimplemented), **K-2** (ancestor-restore narrowed), **K-3**
+Four further risks — **K-1** (I-10 unimplemented; closed by ADR-156), **K-2** (ancestor-restore narrowed), **K-3**
 (named non-gate items unbuilt, since closed) and **K-4** (release signing certificates
 outstanding) — belong to the Phase 8 backend audit and are recorded in `PHASE8_AUDIT_REPORT.md`,
 which added three more on 2026-09-24: **K-5** (the first release is Software-tier and unsigned),
 **K-6** (an exported login reaches every project) and **K-7** (the locked-write tray's metadata and
 in-window seal records were memory-only; **closed apart from its factor-bearing half by ADR-069 and
 ADR-079**), and **K-8** (the rollback counter is a user-writable file). This document does not
-re-litigate them; K-1 is the one that bears on §4, because it is why the isolation suite runs I-1…I-25
-minus I-10, and I-27…I-29, rather than every number in its range. **K-5 bears on §4 too:** two-factor is a
+re-litigate them; K-1 was the one that bore on §4, because it was why the isolation suite ran I-1…I-25
+minus I-10, and I-27…I-29; ADR-156 closed it, and the suite now runs I-10 and I-27…I-32. **K-5 bears on §4 too:** two-factor is a
 check made by `credmgrd`, not part of the encryption, so the controls in §4 that rest on the gate defend a
 *running broker*, not a copied vault directory (`04 §2.1`).
 
@@ -466,16 +488,12 @@ precisely the defect this rewrite removes.
    it. The target is that `maintenance.verify` runs it alongside the manifest checks it already
    performs, and reports a break without unlocking anything, since chain verification needs the
    root key only for the tip HMAC and never touches an envelope.
-4. **Retention and purge will be enforced.** Logs will be rotated monthly (the file name is
-   already the rotation) and kept 12 months, after which a month's log and its tip sidecar will
-   be deleted together; purge will be human-only, 2FA-gated (`credmgr audit --purge`), never
-   reachable from an agent (`03_DATA_MODEL.md §9`, the document that is the authority for this
-   number). No retention- or purge-enforcement code exists for the audit log today —
-   `audit.purge` appears in this build only on the forbidden-tool list I-13 enumerates, which is
-   the correct state for an operation that does not exist yet. This is a different mechanism from
-   the 7-day seal-recovery window, and the two are routinely conflated: the audit log will keep a
-   year of decisions; the archive keeps a sealed node's ciphertext for a week, and that half is
-   already built.
+4. **Retention: none in 2.x, by decision.** ADR-174 item 13 decided that there is no `audit.purge` in 2.x and that the full
+   chain is kept; the monthly file name is the only rotation and no log or tip sidecar is deleted (`03_DATA_MODEL.md §9`, the
+   authority). `audit.purge` appears in this build only on the forbidden-tool list I-13 enumerates, which is
+   the correct state for an operation that does not exist and will not. This is a different mechanism from
+   the 7-day seal-recovery window, and the two are routinely conflated: the audit log keeps every decision; the archive keeps a sealed
+   node's ciphertext for a week, and that half is already built.
 5. **A stale-grant sweep will exist.** The target is that `audit.report` answers, in one command:
    which nodes were read in a period, by what origin, and which grants have gone unused for 30 or
    more days. Unused grants are the slow leak — they are how a boundary erodes without anyone
@@ -531,15 +549,15 @@ operator.** The threat statement it must satisfy:
   nodes are — enforced by key scope, not by a label — or the org product reproduces exactly the
   V1 defect V2 exists to fix.
 
-Note that the codebase carries **no signature primitive at all**: `crates/core` has X25519 and
-HMAC-SHA256 and nothing else. Any claim that pairing, licensing or release manifests can be
+Note that the codebase carries **no general-purpose signature primitive**: `crates/core` has X25519,
+HMAC-SHA256 and the verify-only ECDSA P-256 presence-proof check of ADR-098, and nothing else. Any claim that pairing, licensing or release manifests can be
 signed with material this project already has is false today; an EdDSA or equivalent primitive is
 a dependency the org product will have to add, review and pin.
 
 ### 9.4 The optional commercial-licence certificate — **`planned`**
 
-Also unbuilt, and since `ADR-074` (2026-10-01) much smaller than it was: CredMgr is MIT for
-everyone and **nothing is gated by a licence**, so there is no commercial term for a check to
+Also unbuilt, and since `ADR-074` (2026-10-01) much smaller than it was: CredMgr is
+source-available under the FreexStudio Source-Available Licence 1.0 (ADR-096, which superseded ADR-074's MIT) and **nothing is gated by a licence**, so there is no commercial term for a check to
 enforce and no activation to attack. What remains is an *optional* commercial-licence certificate
 (`22_ORG_VAULT_SYNC_AND_LICENSING.md §4.4`). Its threat statement keeps the constraint that
 mattered: **a licence check must never become a path into the vault, and must never require a
@@ -555,8 +573,8 @@ decrypt data the operator already owns.
 | depends on | `04_CRYPTO_AND_KEYS.md §9` | the residual-weakness register R-1…R-10, of which R-1, R-3, R-4, R-5 and R-6 are the crypto-layer view of AR-3, AR-2, AR-1, AR-6 and AR-4 respectively; AR-5 (cwd-scoping spoofability) has no counterpart there, since it is an access-control risk rather than a cryptographic one |
 | depends on | `06_ACCESS_GRAPH.md §4` | the scope-resolution order whose tokenless cwd fallback is the whole content of AR-5 and §5 |
 | depends on | `03_DATA_MODEL.md §2` | the plaintext registry metadata AR-1 accepts, and the HMAC plus generation counter that bound it |
-| depends on | `03_DATA_MODEL.md §9` | the hash-chained audit log and its 12-month retention, which §8 relies on and which is not the 7-day seal window |
-| feeds | `13_TEST_PLAN.md §4` | §4's claim list — the isolation suite exists to make each row checkable, and I-10 is the row that is not |
+| depends on | `03_DATA_MODEL.md §9` | the hash-chained audit log and its keep-everything retention (ADR-174 item 13), which §8 relies on and which is not the 7-day seal window |
+| feeds | `13_TEST_PLAN.md §4` | §4's claim list — the isolation suite exists to make each row checkable, and I-10 was the row that was not, until ADR-156 |
 | feeds | `07_TWO_FACTOR.md §2` | the reason the gate is on unlock rather than on each read: the threat is a stolen vault directory, not a mistyped command |
 | feeds | `17_AIRLOCK_AND_LLM.md §1` | the adversaries A1, A2 and A6 that A-1's no-outbound-network invariant is the last line against |
 | feeds | `22_ORG_VAULT_SYNC_AND_LICENSING.md §4` | the threat statement §9.3 sets for any multi-machine design |
@@ -582,10 +600,8 @@ cwd advisory) · `token.rs` (in-memory token store — the correction in §0) ·
 **Tests.** `crates/brokerd/tests/isolation.rs` — I-1…I-9, I-11, I-12, I-14…I-16, I-18…I-25 by the
 exact function names cited in §4, and I-27…I-29 (`i27_entry_get_and_field_ops_obey_the_access_graph`,
 `i28_field_ops_and_entry_get_refuse_while_locked`, `i29_payload_kind_cannot_be_flipped_or_moved`; there is no I-26). `crates/mcp/tests/i13_tool_registry.rs` — I-13.
-`crates/core/tests/isolation_i17.rs` — I-17. **I-10 is implemented nowhere** and must not be
-marked done until a transport exists that can set `presence_attested: true`; it is accepted risk
-K-1 in `PHASE8_AUDIT_REPORT.md`. `cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03); the last full run recorded: 571 passing, 0 failing, 41 test binaries, exit code 0 (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test binaries
-on 2026-09-13 — run `34743281942`; 397 passing, 33 test binaries, verified 2026-08-18). `crates/brokerd/tests/durable_vault.rs` (2026-09-24) covers
+`crates/core/tests/isolation_i17.rs` — I-17. I-10 was implemented nowhere (accepted risk K-1 in
+`PHASE8_AUDIT_REPORT.md`) until ADR-156 closed it, once ADR-098's presence proofs could set `presence_attested: true`. Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree. `crates/brokerd/tests/durable_vault.rs` (2026-09-24) covers
 the live unlock, tamper and rollback refusal at unlock, and the owner session's reach (ADR-063,
 ADR-065). `apps/desktop/src-tauri/tests/drift_guards.rs` is the guard that keeps §3.4's copied
 constants honest, and `tests/shell_config.rs` holds its CSP.

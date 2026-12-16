@@ -279,7 +279,7 @@ fn totp_seed_is_unreachable_even_with_full_capabilities_and_an_unlocked_vault() 
     .unwrap_err();
     assert!(matches!(
         err,
-        OpError::PresenceRequired { operation } if operation == "totp.seed"
+        OpError::PresenceRequired { operation, .. } if operation == "totp.seed"
     ));
 }
 

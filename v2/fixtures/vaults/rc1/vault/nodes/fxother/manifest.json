@@ -1,0 +1,24 @@
+{
+  "nodeId": "fxother",
+  "entries": [
+    {
+      "id": "e_796c6536fe0d",
+      "name": "FX_OTHER",
+      "ref": 1004,
+      "type": "other",
+      "sensitivity": "low",
+      "fieldCount": 1,
+      "sha256": "bab0a91ebc85142463520fef36c37242ee0becb05cf139e92f3a9b3d4cb3658b",
+      "modified": 1796357362,
+      "expiresAt": null,
+      "rotatedAt": null
+    }
+  ],
+  "counts": {
+    "entries": 1,
+    "totp": 0
+  },
+  "notesSha256": null,
+  "generation": 1,
+  "hmac": "ae5d02348df49e4c917944294af92319485fe81db43fb764ca248bc048e4bf52"
+}

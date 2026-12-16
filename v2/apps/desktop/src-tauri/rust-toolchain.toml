@@ -1,8 +1,7 @@
-# apps/desktop/src-tauri is its own Cargo workspace, deliberately excluded from
-# the v2/Cargo.toml MSRV-1.78 pin — see ADR-035 in docs/14_DECISIONS.md.
-# Tauri 2's dependency tree (transitively, idna_adapter via url) requires
-# edition2024, which needs a cargo/rustc newer than the 1.78 MSRV the security
-# crates are pinned to. The desktop shell tracks current stable instead.
+# apps/desktop/src-tauri is its own Cargo workspace (ADR-035), kept separate from
+# v2/Cargo.toml for its Tauri dependency tree. Since ADR-178 both workspaces pin
+# the same compiler, 1.94.1, and the security workspace's minimum supported Rust
+# version is 1.89.
 [toolchain]
 channel = "1.94.1"
 components = ["rustfmt", "clippy"]

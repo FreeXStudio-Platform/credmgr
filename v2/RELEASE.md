@@ -5,7 +5,7 @@
 **Pre-release** · macOS (Apple Silicon) · command line + broker + desktop app · **unsigned** (read [Known limitations](#known-limitations) first)
 
 The version is whatever `credmgr --version` prints; the tarball is named
-`credmgr-<version>-<target>.tar.gz`. This guide describes the 2.0.0-rc.1 build (see `CHANGELOG.md`). `2.0.0-beta.1`, published on 2026-11-01, lacks Touch ID, restore and the agent wiring, among other things; an
+`credmgr-<version>-<target>.tar.gz`. This guide describes the 2.9.x releases (2.9.0, and the 2.9.1 patch; see `CHANGELOG.md`). `2.0.0-beta.1`, published on 2026-11-01, lacks Touch ID, restore and the agent wiring, among other things; an
 alpha tarball lacks much of what it describes (multi-field entries, `credmgr import`, `notes`, `generate`,
 `approve` and most of the app's current screens, among others).
 
@@ -34,7 +34,7 @@ Each item is explained under [Known limitations](#known-limitations) or in the b
 - **Your passphrase is still the key.** Touch ID unlock is a second door that works on this Mac only; the
   passphrase and recovery wraps stay, so a copy of the folder on another computer is attackable as before. No
   Windows Hello, TPM or Linux keystore tier exists.
-- **No machine lock (ADR-144), no duress code (ADR-145); the `llm.*` broker operations were dropped (ADR-146).** None of these has a command, setting or screen. The coding-assistant wiring is built: `credmgr prompt`, `credmgr agent`, `credmgr mcp --print-config` and Settings → Agents (ADR-141 to ADR-143).
+- **The machine lock is built for the macOS file tier (ADR-165; the Secure-Enclave-sealed device key is not); no duress code (ADR-145); the `llm.*` broker operations were dropped (ADR-146).** The duress code and `llm.*` have no command, setting or screen. The coding-assistant wiring is built: `credmgr prompt`, `credmgr agent`, `credmgr mcp --print-config` and Settings → Agents (ADR-141 to ADR-143).
 - **macOS on Apple Silicon only.** The tarball and the app are `aarch64-apple-darwin`; there is no Intel, Windows
   or Linux build. `CredMgr.app`, `credmgr` and `credmgrd` all record macOS 13.1 as their minimum
   (`otool -l`, `LC_BUILD_VERSION`; `scripts/release.sh` pins `MACOSX_DEPLOYMENT_TARGET`). None of them has been run on a
@@ -135,6 +135,13 @@ accepts only the production helper (ADR-148); the desktop app still honours that
 `SECURITY.md`). Without it, Touch ID presence and
 Touch ID unlock are unavailable and the presence-gated operations answer `presence_required`.
 
+Keep `credmgr` and `credmgrd` in the same folder. From X03 PR-6, `credmgr` (and `credmgr mcp`) talks only to a broker
+running from the `credmgrd` beside it, or from `/Applications/CredMgr.app`; the desktop app also accepts the one its
+login agent starts. Any other program answering on the broker socket is refused before anything is sent: "the program
+answering on the broker socket is not a credmgrd this credmgr trusts; nothing was sent. If you have just upgraded,
+restart the broker." After an upgrade, stop and start `credmgrd` so it runs from the new files. A release build
+ignores `CREDMGR_BROKER_PATH`, the test builds' override.
+
 **Homebrew** — a formula is prepared (`packaging/homebrew/`) that installs this same unsigned tarball on Apple
 Silicon, including the `credmgr-presence` Touch ID helper, filled from the published `SHA256SUMS` by `fill-formula.sh`. **No tap exists yet and nothing is
 published**; until the operator creates one, use the steps above.
@@ -206,13 +213,14 @@ what lets you seal a project later (step 9).
 ## 5. Unlock, and use it
 
 ```bash
-eval "$(credmgr unlock <<< 'your passphrase')"     # exports CREDMGR_TOKEN for this shell
+eval "$(credmgr unlock --export <<< 'your passphrase')"  # a login for this terminal session only (8 h)
 credmgr set API_KEY --node global <<< 'the-value'  # values come from stdin, never argv
 credmgr get API_KEY --node global
 credmgr lock
 ```
 
-The token `unlock` exports is **your** login: it reaches every project in the vault until the
+Since 2.9.0 a plain `credmgr unlock` opens the vault and prints no login; `credmgr session -- <command>` runs one
+command with a login that works only for it (ADR-184). The token `unlock --export` exports is **your** login: it reaches every project in the vault until the
 vault locks (explicitly, when the desktop app locks it on sleep, on a screen lock or when its window is closed, or when
 the broker restarts) or until it goes 15 minutes unused. **Never
 export it into a shell an AI agent runs in** — see K-6 below.
@@ -485,7 +493,7 @@ scripts/release.sh --verify     # re-check dist/ without building anything
 scripts/fresh-install-check.sh  # a fresh install of the tarball: checksums, unpack, a real vault, the whole journey
 ```
 
-Needs Rust 1.78+ (the workspace's MSRV, pinned in `rust-toolchain.toml`) and the Xcode command-line tools (`swiftc`, which builds the Touch ID helper). The output lands in `v2/dist/`.
+Needs Rust 1.89+ (the workspace's MSRV; `rust-toolchain.toml` pins 1.94.1) and the Xcode command-line tools (`swiftc`, which builds the Touch ID helper). The output lands in `v2/dist/`.
 `release.sh` stamps each binary with the commit it was built from, remaps the build machine's paths out of the
 binaries, writes CycloneDX bills of materials, and never signs, notarises, uploads or publishes anything. The
 desktop app needs Node 22.12+, the Tauri 2 macOS prerequisites and its own pinned Rust toolchain

@@ -327,21 +327,42 @@ pub(crate) fn cmd_export(mut args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Create `path` new with mode 0600. Refused on Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md
+/// §3.1`): no owner-only file can be made there yet (register row X12), so no export is ever written readable.
+fn create_new_0600(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+    #[cfg(windows)]
+    {
+        let _ = path;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "owner-only file permissions are not implemented on Windows before CredMgr 2.1 (register row X12)",
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!(
+        "owner-only file permissions are not implemented for this platform (register row X12)"
+    );
+}
+
 /// Write `bytes` to `path` with mode 0600, through a temporary file in the same folder and a rename, so a
 /// failure leaves no half file and an existing export is replaced whole or not at all.
 fn write_private_file(path: &std::path::Path, bytes: &[u8], replace: bool) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(std::path::Path::new("."));
     let tmp = dir.join(format!(".credmgr-export-{}.tmp", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| format!("could not create the export file: {e}"))?;
+    let mut f =
+        create_new_0600(&tmp).map_err(|e| format!("could not create the export file: {e}"))?;
     let written = f.write_all(bytes).and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = written {

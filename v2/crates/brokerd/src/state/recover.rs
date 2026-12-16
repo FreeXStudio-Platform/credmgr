@@ -135,7 +135,7 @@ impl BrokerState {
     /// 4. the code must open the wrap — a malformed and a wrong code are the same answer;
     /// 5. the vault on disk must verify under the root key the code yielded (registry HMAC, rollback
     ///    counter, every manifest), exactly as an unlock checks it;
-    /// 5a. the caller must not be an agent, asked again now that the registry is in memory: on a broker
+    ///    5a. the caller must not be an agent, asked again now that the registry is in memory: on a broker
     ///    that had not loaded the vault, `scope`'s working directory could not be matched against the
     ///    project folders before this point (review P1-1);
     /// 6. an enrolled second factor must be given and must verify (a TOTP code, or one of the gate's own

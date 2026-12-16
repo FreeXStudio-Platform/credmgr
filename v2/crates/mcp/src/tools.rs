@@ -41,7 +41,37 @@ pub struct ToolSpec {
     /// The exact `credmgr_brokerd::ops::dispatch` operation name this tool
     /// calls — never invented, always a real, already-tested op.
     pub op: &'static str,
+    /// Human-readable name (MCP `title`, revisions from 2025-06-18).
+    pub title: &'static str,
+    /// Behaviour hints (MCP `annotations`, revisions from 2025-03-26). Required: a tool cannot be
+    /// registered without one, and a test checks they are consistent with what the tool does.
+    pub annotations: Annotations,
     pub input_schema: fn() -> Value,
+}
+
+/// MCP tool annotations. `openWorldHint` is always false: every tool talks only to the local broker.
+/// Hints, not guarantees: the broker enforces policy, never these flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Annotations {
+    /// Changes nothing the owner stores (an audit record of the call itself does not count).
+    pub read_only: bool,
+    /// May overwrite or delete existing data (even where `credmgr_undo` can restore it).
+    pub destructive: bool,
+    /// The same call repeated has no further effect.
+    pub idempotent: bool,
+}
+
+impl Annotations {
+    /// The MCP `annotations` object. `destructiveHint`/`idempotentHint` are meaningful only when
+    /// `readOnlyHint` is false, but are stated explicitly either way.
+    pub fn to_json(self) -> Value {
+        json!({
+            "readOnlyHint": self.read_only,
+            "destructiveHint": self.destructive,
+            "idempotentHint": self.idempotent,
+            "openWorldHint": false,
+        })
+    }
 }
 
 fn no_params_schema() -> Value {
@@ -461,6 +491,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 cannot reach other nodes, and no argument to any tool changes that — if you \
                 need something outside your scope, say so and ask the operator.",
             op: "whoami",
+            title: "Show my scope",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: no_params_schema,
         },
         ToolSpec {
@@ -468,6 +500,8 @@ pub fn registry() -> Vec<ToolSpec> {
             description: "Lists entry names and metadata (no values) on a node. Scope-filtered \
                 — never returns another node's entries.",
             op: "entry.list",
+            title: "List entries",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: list_schema,
         },
         ToolSpec {
@@ -476,6 +510,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 only matches outside your scope returns zero results, indistinguishable from a \
                 query that matches nothing at all.",
             op: "search",
+            title: "Search entry names",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: search_schema,
         },
         ToolSpec {
@@ -487,6 +523,10 @@ pub fn registry() -> Vec<ToolSpec> {
                 guarded node a high or critical value, and on a strict node every value, \
                 answers approval_pending until the operator approves it.",
             op: "entry.reveal",
+            title: "Reveal an entry",
+            // Not read-only although it changes nothing: it hands out a secret, and a client may run a read-only
+            // tool without asking its user. Every reveal stays a call the client asks about.
+            annotations: Annotations { read_only: false, destructive: false, idempotent: true },
             input_schema: get_schema,
         },
         ToolSpec {
@@ -502,6 +542,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 reveal. A node that hides its names answers that a note exists and gives \
                 none of it.",
             op: "notes.read",
+            title: "Read my project note",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: notes_read_schema,
         },
         ToolSpec {
@@ -511,6 +553,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 to find the field ids the other tools take. Needs the vault and node unlocked \
                 (labels are encrypted with the values).",
             op: "entry.get",
+            title: "Describe an entry",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: node_entry_schema,
         },
         ToolSpec {
@@ -520,6 +564,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 Send structure — the broker does not parse `label: value` text. Works on a \
                 locked vault — lands in the pending tray for human review at next unlock.",
             op: "entry.create",
+            title: "Create an entry",
+            annotations: Annotations { read_only: false, destructive: false, idempotent: false },
             input_schema: create_schema,
         },
         ToolSpec {
@@ -529,6 +575,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 list. Requires the vault unlocked — a locked-vault write-without-read-first \
                 would be credential substitution, not an update.",
             op: "entry.update",
+            title: "Update an entry",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: true },
             input_schema: update_schema,
         },
         ToolSpec {
@@ -538,6 +586,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 vault unlocked — same policy gate as credmgr_update: a legitimate rotation \
                 implies you could have read what you are replacing.",
             op: "entry.rotate",
+            title: "Rotate an entry",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: false },
             input_schema: rotate_schema,
         },
         ToolSpec {
@@ -546,6 +596,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 never replaces what is there. The previous state is retained; credmgr_undo \
                 reverses it. Requires the vault unlocked.",
             op: "field.add",
+            title: "Add fields to an entry",
+            annotations: Annotations { read_only: false, destructive: false, idempotent: false },
             input_schema: field_add_schema,
         },
         ToolSpec {
@@ -554,6 +606,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 (`\"auto\"` goes back to inferring a type or masking). The previous state is \
                 retained; credmgr_undo reverses it. Requires the vault unlocked.",
             op: "field.update",
+            title: "Update a field",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: true },
             input_schema: field_update_schema,
         },
         ToolSpec {
@@ -562,6 +616,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 (remove the entry instead). The previous state is retained; credmgr_undo \
                 reverses it. Requires the vault unlocked.",
             op: "field.remove",
+            title: "Remove a field",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: false },
             input_schema: field_remove_schema,
         },
         ToolSpec {
@@ -570,6 +626,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 vault unlocked. The entry stops appearing in credmgr_list/credmgr_search \
                 immediately; a human can recover it within the window.",
             op: "entry.remove",
+            title: "Remove an entry",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: false },
             input_schema: remove_schema,
         },
         ToolSpec {
@@ -580,6 +638,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 rotation's undo has no time limit. This is itself a new, audited action — the \
                 original record is never erased or rewritten.",
             op: "entry.undo",
+            title: "Undo a change",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: false },
             input_schema: undo_schema,
         },
         ToolSpec {
@@ -589,6 +649,10 @@ pub fn registry() -> Vec<ToolSpec> {
                 is a TOTP seed. Never returns the seed itself — there is no tool that does; a \
                 leaked code is worth 30 seconds, a leaked seed is worth forever.",
             op: "totp.code",
+            title: "Get a TOTP code",
+            // Not read-only although it changes nothing: it hands out a secret, and a client may run a read-only
+            // tool without asking its user. Every reveal stays a call the client asks about.
+            annotations: Annotations { read_only: false, destructive: false, idempotent: true },
             input_schema: totp_code_schema,
         },
         ToolSpec {
@@ -598,6 +662,8 @@ pub fn registry() -> Vec<ToolSpec> {
                 caller cannot have (node, decision, detail): the underlying op is always \
                 redacted for an agent origin, not merely by this tool's own choice.",
             op: "audit.tail",
+            title: "Recent changes",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: recent_changes_schema,
         },
         // ADR-155: the switchboard. Read every setting; change one; revert a change; poll a waiting request; read the KB.
@@ -605,36 +671,48 @@ pub fn registry() -> Vec<ToolSpec> {
             name: "credmgr_settings_list",
             description: "Lists every CredMgr setting with its current value, default, accepted values, what it is for,                 where it is stored, its risk, and the rule for you (`you`): cosmetic and stricter changes apply at once;                 a change that weakens the vault waits for the owner's approval. Pass `node` to include that project's                 settings (only projects you reach).",
             op: "settings.list",
+            title: "List settings",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: settings_list_schema,
         },
         ToolSpec {
             name: "credmgr_settings_get",
             description: "Describes one setting in full, with its current value and its recent recorded changes                 (each with the value it replaced and its change id, for credmgr_settings_revert).",
             op: "settings.get",
+            title: "Describe a setting",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: settings_get_schema,
         },
         ToolSpec {
             name: "credmgr_settings_set",
             description: "Changes a setting (send the other boolean to toggle). A cosmetic or stricter change applies                 at once and answers `applied: true` with a `changeId`. A change that weakens the vault (a longer or no                 auto-lock, a looser reveal policy, a lower security level, more agent access, screen-capture protection                 off) answers `state: \"pending\"` with a `request` id: tell the user it waits for their approval in                 CredMgr, then poll credmgr_settings_request. Never retry a pending change in a loop.",
             op: "settings.set",
+            title: "Change a setting",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: true },
             input_schema: settings_set_schema,
         },
         ToolSpec {
             name: "credmgr_settings_revert",
             description: "Puts back the value a recorded change replaced, under the same rules as credmgr_settings_set                 (a revert that would weaken the vault waits for the owner).",
             op: "settings.revert",
+            title: "Revert a setting change",
+            annotations: Annotations { read_only: false, destructive: true, idempotent: false },
             input_schema: settings_revert_schema,
         },
         ToolSpec {
             name: "credmgr_settings_request",
             description: "The state of a request you made: pending, approved (with the applied change id), denied or                 expired (after 10 minutes). Only the owner approves or denies, in CredMgr on their device.",
             op: "settings.request_get",
+            title: "Check a settings request",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: settings_request_schema,
         },
         ToolSpec {
             name: "credmgr_kb",
             description: "The CredMgr knowledge base for language models, as Markdown: every feature, every setting with                 what it is for and where it lives, how to connect, where data is kept, retention and backup, the                 switchboard's rules, and examples. Read it once when you start working with CredMgr.",
             op: "settings.kb",
+            title: "Read the CredMgr knowledge base",
+            annotations: Annotations { read_only: true, destructive: false, idempotent: true },
             input_schema: no_params_schema,
         },
     ]
@@ -643,6 +721,12 @@ pub fn registry() -> Vec<ToolSpec> {
 /// `10_API_AND_MCP.md §3.2`'s forbidden list, restated as the exact op
 /// names no tool in [`registry`] may ever map to. Kept next to the registry
 /// (not buried in a test file) so the two stay visibly in sync.
+///
+/// Most entries are real broker ops that are human-only. Six are **not**:
+/// `grant.update`, `orphan.read`, `node.policy_update`, `node.agent_access_update`, `audit.purge` and
+/// `audit.window_shorten` are reserved names of operations that do not exist and must never be added as tools
+/// (they stay listed as a tripwire; test I-13, `RESERVED_NEVER_BUILT` in `tests/i13_tool_registry.rs`, checks
+/// that every entry is either in `docs/help/ops.json` or in that explicit reserved list).
 pub const FORBIDDEN_OPS: &[&str] = &[
     "node.create",
     "grant.create",

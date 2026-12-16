@@ -31,7 +31,7 @@ use serde_json::Value;
 ///
 /// Mirrors the arms of `crates/brokerd/src/protocol.rs::to_wire` one-for-one.
 /// It is a *hand-copied* list across a deliberate workspace boundary
-/// (ADR-035 keeps `src-tauri` off the 1.78 MSRV pin, so this crate cannot
+/// (ADR-035 keeps `src-tauri` a separate workspace, so this crate cannot
 /// simply `use credmgr_brokerd::protocol`), which is exactly the kind of
 /// duplication that rots in silence — hence the drift guard. Do not edit
 /// this list to make that test pass; edit it because the broker changed, and

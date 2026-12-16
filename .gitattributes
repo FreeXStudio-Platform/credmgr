@@ -8,3 +8,7 @@
 *.gz binary
 *.age binary
 *.woff2 binary
+# T12 upgrade fixtures and golden vectors are byte-exact (signed JSON, ciphertext, HMAC'd
+# manifests): git must never convert them, whatever bytes a file happens to hold.
+v2/fixtures/vaults/** -text
+v2/fixtures/golden/** -text

@@ -25,6 +25,8 @@ V2="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # The stand-in bundle is built from the REAL templates, rendered by the real renderer, with the real agent plist
 # and privacy manifest and the real Info.plist step - so the control case also proves those files agree with
 # the inspection. Only the executables are stand-ins: bytes with the markers a real MAS build carries.
+# The stand-in app executable is named `desktop`, like the real one: `CredMgr` and `credmgr` are the same file on a
+# case-insensitive volume (macOS), which made the control cases fail there (2026-11-27).
 mas_cases() {
   local SCR MG=0 MB=0 M="" MAS_FAKE_HOME="/Use""rs/someone"
   SCR=$(mktemp -d "${TMPDIR:-/tmp}/rmas.XXXXXX")
@@ -36,17 +38,19 @@ mas_cases() {
     mkdir -p "$C/MacOS" "$C/Resources" "$C/Library/LaunchAgents" || return 1
     python3 - "$C/Info.plist" "$(rl_mas_identity "$M/identity.conf" MAS_BUNDLE_ID)" <<'PY2' || return 1
 import plistlib, sys
-plistlib.dump({"CFBundleIdentifier": sys.argv[2], "CFBundleExecutable": "CredMgr", "CFBundleShortVersionString": "9.9.9",
+plistlib.dump({"CFBundleIdentifier": sys.argv[2], "CFBundleExecutable": "desktop", "CFBundleShortVersionString": "9.9.9",
                "LSMinimumSystemVersion": "13.1"}, open(sys.argv[1], "wb"))
 PY2
     local n
-    for n in CredMgr credmgrd credmgr; do
+    for n in desktop credmgrd credmgr; do
       printf 'stand-in\0MAS_APP_GROUP_NAME=credmgr\0credmgr-build-stamp:v1:commit=%s:dirty=0\0' "0123456789abcdef0123456789abcdef01234567" > "$C/MacOS/$n"
     done
     printf 'stand-in\0credmgr-presence-variant:production\0' > "$C/MacOS/credmgr-presence"
     chmod +x "$C/MacOS/"*
     cp "$V2/packaging/mas/LaunchAgents/com.credmgr.brokerd.plist" "$C/Library/LaunchAgents/" || return 1
     cp "$V2/packaging/mas/PrivacyInfo.xcprivacy" "$C/Resources/" || return 1
+    mkdir -p "$C/Resources/third_party/fonts" || return 1
+    for n in OFL-Inter OFL-InterTight OFL-JetBrainsMono; do printf 'stand-in licence text\n' > "$C/Resources/third_party/fonts/$n.txt"; done
     rl_mas_assemble "$M/CredMgr.app"
   }
   plset() {   # <plist> <python statement on d>
@@ -103,6 +107,8 @@ p = sys.argv[1]; s = open(p).read().replace("MAS_APP_GROUP_NAME=credmgr", "MAS_A
 PY2
   }
   m_dmg()            { : > "$M/credmgr-desktop-9.9.9.dmg"; }
+  m_no_font_licence()    { rm -f "$M/CredMgr.app/Contents/Resources/third_party/fonts/OFL-InterTight.txt"; }
+  m_empty_font_licence() { : > "$M/CredMgr.app/Contents/Resources/third_party/fonts/OFL-Inter.txt"; }
   echo "== ADR-162: the Mac App Store inspection must refuse each of these (stand-in bundle, any host)"
   mas_case mas-control            ""                                                   m_control
   mas_case mas-control-version    ""                                                   m_control --expect-version 9.9.9
@@ -136,6 +142,8 @@ PY2
   mas_case mas-stray-exe          "Contents/MacOS holds"                               m_stray_exe
   mas_case mas-socket-too-long    "makes the socket path"                              m_long_group
   mas_case mas-dmg                "a .dmg is in the MAS dist"                          m_dmg
+  mas_case mas-no-font-licence    "font licence OFL-InterTight.txt is missing"         m_no_font_licence
+  mas_case mas-empty-font-licence "font licence OFL-Inter.txt is missing"              m_empty_font_licence
   # The renderer refuses a token it does not know rather than shipping it literally.
   printf '<string>@MAS_NOPE@</string>\n' > "$SCR/bad.tpl"
   if out=$(rl_mas_render "$SCR/bad.tpl" "$SCR/bad.out" "$V2/packaging/mas/identity.conf" 9.9.9 2>&1); then
@@ -289,6 +297,7 @@ c_app_unsealed()   { codesign --remove-signature "$T/CredMgr.app" 2>/dev/null; }
 c_app_leak()       { printf '%s/.cargo/registry/src/x/y.rs\0' "$FAKE_HOME" >> "$(app_exe)"; }
 c_app_diverges()   { printf 'x' >> "$(app_exe)"; }
 c_app_no_daemon()  { rm -f "$T/CredMgr.app/Contents/MacOS/credmgrd"; }
+c_app_no_licence() { rm -f "$T/CredMgr.app/Contents/Resources/third_party/fonts/OFL-JetBrainsMono.txt"; }
 c_dmg_corrupt()    { python3 - "$(ls "$T"/credmgr-desktop-*.dmg)" <<'PY'
 import sys
 p = sys.argv[1]; b = bytearray(open(p, "rb").read()); b[len(b) // 3] ^= 0xFF; open(p, "wb").write(bytes(b))
@@ -371,6 +380,7 @@ if compgen -G "$BASE/credmgr-desktop-*.dmg" >/dev/null && [[ "$(uname -s)" == Da
   run_case app-path-leak    "executable embeds a build-machine path"           c_app_leak --allow-version-skew
   run_case app-copies-differ "the app copies differ"                           c_app_diverges --allow-version-skew
   run_case app-no-daemon    "has no bundled credmgrd"                          c_app_no_daemon --allow-version-skew
+  run_case app-no-font-licence "is missing the font licence OFL-JetBrainsMono.txt"  c_app_no_licence --allow-version-skew
   run_case dmg-corrupt      "fails hdiutil verify"                             c_dmg_corrupt --allow-version-skew
   run_case zip-wrong        "does not unpack to a single CredMgr.app"          c_zip_wrong --allow-version-skew
 else

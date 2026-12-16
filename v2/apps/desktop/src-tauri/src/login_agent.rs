@@ -372,7 +372,7 @@ mod sm {
     }
 
     pub fn status() -> Result<LoginAgentStatus, BridgeError> {
-        status_from_sm(raw_status(&service()?), bundled_daemon())
+        status_from_sm(raw_status(&*service()?), bundled_daemon())
     }
 
     pub fn install() -> Result<LoginAgentStatus, BridgeError> {

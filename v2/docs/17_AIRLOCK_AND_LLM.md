@@ -62,7 +62,7 @@ mechanism each relies on; where it says `planned`, it is the intended one, not a
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| **A-1** | The vault process makes **no outbound network connection, ever** | No HTTP client is linked into `credmgrd` at all. Asserted by `cargo deny` bans of HTTP client, server and TLS crates in `v2/deny.toml` and `apps/desktop/src-tauri/deny.toml` (and `apps/desktop/src-tauri/tests/dependency_policy.rs` for the shell); the CI workflow that runs it has not yet run on this release (billing, GitHub issue 33). **Binary scan (ADR-156):** `scripts/airlock-check.sh` fails if the built `credmgrd`'s symbols name `TcpListener`, `TcpStream`, `UdpSocket` or an HTTP/TLS stack, or if it links a TLS or HTTP library dynamically. Not a policy — an absent capability. |
+| **A-1** | The vault process makes **no outbound network connection, ever** | No HTTP client is linked into `credmgrd` at all. Asserted by `cargo deny` bans of HTTP client, server and TLS crates in `v2/deny.toml` and `apps/desktop/src-tauri/deny.toml` (and `apps/desktop/src-tauri/tests/dependency_policy.rs` for the shell); the CI workflow that runs it has not yet run on this release (billing, GitHub issue 33). **Binary scan (ADR-156):** `scripts/airlock-check.sh` fails if the built `credmgrd`'s symbols name `TcpListener`, `TcpStream`, `UdpSocket` or an HTTP/TLS stack, or if it links a TLS or HTTP library dynamically. A network-named symbol at the exact address of a `std::os::unix::net::` symbol is an identical-code alias of the broker's own Unix-socket code (the linker folds `UnixStream::set_read_timeout` with `TcpStream::set_read_timeout`) and does not fail it; any other one does (owner decision 2026-12-14). Not a policy — an absent capability. |
 | **A-2** | Nothing listens on a network interface | UDS / named pipe only. **Bind-scan (ADR-156):** `scripts/airlock-check.sh` starts the real `credmgrd` on a throwaway vault and fails if it holds any TCP, UDP or raw socket (v4 or v6) just after start, or after init, unlock and an entry written and read back (`lsof`, or `/proc` on Linux). It first proves its detector sees a known `127.0.0.1` listener. Linux CI only; on macOS the same script runs by hand. |
 | **A-3** | The only ingress is the broker socket, and every caller is identified before its first byte is parsed | Peer uid/SID check (`16_CROSS_PLATFORM.md §5.2`, macOS/Linux; `§5.3`, Windows) |
 | **A-4** | No code outside the vault can load *inside* it | No plugin system, no `dlopen`, no scripting engine, no user-supplied regex compiled into the broker. (V2 has no classify subsystem and no regex engine in any process — the CLI-side rule about where classify rules run describes V1.) |
@@ -165,6 +165,11 @@ What actually happens, from download to a working agent. This is the flow Sonnet
 
 ---
 
+**Since ADR-184** the wiring step above connects the agent **per project** (`credmgr agent connect <client> --project
+<node>`, or Settings → Agents): the project's own MCP config runs `credmgr mcp --agent <public id>`, the token lives in
+the state folder's token file, and the global cwd-scoped entry is only the fallback (`10_API_AND_MCP.md §3.4`). Until
+vault format 3 (X17) a broker restart means reconnecting.
+
 ## 4. Auto-configuring MCP
 
 ### 4.1 What "Connect" does — **`built`** (ADR-141, ADR-142)
@@ -244,6 +249,12 @@ refused**. It is generated per-vault (it knows your node names and your security
 **`built`** in all three of its delivery routes: `credmgr prompt [--node <id>]`, the *Copy prompt* and
 *Copy CREDMGR.md* buttons of Settings → Agents, and `CREDMGR.md` (§4.3). All three call
 `credmgr_core::agentcfg::vault_protocol_prompt`: names and structure only, never a value.
+
+**Connect, since ADR-184.** With `--project <node>`, Connect issues an agent token for that one project (Touch ID),
+writes the token file and the client's per-project config naming only the public id, and never puts the bearer in a
+config file, the clipboard or a git working tree. A client with no per-project config form (Codex, Gemini, Zed) is
+refused before a token exists. The prompt's "Where you are" is the token's node; on the fallback it is the folder's
+node, with the `folder_scope_deprecated` warning.
 
 ### 5.2 The prompt (generated; `{{…}}` filled from the live vault)
 
@@ -347,7 +358,7 @@ adds `credmgr_grant_create` gets a red test explaining why it must not exist.
 | Direction | Document | What flows across |
 |---|---|---|
 | depends on | `06_ACCESS_GRAPH.md §3` | the seven-capability enum §1's A-5 invariant and §5's client rules are gated against |
-| depends on | `10_API_AND_MCP.md §3.1`–`§3.2` | the 15 MCP tools and the forbidden-tool list §1's A-4 and §6 both cite |
+| depends on | `10_API_AND_MCP.md §3.1`–`§3.2` | the 22 MCP tools and the forbidden-tool list §1's A-4 and §6 both cite |
 | depends on | `10_API_AND_MCP.md §3.4` | the registration shape that §4.1 writes, at the file-procedure level |
 | depends on | `16_CROSS_PLATFORM.md §5.2`–`§5.3` | the peer uid/SID mechanism that backs A-3's "identified before its first byte is parsed" |
 | depends on | `21_RELEASE_AND_INTEGRITY.md §2` | the signed, opt-in update channel A-6 depends on |
@@ -371,8 +382,7 @@ and fails red if a forbidden tool (grant creation, orphan read, TOTP seed, polic
 purge) ever appears.
 
 **Added 2026-11-06.** Design: `ADR-140` (security levels), `ADR-141` (client wiring in core), `ADR-142` (connect writes only
-on consent), `ADR-143` (Settings → Agents, the prompt, `CREDMGR.md`), `ADR-144` (machine lock: defined, not
-built), `ADR-145` (duress code: dropped), `ADR-146` (`llm.*` operations: dropped).
+on consent), `ADR-143` (Settings → Agents, the prompt, `CREDMGR.md`), `ADR-144` (machine lock: defined; built for the macOS file tier by ADR-165), `ADR-145` (duress code: dropped), `ADR-146` (`llm.*` operations: dropped).
 
 **Code (the airlock's new surface).** `crates/core/src/agentcfg.rs` · `crates/cli/src/agent.rs` ·
 `apps/desktop/src-tauri/src/agents.rs` · `crates/core/src/registry.rs::SecurityLevel` ·

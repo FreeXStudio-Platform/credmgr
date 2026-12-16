@@ -1,0 +1,24 @@
+{
+  "nodeId": "fxseal",
+  "entries": [
+    {
+      "id": "e_e552c836ba78",
+      "name": "FX_SEALED",
+      "ref": 1005,
+      "type": "other",
+      "sensitivity": "low",
+      "fieldCount": 1,
+      "sha256": "289b495b3608653c32a5f8e8af831a5b1ca3918a60f703b573debdd2708f1d05",
+      "modified": 1796357396,
+      "expiresAt": null,
+      "rotatedAt": null
+    }
+  ],
+  "counts": {
+    "entries": 1,
+    "totp": 0
+  },
+  "notesSha256": null,
+  "generation": 1,
+  "hmac": "2d6bb93b749c6113952baf15d79b5cd0bed3a4d85d4516a24047509fdc01713b"
+}

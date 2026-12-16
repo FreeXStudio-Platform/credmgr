@@ -5,9 +5,8 @@
 //! drives an actual `BrokerState` — the right shape for testing the *broker*.
 //! It is the wrong shape here for one hard reason and one soft one. The hard
 //! one: ADR-035 puts this crate in a separate Cargo workspace specifically so
-//! Tauri's edition-2024 tree cannot drag the security crates off their 1.78
-//! MSRV pin, so `src-tauri` cannot depend on `credmgr-brokerd` to build a
-//! fixture without undoing that. The soft one: what is under test here is the
+//! Tauri's graph stays out of the security crates' lock (ADR-178 item 4), so
+//! `src-tauri` cannot depend on `credmgr-brokerd` to build a fixture without undoing that. The soft one: what is under test here is the
 //! *bridge* — framing, id echo, token custody, error mapping, lock
 //! reconciliation — and every one of those is a property of what crosses the
 //! socket, which this exercises exactly.
@@ -45,10 +44,13 @@ impl FakeBroker {
         H: Fn(&Value) -> Value + Send + Sync + 'static,
     {
         let tmp = tempfile::tempdir().expect("tempdir");
-        // Short filename on purpose: a Unix socket path is capped near 104
-        // bytes on macOS, and a long temp prefix plus a long name silently
-        // fails to bind.
-        let socket = tmp.path().join("b.sock");
+        // The temp directory stands for a vault: the bridge reaches a broker
+        // through `credmgr-ipc`'s endpoint for a vault folder,
+        // `<vault>/run/broker.sock` (X03 PR-5). Mind the length: a Unix socket
+        // path is capped near 104 bytes on macOS, and a long temp prefix plus
+        // a long name silently fails to bind.
+        std::fs::create_dir(tmp.path().join("run")).expect("run directory");
+        let socket = tmp.path().join("run").join("broker.sock");
         FakeBroker::start(socket, Some(tmp), handler)
     }
 

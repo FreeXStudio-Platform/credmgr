@@ -24,6 +24,7 @@ mod import_json;
 mod merge_cmds;
 mod names_cmds;
 mod quick_cmds;
+mod session_cmd;
 mod settings_cmd;
 mod stable;
 mod transport;
@@ -54,6 +55,8 @@ fn selection_error(message: impl Into<String>) -> String {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    refuse_to_start_on_windows();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match run(args) {
         Ok(()) => ExitCode::SUCCESS,
@@ -62,6 +65,19 @@ fn main() -> ExitCode {
             ExitCode::from(EXIT_STATUS.load(Ordering::Relaxed))
         }
     }
+}
+
+/// FC-2 (`docs/36_IPC_CRATE.md §6.2`, `docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): credmgr does not run on
+/// Windows before 2.1. Called as the first statement of `main`, before any file, socket, environment variable or
+/// argument is read; it never returns. The library refusals behind it are a second wall, not the first. Removed in
+/// the 2.1 port, once the Windows arms are implemented. Its return type is `()`, not `!`, so the rest of `main`
+/// stays reachable code to the compiler on every target.
+#[cfg(windows)]
+fn refuse_to_start_on_windows() {
+    eprintln!(
+        "credmgr does not run on Windows before CredMgr 2.1 (docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1)"
+    );
+    std::process::exit(78);
 }
 
 /// `21_RELEASE_AND_INTEGRITY.md §1.3`'s build stamp, minimum form: the
@@ -118,6 +134,8 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         "init" => cmd_init(),
         "status" => cmd_status(args),
         "unlock" => cmd_unlock(args),
+        // Doc 30 §4.4 (X08): a login bound to this process, and the command run with it.
+        "session" => session_cmd::cmd_session(args),
         "presence" => cmd_presence(args),
         "touch-id" => cmd_touch_id(args),
         // ADR-165: the machine lock.
@@ -262,16 +280,21 @@ fn print_usage() {
          \x20                                      code by retyping it — needs credmgrd\n\
          \x20                                      running against an empty vault directory)\n\
          \x20 credmgr status [--ack | --log]       (--ack: you have seen the security alarm; --log: where the diagnostic log is)\n\
-         \x20 credmgr unlock                        (passphrase from stdin; a real login —\n\
-         \x20                                      prints `export CREDMGR_TOKEN=...` on\n\
-         \x20                                      success. Capture it with:\n\
-         \x20                                      eval \"$(credmgr unlock <<< \"$pw\")\")\n\
+         \x20 credmgr unlock [--export]             (passphrase from stdin; unlocks and prints no login.\n\
+         \x20                                      --export prints `export CREDMGR_TOKEN=...` bound to\n\
+         \x20                                      this terminal for at most 8 hours:\n\
+         \x20                                      eval \"$(credmgr unlock --export <<< \"$pw\")\".\n\
+         \x20                                      CREDMGR_LEGACY_UNLOCK=1 keeps the old output, all of 2.x)\n\
+         \x20 credmgr session [--touch-id] [--] [command ...]\n\
+         \x20                                      (unlocks if needed and runs the command - your $SHELL by\n\
+         \x20                                      default - with a login bound to this session in\n\
+         \x20                                      CREDMGR_TOKEN; the login ends when the command does)\n\
          \x20 credmgr gate verify [--code-on-argv <n>]\n\
          \x20                                      (completes unlock when 2FA is enrolled; the code is\n\
          \x20                                      typed at a prompt or read from stdin, never put in\n\
          \x20                                      the command line, where `ps` shows it for as long\n\
          \x20                                      as the command runs - --code-on-argv does that on\n\
-         \x20                                      purpose. Prints the token the same way. With a login\n\
+         \x20                                      purpose. Prints a login only with --export. With a login\n\
          \x20                                      already in CREDMGR_TOKEN it is a step-up: it\n\
          \x20                                      proves the second factor for five minutes, for\n\
          \x20                                      nodes whose policy asks for it)\n\
@@ -292,7 +315,7 @@ fn print_usage() {
          \x20                                      not open with the passphrase elsewhere; the recovery code\n\
          \x20                                      still does, on any Mac. unbind needs Touch ID and the\n\
          \x20                                      second factor where they are set up)\n\
-         \x20 credmgr unlock --touch-id\n\
+         \x20 credmgr unlock --touch-id [--export]\n\
          \x20 credmgr lock\n\
          \x20 credmgr passphrase [--json]           (change the vault passphrase: the current one, then the\n\
          \x20                                      new one, from stdin - asked twice at a terminal. Prints\n\
@@ -464,8 +487,9 @@ fn print_usage() {
          \x20 credmgr grant revoke <id>\n\
          \x20 credmgr mcp                          (MCP stdio server; for agent config, not humans)\n\
          \x20 credmgr mcp --print-config [<client>]  (the exact MCP config for claude-code, claude-desktop,\n\
-         \x20                                      cursor, vscode or windsurf; no client = generic JSON)\n\
-         \x20 credmgr agent detect [--json]          (which clients are on this Mac and whether they are wired)\n\
+         \x20                                      cursor, vscode, windsurf, codex, gemini, zed, cline, continue\n\
+         \x20                                      or lmstudio; no client = generic JSON)\n\
+         \x20 credmgr agent detect [--json]          (which clients are on this machine and whether they are wired)\n\
          \x20 credmgr agent connect|disconnect <client> [--yes]\n\
          \x20                                      (shows the diff, backs the file up, then writes only the\n\
          \x20                                      credmgr entry; never Claude Code's state file)\n\
@@ -769,7 +793,8 @@ fn call_audited(op: &str, params: Value) -> Result<(Value, Option<String>), Stri
         // for a challenge, let the Secure Enclave sign it (Touch ID or the device password), and send the
         // request again with the proof. Without one, say how to get one.
         Err(e) if e.starts_with("presence_required") && op != "presence.challenge" => {
-            let Some(helper) = credmgr_keystore::secure_enclave::Helper::locate() else {
+            let Some(device) = credmgr_keystore::secure_enclave::SecureEnclaveDeviceKey::locate()
+            else {
                 return Err(format!(
                     "{e}\n(this build has no Secure Enclave helper; presence needs the macOS app or the macOS tarball)"
                 ));
@@ -792,7 +817,7 @@ fn call_audited(op: &str, params: Value) -> Result<(Value, Option<String>), Stri
                 challenge.reason
             );
             let proved = credmgr_keystore::presence_client::attach_proof(
-                &helper, &state_dir, &challenge, &params,
+                &device, &state_dir, &challenge, &params,
             )
             .map_err(|e| presence_error(&e))?;
             send(op, proved)
@@ -804,7 +829,7 @@ fn call_audited(op: &str, params: Value) -> Result<(Value, Option<String>), Stri
 /// Whether this Mac can answer a Touch ID check for this vault: the Secure Enclave helper is here and a
 /// presence key was created on this Mac.
 fn touch_id_ready() -> bool {
-    credmgr_keystore::secure_enclave::Helper::locate().is_some()
+    credmgr_keystore::secure_enclave::SecureEnclaveDeviceKey::locate().is_some()
         && credmgr_keystore::presence_client::load_key(&credmgr_store::paths::default_state_dir())
             .ok()
             .flatten()
@@ -879,15 +904,16 @@ fn cmd_confirm(mut args: Vec<String>) -> Result<(), String> {
 
 /// A keystore failure in the words a person needs.
 fn presence_error(e: &credmgr_keystore::KeystoreError) -> String {
+    use credmgr_keystore::device::DeviceKeyError as D;
     use credmgr_keystore::KeystoreError as K;
     match e {
-        K::Helper { code, .. } if code == "cancelled" => {
-            "cancelled - the Touch ID prompt was dismissed".to_string()
+        K::Device(D::Cancelled) => "cancelled - the Touch ID prompt was dismissed".to_string(),
+        K::Device(D::LockedOut) => {
+            "Touch ID is locked out; unlock the Mac with its password first".to_string()
         }
-        K::Helper { code, detail } if code == "locked_out" => {
-            format!("Touch ID is locked out ({detail}); unlock the Mac with its password first")
+        K::Device(D::Unavailable(why)) => {
+            format!("the Secure Enclave helper is not available: {why}")
         }
-        K::HelperMissing(why) => format!("the Secure Enclave helper is not available: {why}"),
         other => other.to_string(),
     }
 }
@@ -998,6 +1024,10 @@ fn cmd_status(mut args: Vec<String>) -> Result<(), String> {
     }
     let value = call("vault.status", json!({}))?;
     println!("locked: {}", value["locked"].as_bool().unwrap_or(true));
+    // X09 (`32 §4.3`): why the vault last locked, once this broker has locked it (`sleep`, `idle`, ...).
+    if let Some(reason) = value["lastLock"]["reason"].as_str() {
+        println!("last lock: {reason}");
+    }
     // ADR-156: only the owner's login is told (the key is absent otherwise).
     let alarms = value["anomaliesUnseen"].as_u64().unwrap_or(0);
     if alarms > 0 {
@@ -1026,52 +1056,30 @@ fn cmd_status(mut args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// `ADR-056`: a real `vault.unlock`/`vault.gate_verify` success is a real
-/// login and mints a real token — printed as `export CREDMGR_TOKEN=<id>` so
-/// `eval "$(credmgr unlock <<< "$pw")"` captures it into the caller's shell,
-/// the same idiom `ssh-agent -s`/`gpg-agent` use for "a subprocess
-/// authenticated, hand the result to my shell." `locked: <bool>` is printed
-/// either way, unconditionally, exactly as before this ADR — a response with
-/// no `token` (e.g. `vault.status`, which never has one) leaves this a no-op
-/// beyond the status line.
-fn print_unlock_result(value: &Value) {
-    println!("locked: {}", value["locked"].as_bool().unwrap_or(true));
-    // ADR-085: a step-up mints no token — it opens a window.
-    if value["elevated"].as_bool() == Some(true) {
-        println!(
-            "second factor accepted for {} seconds",
-            value["expiresIn"].as_u64().unwrap_or(0)
-        );
-    }
-    if let Some(token) = value["token"].as_str() {
-        println!("export CREDMGR_TOKEN={token}");
-        // ADR-065: this is the vault owner's login — it reaches every
-        // project until the vault locks. A `#` line, so `eval` ignores it.
-        println!(
-            "# CREDMGR_TOKEN opens every project in this vault until it locks — \
-             keep it out of any shell an AI agent runs in. (Unlocked from inside a project's folder it \
-             reaches that project only, and only from that folder.)"
-        );
-    }
-}
-
+/// `credmgr unlock [--touch-id] [--export]` (doc 30 §4.4). Since 2.0.0 it mints no login: `--export` (or
+/// `CREDMGR_LEGACY_UNLOCK=1`, M-1) prints one bound to this terminal, and `credmgr session` runs a command with one.
 fn cmd_unlock(mut args: Vec<String>) -> Result<(), String> {
+    const USAGE: &str = "usage: credmgr unlock [--touch-id] [--export]";
+    let ask = session_cmd::LoginAsk::from_args(&mut args);
     // ADR-098: `--touch-id` opens the vault with the Secure Enclave instead of the passphrase. The
     // broker asks the system for Touch ID (or the Mac password) itself; nothing is read from stdin.
     if take_bool_flag(&mut args, "--touch-id") {
-        reject_flags(&args, "usage: credmgr unlock [--touch-id]")?;
-        let value = call("vault.unlock", json!({ "method": "device" }))
+        reject_flags(&args, USAGE)?;
+        let value = call("vault.unlock", ask.apply(json!({ "method": "device" })))
             .map_err(explain_touch_id_unlock_error)?;
-        print_unlock_result(&value);
+        session_cmd::print_unlock_result(&value, ask);
         return Ok(());
     }
-    reject_flags(&args, "usage: credmgr unlock [--touch-id]")?;
+    reject_flags(&args, USAGE)?;
     let passphrase = read_stdin_value()?;
     // ADR-063: the broker builds its keystore from this passphrase per
     // request, proves it against `root.wrap.pass`, and loads the vault from
     // disk on the first unlock after a restart.
-    let value = call("vault.unlock", json!({ "passphrase": passphrase }))?;
-    print_unlock_result(&value);
+    let value = call(
+        "vault.unlock",
+        ask.apply(json!({ "passphrase": passphrase })),
+    )?;
+    session_cmd::print_unlock_result(&value, ask);
     Ok(())
 }
 
@@ -1118,10 +1126,10 @@ fn cmd_presence(mut args: Vec<String>) -> Result<(), String> {
             let label =
                 take_text_flag(&mut args, "--label")?.unwrap_or_else(|| "This Mac".to_string());
             reject_flags(&args, USAGE)?;
-            let helper = credmgr_keystore::secure_enclave::Helper::locate()
+            let device = credmgr_keystore::secure_enclave::SecureEnclaveDeviceKey::locate()
                 .ok_or("this build has no Secure Enclave helper (macOS only)")?;
             let state_dir = credmgr_store::paths::default_state_dir();
-            let key = credmgr_keystore::presence_client::create_key(&helper, &state_dir)
+            let key = credmgr_keystore::presence_client::create_key(&device, &state_dir)
                 .map_err(|e| presence_error(&e))?;
             let public = key.public().map_err(|e| presence_error(&e))?;
             let params = json!({
@@ -1140,7 +1148,7 @@ fn cmd_presence(mut args: Vec<String>) -> Result<(), String> {
                 challenge.reason
             );
             let params = credmgr_keystore::presence_client::attach_possession(
-                &helper, &state_dir, &challenge, &params,
+                &device, &state_dir, &challenge, &params,
             )
             .map_err(|e| presence_error(&e))?;
             let value = call("presence.enrol", params)?;
@@ -1493,8 +1501,10 @@ fn cmd_gate(mut args: Vec<String>) -> Result<(), String> {
     }
     match sub.as_str() {
         "verify" => {
-            const VERIFY_USAGE: &str = "usage: credmgr gate verify  (the code is read from a prompt or stdin; --code-on-argv <n> puts it in the command line, visible to `ps`)";
+            const VERIFY_USAGE: &str = "usage: credmgr gate verify [--export]  (the code is read from a prompt or stdin; --code-on-argv <n> puts it in the command line, visible to `ps`)";
             let on_argv = take_flag_value(&mut args, "--code-on-argv");
+            // Doc 30 §4.4: the same rule as `credmgr unlock`, with the same flag.
+            let ask = session_cmd::LoginAsk::from_args(&mut args);
             reject_flags(&args, VERIFY_USAGE)?;
             if !args.is_empty() {
                 // The old spelling, `gate verify 123456`: refused with the way out, never accepted quietly.
@@ -1506,8 +1516,8 @@ fn cmd_gate(mut args: Vec<String>) -> Result<(), String> {
                 Some(code) => code,
                 None => read_authenticator_code()?,
             };
-            let value = call("vault.gate_verify", json!({ "code": code }))?;
-            print_unlock_result(&value);
+            let value = call("vault.gate_verify", ask.apply(json!({ "code": code })))?;
+            session_cmd::print_unlock_result(&value, ask);
             Ok(())
         }
         // `07_TWO_FACTOR.md §4`'s CLI enrolment path. Needs an unlocked
@@ -1603,20 +1613,51 @@ fn absolute_dirs(dirs: Vec<String>) -> Result<Vec<String>, String> {
 /// `credmgr_mcp::transport`'s own socket connection — this subcommand never
 /// touches the broker directly.
 fn cmd_mcp(mut args: Vec<String>) -> Result<(), String> {
-    // ADR-141: `credmgr mcp --print-config [<client>]` prints the client's configuration and exits;
-    // it touches no file and starts no server.
+    // ADR-141: `credmgr mcp --print-config [<client>] [--agent <public id>]` prints the client's configuration and
+    // exits; it touches no file and starts no server.
     if take_bool_flag(&mut args, "--print-config") {
         return agent::print_config(args);
     }
+    // 30 A-7: `--agent <public id>` presents the token in that id's token file, and nothing else.
+    let agent_id = take_flag_value(&mut args, "--agent");
     if !args.is_empty() {
         return Err(
-            "usage: credmgr mcp   (the stdio server)  |  credmgr mcp --print-config [<client>]"
+            "usage: credmgr mcp [--agent <public id>]   (the stdio server)\n\
+             \x20      credmgr mcp --print-config [<client>] [--agent <public id>]"
                 .to_string(),
         );
     }
     // ADR-164: an agent token in CREDMGR_AGENT_TOKEN scopes the session to its node; anything else there (a
     // login above all) stops the server before it answers a single call.
-    credmgr_mcp::transport::agent_token_from_env()?;
+    let from_env = credmgr_mcp::transport::agent_token_from_env()?;
+    match agent_id {
+        Some(id) => {
+            if from_env.is_some() {
+                return Err(format!(
+                    "both --agent {id} and {} are given; use one",
+                    credmgr_mcp::transport::AGENT_TOKEN_ENV
+                ));
+            }
+            let token = credmgr_mcp::token_file::read(&id)?;
+            credmgr_mcp::transport::present_agent_token(token)?;
+        }
+        // 30 A-11: started without a token, the server says once on stderr (never on stdout, which is the
+        // protocol) when the broker scopes it by its folder. A broker that is not running says nothing here; the
+        // first tool call reports it.
+        None if from_env.is_none() => {
+            if let Ok(who) = credmgr_mcp::transport::call("whoami", json!({})) {
+                // The broker's envelope: `{"id", "ok", "value"}`.
+                if who["value"]["warning"] == "folder_scope_deprecated" {
+                    eprintln!(
+                        "credmgr mcp: warning: folder_scope_deprecated: this server has no agent token, so the \
+                         broker scopes it by the folder it runs in; {}",
+                        who["value"]["remedy"].as_str().unwrap_or("")
+                    );
+                }
+            }
+        }
+        None => {}
+    }
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     credmgr_mcp::server::run(stdin.lock(), stdout.lock())
@@ -2317,6 +2358,14 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
             );
         }
     }
+    // X09 (`32 §4.6`): what the broker cannot observe (sleep, screen lock), in the sentence the person reads.
+    if let Some(findings) = value["findings"].as_array() {
+        for f in findings {
+            if let Some(message) = f["message"].as_str() {
+                println!("NOTE   {message}");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2582,11 +2631,14 @@ fn cmd_restore(mut args: Vec<String>) -> Result<(), String> {
     };
     // Say where it will land before asking for a secret, and refuse early, before the
     // slow key derivation, a target that cannot be used or a broker that is running.
-    let sockets = [
-        transport::socket_path(),
-        credmgr_store::paths::VaultPaths::new(target.clone()).run_socket(),
-    ];
-    if let Some(refusal) = restore_refusal(&target, &sockets) {
+    let endpoints = match (
+        transport::endpoint(),
+        credmgr_ipc::Endpoint::for_vault_dir(&target),
+    ) {
+        (Ok(own), Ok(target)) => [own, target],
+        (Err(e), _) | (_, Err(e)) => return Err(fail("restore_failed", e.to_string())),
+    };
+    if let Some(refusal) = restore_refusal(&target, &endpoints) {
         return Err(fail(refusal.code(), refusal.message()));
     }
     let passphrase = read_stdin_value()?;
@@ -2676,8 +2728,8 @@ fn cmd_restore(mut args: Vec<String>) -> Result<(), String> {
 enum RestoreRefusal {
     /// The target holds something: a restore never merges into, or overwrites, a vault.
     TargetNotEmpty(std::path::PathBuf),
-    /// A broker answers on this socket (K-23 (d), ADR-156; ADR-166).
-    BrokerRunning(std::path::PathBuf),
+    /// A broker answers on this endpoint (K-23 (d), ADR-156; ADR-166).
+    BrokerRunning(credmgr_ipc::Endpoint),
 }
 
 impl RestoreRefusal {
@@ -2696,31 +2748,31 @@ impl RestoreRefusal {
                  Give --to <an empty or new directory>",
                 target.display()
             ),
-            RestoreRefusal::BrokerRunning(socket) => format!(
-                "credmgrd is running (it answers on {}): quit CredMgr or stop credmgrd before \
+            RestoreRefusal::BrokerRunning(endpoint) => format!(
+                "credmgrd is running (it answers on {endpoint}): quit CredMgr or stop credmgrd before \
                  restoring, so the restored vault and its generation counter are not written beside \
-                 a live broker",
-                socket.display()
+                 a live broker"
             ),
         }
     }
 }
 
 /// The one check every restore makes first, the terminal's and the app's alike (ADR-166): the
-/// target must be empty or new, and no broker may answer on any of `sockets` (the vault's own and
+/// target must be empty or new, and no broker may answer on any of `endpoints` (the vault's own and
 /// the target's). A live connection is a running broker; a socket file nobody listens on (a broker
-/// that died) does not block.
+/// that died) does not block. The probe is `credmgr_ipc::broker_is_serving` (X03 PR-3); a target
+/// where it cannot run counts as a running broker, never as none (FC-1).
 fn restore_refusal(
     target: &std::path::Path,
-    sockets: &[std::path::PathBuf],
+    endpoints: &[credmgr_ipc::Endpoint],
 ) -> Option<RestoreRefusal> {
     if target.exists() && target.read_dir().map_or(true, |mut d| d.next().is_some()) {
         return Some(RestoreRefusal::TargetNotEmpty(target.to_path_buf()));
     }
-    sockets
+    endpoints
         .iter()
-        .find(|socket| std::os::unix::net::UnixStream::connect(socket).is_ok())
-        .map(|socket| RestoreRefusal::BrokerRunning(socket.clone()))
+        .find(|endpoint| credmgr_ipc::broker_is_serving(endpoint).unwrap_or(true))
+        .map(|endpoint| RestoreRefusal::BrokerRunning(endpoint.clone()))
 }
 
 fn cmd_node(mut args: Vec<String>) -> Result<(), String> {
@@ -3619,13 +3671,24 @@ mod tests {
     fn a_restore_is_refused_for_a_used_target_or_a_live_broker_and_not_for_a_dead_socket() {
         let dir = tempfile::tempdir().unwrap();
         let empty = dir.path().join("new");
-        let dead = dir.path().join("dead.sock");
+        let endpoint_in = |name: &str| {
+            let vault = dir.path().join(name);
+            std::fs::create_dir_all(vault.join(credmgr_ipc::RUN_DIR)).unwrap();
+            credmgr_ipc::Endpoint::for_vault_dir(&vault).unwrap()
+        };
+        let dead = endpoint_in("dead");
         // A socket file nobody listens on: the broker that made it is gone.
-        drop(std::os::unix::net::UnixListener::bind(&dead).unwrap());
+        let bind = |endpoint: &credmgr_ipc::Endpoint| {
+            let lock =
+                credmgr_ipc::BrokerLock::acquire(endpoint, std::time::Duration::ZERO).unwrap();
+            credmgr_ipc::Listener::bind(endpoint, lock, credmgr_ipc::ListenerOptions::unlimited())
+                .unwrap()
+        };
+        drop(bind(&dead));
         assert_eq!(restore_refusal(&empty, std::slice::from_ref(&dead)), None);
 
-        let live = dir.path().join("live.sock");
-        let _listener = std::os::unix::net::UnixListener::bind(&live).unwrap();
+        let live = endpoint_in("live");
+        let _listener = bind(&live);
         let refused = restore_refusal(&empty, &[dead.clone(), live.clone()]).unwrap();
         assert_eq!(refused, RestoreRefusal::BrokerRunning(live.clone()));
         assert_eq!(refused.code(), "broker_running");
