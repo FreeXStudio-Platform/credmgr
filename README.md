@@ -40,7 +40,7 @@ has explicit commands that may contact a server *you* choose; its
 
 | | Version in this tree | What it is |
 |---|---|---|
-| **[V2](v2/)** — start here | `2.0.0-rc.1` ([`v2/Cargo.toml`](v2/Cargo.toml)) | A Rust rewrite. Each project is a real cryptographic boundary. Ships a command line (`credmgr`), a broker daemon (`credmgrd`) and an MCP server (`credmgr mcp`), and a desktop app wired to the broker. macOS (Apple Silicon) only. `2.0.0-beta.1` was published on 2026-11-01 as a [GitHub pre-release](https://github.com/FreeXStudio-Platform/credmgr/releases) (unsigned); it predates Touch ID, agent wiring, restore, node gates and twenty-one broker operations (55 → 76). This tree is `2.0.0-rc.1` (unreleased; see `[Unreleased]` in [`v2/CHANGELOG.md`](v2/CHANGELOG.md)), and a vault beta.1 or later has written to cannot be opened by an alpha build. |
+| **[V2](v2/)** — start here | `2.0.0-rc.1` ([`v2/Cargo.toml`](v2/Cargo.toml)) | A Rust rewrite. Each project is a real cryptographic boundary. Ships a command line (`credmgr`), a broker daemon (`credmgrd`) and an MCP server (`credmgr mcp`), and a desktop app wired to the broker. macOS (Apple Silicon) only. The current release is `2.9.1`, published on 2026-12-15 as a [GitHub pre-release](https://github.com/FreeXStudio-Platform/credmgr/releases) (unsigned). This source tree is older: it is `2.0.0-rc.1` (see `[Unreleased]` in [`v2/CHANGELOG.md`](v2/CHANGELOG.md)) and is brought up to the current release by the next source export, and a vault beta.1 or later has written to cannot be opened by an alpha build. |
 | **[V1](v1/)** — legacy | `1.9.1` ([`v1/package.json`](v1/package.json)) | The original Node.js vault: CLI, local web dashboard, Node SDK and MCP server. Installed from source. |
 
 V1 and V2 are separate products with separate vaults, and **there is no migration between them**
@@ -49,7 +49,7 @@ users are not forced to move; see [V1](#v1--the-legacy-nodejs-line) below.
 
 ## Roadmap
 
-`2.0.0-beta.1` (published) and this tree, `2.0.0-rc.1`, are free and ungated. This tree is the rc.1 candidate: it is published only once it is signed and notarised with an Apple Developer ID. Next, in this order and with no dates: `2.0.0-rc.1` (this tree, signed and notarised; Touch ID, `credmgr similar` (ADR-121) and the read-only V1→V2 copy script `tools/v1-to-v2/migrate.js` (ADR-097) are already built),
+`2.9.1` (published) and this tree, `2.0.0-rc.1`, are free and ungated. This tree is the rc.1 candidate: it is published only once it is signed and notarised with an Apple Developer ID. Next, in this order and with no dates: `2.0.0-rc.1` (this tree, signed and notarised; Touch ID, `credmgr similar` (ADR-121) and the read-only V1→V2 copy script `tools/v1-to-v2/migrate.js` (ADR-097) are already built),
 `2.0.0` (the first stable release, macOS on Apple Silicon only), `2.1` (the doctor's duplicate and wallet-bundling scan, the V1 copy inside the app, the machine lock, the Windows and Linux keystores and named-pipe transport, the org vault with sync and licensing: moved here by [ADR-147](v2/docs/14_DECISIONS.md); agents that use a credential without the value reaching the model come first in 2.1),
 then the licence and store editions, encrypted backup and cross-device sync as ciphertext, and remote agents (a one-time licence in tiers; a failed licence never locks your vault: [ADR-153, ADR-154](v2/docs/14_DECISIONS.md)).
 **Future versions, extra platforms and devices may not be free.** Versions already released stay under the licence they came with. This list is a direction, not a promise; the licence, vault-hygiene and later items are not built yet: [`v2/docs/24_LICENCE_AND_DONATION_PROOF.md`](v2/docs/24_LICENCE_AND_DONATION_PROOF.md), [`v2/docs/25_VAULT_HYGIENE.md`](v2/docs/25_VAULT_HYGIENE.md) and [`v2/docs/PRODUCTION_PLAN.md`](v2/docs/PRODUCTION_PLAN.md).
@@ -218,7 +218,7 @@ in [`v2/docs/PHASE8_AUDIT_REPORT.md §4`](v2/docs/PHASE8_AUDIT_REPORT.md):
 - **Checked by hand on 2026-11-08:** the 5-minute auto-lock idle timer and a real screen lock both locked the vault
   ([`v2/docs/RELEASE_VERIFICATION.md`](v2/docs/RELEASE_VERIFICATION.md) §15); the "Confirm before showing secrets" setting (ADR-150; the addendum to §15) and a VoiceOver pass (#22, closed, two defects fixed; [`v2/docs/ACCESSIBILITY.md`](v2/docs/ACCESSIBILITY.md)) were checked too. Not done by hand: the per-control press of every row and the built-app look of the 2026-11-08 design drop (§16).
 
-**From a release.** The [releases page](https://github.com/FreeXStudio-Platform/credmgr/releases) has `2.0.0-beta.1` (pre-release, 2026-11-01, unsigned). It predates Touch ID, agent wiring, restore and node gates; build `2.0.0-rc.1` from source, below, to get them. Releases carry a tarball, the desktop app, bills of
+**From a release.** The [releases page](https://github.com/FreeXStudio-Platform/credmgr/releases) has `2.9.1` (pre-release, 2026-12-15, unsigned), the current release; it is newer than this source tree. Earlier releases were removed. Releases carry a tarball, the desktop app, bills of
 materials and a `SHA256SUMS` file. The binaries are not code-signed, so the checksum is the only
 provenance — check it against the copy published with the release, not one that came in the same
 download. `SHA256SUMS` has one line per published file, so check just the ones you downloaded:
