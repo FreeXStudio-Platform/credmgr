@@ -191,7 +191,12 @@ Read these before you trust this build with anything that matters. Bounds, owner
 - **The desktop app still honours `CREDMGR_PRESENCE_HELPER` (ADR-148, deferred; K-23).** The release builds of
   `credmgr` and `credmgrd` ignore it and accept only the production helper. A process that can set the app's
   environment as you can point the app at another helper.
-- **An exported login (K-6, closed for a project folder by ADR-174).** `credmgr unlock` prints `export CREDMGR_TOKEN=…`.
+- **An exported login (K-6, closed for a project folder by ADR-174; bound to its process since ADR-184).** Since 2.0.0
+  `credmgr unlock` prints no login: run owner commands with `credmgr session -- <command>`, whose login works only for
+  that command and what it starts. `credmgr unlock --export` prints `export CREDMGR_TOKEN=…` bound to that terminal
+  session for 8 hours; a program other than a shell that presents it there (an agent you start in that terminal
+  included) needs your Touch ID first, and it is refused from any other process tree. What follows is the reach of
+  such a login once honoured.
   Run from inside a project's folder it is a project login: that project only, honoured only from that folder. Run
   from anywhere else it is your own whole-vault login, and exported into a shell where an AI agent also runs it hands
   that agent every non-sealed project. The desktop app never gives its login to its window.
@@ -200,7 +205,7 @@ Read these before you trust this build with anything that matters. Bounds, owner
 - **The concealed clipboard is a convention.** The markers keep well-behaved clipboard managers and Universal
   Clipboard away from a copied value; a program that ignores them, or that runs as you, can read it for the 30
   seconds it stays. A force-quit or a crash cannot clear the clipboard, and the timer dies with the process.
-- **Not built:** the machine lock (ADR-144), the duress passphrase (ADR-145, dropped), Windows Hello, TPM and Linux
+- **Not built:** the Secure-Enclave-sealed key for the machine lock (the macOS file-tier machine lock is built, ADR-165), the duress passphrase (ADR-145, dropped), Windows Hello, TPM and Linux
   keystores, and an organisation vault. Nothing in the product claims them. **Built:** per-node security levels
   (ADR-140), `credmgr mcp --print-config`, `credmgr agent` and `credmgr prompt` (ADR-141 to ADR-143), and on macOS the
   Secure Enclave presence key and the unlock wrap (ADR-098).
@@ -221,8 +226,9 @@ older one" is not a mitigation for anything fixed in beta.1.
 
 | Line | Status |
 |---|---|
-| `2.0.0-rc.1` (unreleased, this tree) | built from source; fixes land here first |
-| `2.0.0-beta.1` (pre-release, 2026-11-01) | receives security fixes until the next pre-release |
+| `2.9.1` (this tree, unsigned) | supported; fixes land here first, as `2.9.x` patches (ADR-189, ADR-190) |
+| `2.9.0` (GitHub pre-release, 2026-12-15) | not supported once `2.9.1` is out: upgrade (2.9.1 fixes three dependency advisories in the desktop app) |
+| `2.0.0-beta.1` (pre-release, 2026-11-01) | not supported: upgrade |
 | `2.0.0-alpha.*` | not supported: the alpha.4 to alpha.6 builds leak the session token into the audit log (below) |
 
 A table of stable `2.x` lines will replace this once a stable release exists.

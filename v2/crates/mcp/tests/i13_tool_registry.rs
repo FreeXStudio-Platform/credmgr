@@ -425,6 +425,44 @@ fn the_forbidden_list_names_every_human_only_op() {
     }
 }
 
+/// Names `FORBIDDEN_OPS` keeps as a tripwire although the broker has no such op (10_API_AND_MCP.md §3.2 lists
+/// them; the first three are placeholders that predate the real names `node.policy` / `node.update`, the audit
+/// ones name operations that were never built). Every other `FORBIDDEN_OPS` entry must be a real broker op in
+/// `ops.json`, so a typo cannot hide in the list.
+const RESERVED_NEVER_BUILT: &[&str] = &[
+    "grant.update",
+    "orphan.read",
+    "node.policy_update",
+    "node.agent_access_update",
+    "audit.purge",
+    "audit.window_shorten",
+];
+
+/// S25: each `FORBIDDEN_OPS` entry is either a real broker op (it is in `ops.json`, the table `ops.rs` dispatches)
+/// or is named in `RESERVED_NEVER_BUILT`; and a reserved name must really be absent from `ops.json`, so the
+/// reserved list cannot go stale when an op of that name is built.
+#[test]
+fn every_forbidden_op_is_a_real_op_or_an_explicitly_reserved_name() {
+    let reach = ops_json_reach();
+    let real = |op: &str| reach.iter().any(|(name, _)| name == op);
+    for op in FORBIDDEN_OPS {
+        assert!(
+            real(op) || RESERVED_NEVER_BUILT.contains(op),
+            "{op} is in FORBIDDEN_OPS but is not a broker op in ops.json (typo?) and is not in RESERVED_NEVER_BUILT"
+        );
+    }
+    for op in RESERVED_NEVER_BUILT {
+        assert!(
+            FORBIDDEN_OPS.contains(op),
+            "{op} is reserved but is not in FORBIDDEN_OPS"
+        );
+        assert!(
+            !real(op),
+            "{op} is now a real broker op: remove it from RESERVED_NEVER_BUILT"
+        );
+    }
+}
+
 /// Wiring audit Q-3: the fifteen human-only ops the audit found missing from the list, named one by one.
 #[test]
 fn the_fifteen_human_only_ops_the_wiring_audit_found_unlisted_are_forbidden() {
@@ -450,5 +488,57 @@ fn the_fifteen_human_only_ops_the_wiring_audit_found_unlisted_are_forbidden() {
             registry().iter().all(|t| t.op != op),
             "no tool may map to {op}"
         );
+    }
+}
+
+/// Every tool carries a title and honest annotations; a tool added without them does not compile
+/// (the fields are required), and one whose hints contradict its name or its op fails here.
+#[test]
+fn every_tool_has_consistent_annotations() {
+    let tools = registry();
+    assert_eq!(tools.len(), 22);
+    for t in &tools {
+        assert!(!t.title.trim().is_empty(), "{} has no title", t.name);
+        let a = t.annotations;
+        assert!(
+            !(a.read_only && a.destructive),
+            "{}: read-only yet destructive",
+            t.name
+        );
+        let writes = [
+            "create",
+            "update",
+            "rotate",
+            "field_",
+            "remove",
+            "undo",
+            "settings_set",
+            "settings_revert",
+        ];
+        let reads = [
+            "whoami",
+            "list",
+            "search",
+            "get",
+            "notes_read",
+            "recent_changes",
+            "totp_code",
+            "settings_request",
+            "kb",
+        ];
+        let is_write = writes.iter().any(|w| t.name.contains(w));
+        let is_read = !is_write && reads.iter().any(|r| t.name.contains(r));
+        assert!(
+            is_write != is_read,
+            "{}: unclassified, add it to this test",
+            t.name
+        );
+        // A tool that hands out a secret is never marked read-only: a client may run a read-only tool
+        // without asking its user, and every reveal must stay a call the client asks about.
+        let reveals = ["credmgr_get", "credmgr_totp_code"].contains(&t.name);
+        assert_eq!(a.read_only, is_read && !reveals, "{}", t.name);
+        if t.name.contains("remove") || t.op.contains("remove") || t.op.contains("delete") {
+            assert!(a.destructive, "{} removes data", t.name);
+        }
     }
 }

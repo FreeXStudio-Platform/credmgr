@@ -13,6 +13,7 @@
 //! tests) and "c" (unrelated, no relationship to "a", for the "must not
 //! notify for something unreachable anyway" cases).
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -518,11 +519,7 @@ fn vault_unlock_locks_out_after_five_consecutive_wrong_passphrases() {
     f.state
         .replace_keystore_for_test(wrong_keystore(f._dir.path()));
 
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 777,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(777), None);
     let request = credmgr_brokerd::protocol::Request {
         id: "1".to_string(),
         op: "vault.unlock".to_string(),
@@ -577,11 +574,7 @@ fn a_uids_lockout_does_not_affect_a_different_uid() {
     f.state
         .replace_keystore_for_test(wrong_keystore(f._dir.path()));
 
-    let attacker = credmgr_brokerd::peer::PeerInfo {
-        uid: 777,
-        pid: 1,
-        cwd: None,
-    };
+    let attacker = PeerIdentity::for_test_this_process(OwnerId::for_test(777), None);
     let request = credmgr_brokerd::protocol::Request {
         id: "1".to_string(),
         op: "vault.unlock".to_string(),
@@ -596,11 +589,7 @@ fn a_uids_lockout_does_not_affect_a_different_uid() {
 
     f.state
         .replace_keystore_for_test(correct_keystore(f._dir.path()));
-    let owner = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let owner = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let unlocked = credmgr_brokerd::server::handle_request(&f.state, &owner, &request).0;
     assert!(
         unlocked.is_ok(),

@@ -58,8 +58,7 @@ use credmgr_core::recovery::{
 use credmgr_core::registry::{is_path_safe_node_id, ORPHAN_ID};
 use credmgr_core::totp::Totp;
 use credmgr_keystore::machine_lock::MachineLockError;
-use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::error::StoreError;
 use credmgr_store::generation::{FileGenerationCounter, GenerationCounter, VAULT_GENERATION};
 use credmgr_store::manifest::{ManifestBody, ManifestDoc};
@@ -96,7 +95,7 @@ fn gate_secret_label(scope: &str) -> String {
 }
 
 fn hex_decode(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
@@ -229,8 +228,9 @@ impl BrokerState {
         })
     }
 
-    /// The root key `passphrase` opens, through a request-scoped keystore
-    /// that is dropped before this returns.
+    /// The root key `passphrase` opens, with the plain passphrase-wrap functions (X06 step 2: no keystore
+    /// object is built). `_reason` is the prompt text a device-held wrap shows (design 29 R5); the
+    /// passphrase open shows no prompt, so it is not read here.
     ///
     /// ADR-165: a bound `root.wrap.pass` is opened with this Mac's device key first
     /// ([`BrokerState::plain_pass_wrap`]); an unbound one goes to the Argon2id open byte for byte as before.
@@ -239,26 +239,24 @@ impl BrokerState {
     pub(super) fn root_from_passphrase(
         &self,
         passphrase: SecretBox<String>,
-        reason: &str,
+        _reason: &str,
     ) -> Result<SecretBox<[u8; 32]>, PassRootError> {
         let wrapped = self.wrapped_root_pass().ok_or(PassRootError::Wrong)?;
         let plain = self
             .plain_pass_wrap(&wrapped)
             .map_err(PassRootError::MachineLock)?;
-        SoftwareKeystore::new(passphrase, self.state_dir())
-            .unwrap_root(&plain, reason)
-            .map_err(|_| {
-                // ADR-165 review P2-5: a sealed wrap cut down to the plain wrap's length is opened as plain
-                // first (so an unbound vault opens exactly as before); when that fails, it is the damaged seal
-                // it looks like — pointing to the recovery code, and not a guess for the back-off.
-                if credmgr_keystore::machine_lock::looks_like_truncated_seal(&plain.bytes) {
-                    PassRootError::MachineLock(
-                        credmgr_keystore::machine_lock::MachineLockError::Damaged,
-                    )
-                } else {
-                    PassRootError::Wrong
-                }
-            })
+        credmgr_keystore::software::unwrap_root(&passphrase, &plain).map_err(|_| {
+            // ADR-165 review P2-5: a sealed wrap cut down to the plain wrap's length is opened as plain
+            // first (so an unbound vault opens exactly as before); when that fails, it is the damaged seal
+            // it looks like — pointing to the recovery code, and not a guess for the back-off.
+            if credmgr_keystore::machine_lock::looks_like_truncated_seal(&plain.bytes) {
+                PassRootError::MachineLock(
+                    credmgr_keystore::machine_lock::MachineLockError::Damaged,
+                )
+            } else {
+                PassRootError::Wrong
+            }
+        })
     }
 
     /// ADR-063: `vault.unlock` with the caller's passphrase — the live
@@ -427,6 +425,8 @@ impl BrokerState {
         // than restarting at the in-memory default on every broker start.
         self.next_ref
             .fetch_max(loaded.highest_ref.saturating_add(1), Ordering::SeqCst);
+        // Doc 31 §6.6 step 7: where X17 loads the durable agent tokens (a no-op until then).
+        crate::format3_seams::agent_tokens_loaded(&self.tokens, &loaded.doc);
         *self.registry_meta.write().expect("registry meta poisoned") = loaded.doc;
         self.durable.store(true, Ordering::SeqCst);
         // ADR-079: finish what an interrupted seal or restore left on the file
@@ -580,6 +580,33 @@ impl BrokerState {
                 .map(|e| e.r#ref)
                 .fold(highest_ref, u32::max);
             manifests.insert(node_id.clone(), manifest_doc.body);
+        }
+        // P-12 (ADR-048 amendment): a ref is never handed out twice, across restarts too. The signed mark is the
+        // highest ever issued; a registry written before it has none, so the refs that left the live manifests
+        // are read once from where they went: removed entries and sealed nodes (a restore brings them back).
+        match doc.ref_high_water {
+            Some(mark) => highest_ref = highest_ref.max(mark),
+            None => {
+                highest_ref = highest_ref.max(credmgr_store::entry_archive::highest_archived_ref(
+                    &self.paths,
+                    root_key,
+                ));
+                for id in doc.sealed.keys() {
+                    let path = self
+                        .paths
+                        .archive_dir(id)
+                        .join("node")
+                        .join("manifest.json");
+                    if let Ok(sealed) = manifest::load_at(&path, root_key, id) {
+                        highest_ref = sealed
+                            .body
+                            .entries
+                            .iter()
+                            .map(|e| e.r#ref)
+                            .fold(highest_ref, u32::max);
+                    }
+                }
+            }
         }
 
         let wrapped_root = WrappedKey {
@@ -791,6 +818,8 @@ impl BrokerState {
         // ADR-079, custody rule 1: `keys/nodes/orphan.key` is never written.
         wrapped_keys.retain(|id, _| registry.nodes.contains_key(id) && id != ORPHAN_ID);
         doc.format = REGISTRY_FORMAT;
+        // P-12 (ADR-048 amendment): the highest ref ever handed out travels inside the signed registry.
+        doc.ref_high_water = Some(self.ref_high_water());
         // ADR-148 §P2-4: the enrolled presence keys travel inside the signed registry.
         doc.presence_keys = Some(self.presence_keys());
         // ADR-148 addendum: and so do the Touch ID unlock wraps this vault set up.

@@ -414,6 +414,16 @@ if len(tarballs) == 1:
                 check(b"credmgr-presence-variant:production" in blob and b"unattended-test" not in blob,
                       "the packaged helper is the production build (asks for user presence)",
                       "bin/credmgr-presence is not the production build (unattended test variant or unmarked)")
+        # X09 / ADR-188: the session-lock helper's test variant (it can print events on demand) must never ship either.
+        check(not os.path.exists(os.path.join(root, "bin", "credmgr-session-watch-test")),
+              "the session-lock test helper is not packaged", "bin/credmgr-session-watch-test is in the tarball")
+        sp = os.path.join(root, "bin", "credmgr-session-watch")
+        if os.path.isfile(sp):
+            with open(sp, "rb") as fh:
+                blob = fh.read()
+                check(b"credmgr-session-watch-variant:production" in blob and os.access(sp, os.X_OK),
+                      "the packaged session-lock helper is the production build",
+                      "bin/credmgr-session-watch is not the production build (test variant, unmarked or not executable)")
         # inner manifest: covers every file but itself, and every hash matches
         inner = os.path.join(root, "SHA256SUMS")
         if os.path.isfile(inner):
@@ -568,6 +578,7 @@ if a.require_app or dmgs or appzips:
         bad("app assets can only be verified on macOS")
     else:
         exe_hashes = {}
+        FONT_LICENCES = ("OFL-Inter.txt", "OFL-InterTight.txt", "OFL-JetBrainsMono.txt")   # keep in step with tauri.conf.json bundle.macOS.files
         def inspect_app(app, label, want_ver):
             try:
                 _inspect_app(app, label, want_ver)
@@ -622,6 +633,12 @@ if a.require_app or dmgs or appzips:
                           label + " credmgrd needs a newer macOS than %s - set MACOSX_DEPLOYMENT_TARGET" % a.max_minos)
                 else:
                     bad(label + " credmgrd is not a Mach-O file with a minimum macOS version")
+            # The bundled fonts' SIL OFL texts ship in Contents/Resources/third_party/fonts (tauri.conf.json
+            # bundle.macOS.files): the licence requires the text to travel with the font, so each must be present and non-empty.
+            for lic in FONT_LICENCES:
+                lp = os.path.join(app, "Contents", "Resources", "third_party", "fonts", lic)
+                check(os.path.isfile(lp) and os.path.getsize(lp) > 0, "%s carries %s" % (label, lic),
+                      "%s is missing the font licence %s (or it is empty): Contents/Resources/third_party/fonts/%s" % (label, lic, lic))
             for helper in (os.path.join(app, "Contents", "MacOS", "credmgr-presence"),
                            os.path.join(app, "Contents", "Resources", "credmgr-presence")):
                 if os.path.isfile(helper):
@@ -629,6 +646,11 @@ if a.require_app or dmgs or appzips:
                     check(b"credmgr-presence-variant:production" in hb and b"unattended-test" not in hb,
                           label + " carries the production Touch ID helper",
                           label + " carries a Touch ID helper that is not the production build")
+            sw = os.path.join(app, "Contents", "MacOS", "credmgr-session-watch")
+            if os.path.isfile(sw):
+                check(b"credmgr-session-watch-variant:production" in open(sw, "rb").read(),
+                      label + " carries the production session-lock helper",
+                      label + " carries a session-lock helper that is not the production build")
         for z in appzips:
             tmp = tempfile.mkdtemp(prefix="cmz.")
             try:
@@ -884,6 +906,12 @@ for n in sorted(want_exes):
         if check(len(st) == 1, "%s carries one build stamp" % n, "%s carries no build stamp (or several)" % n):
             if st[0][0] == "none" or st[0][1]:
                 (note if a.allow_dev_build else bad)("%s is a development build (no commit, or a dirty tree)" % n)
+
+FONT_LICENCES = ("OFL-Inter.txt", "OFL-InterTight.txt", "OFL-JetBrainsMono.txt")   # keep in step with tauri.conf.json bundle.macOS.files
+for lic in FONT_LICENCES:
+    lp = os.path.join(C, "Resources", "third_party", "fonts", lic)
+    check(os.path.isfile(lp) and os.path.getsize(lp) > 0, "the font licence %s is in Contents/Resources/third_party/fonts" % lic,
+          "the font licence %s is missing from Contents/Resources/third_party/fonts (or empty)" % lic)
 
 agent = os.path.join(C, "Library", "LaunchAgents", "com.credmgr.brokerd.plist")
 if check(os.path.isfile(agent), "the SMAppService agent plist is in Contents/Library/LaunchAgents", "Contents/Library/LaunchAgents/com.credmgr.brokerd.plist is missing (Start at login cannot register)"):

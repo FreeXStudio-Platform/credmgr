@@ -16,6 +16,7 @@
       <input value="{{grantReason}}" onChange="{{onGrantReason}}" disabled="{{grantDisabledAll}}" style="font-family:var(--f-mono)" placeholder="required, at least 8 characters — recorded in the audit log" aria-label="reason for the grant">
     </div>
     <div style="font-size:var(--fs-base);color:var(--ash);border-left:3px solid var(--faint);padding-left:12px">This creates a dashed line on the graph. Anyone working in <span style="font-family:var(--f-mono);color:var(--bone)">{{grantFromLabel}}</span> will be able to see the ticked things in <span style="font-family:var(--f-mono);color:var(--bone)">{{grantToLabel}}</span> until the grant is revoked.</div>
+    <sc-if value="{{grantNeedsShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status" data-grant-needs="true">{{grantNeeds}}</div></sc-if>
     <div style="display:flex;gap:8px;align-items:center;justify-content:flex-end">
       <button class="k-btn" data-variant="primary" onClick="{{confirmGrant}}" disabled="{{grantSaveDisabled}}">Create grant</button>
       <button class="k-btn" onClick="{{closeGrantDlg}}">Cancel</button>

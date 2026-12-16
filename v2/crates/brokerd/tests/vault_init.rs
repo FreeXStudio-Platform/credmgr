@@ -19,7 +19,6 @@ use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, GLOBAL_ID};
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::PlatformKeystore;
 use credmgr_store::generation::{FileGenerationCounter, GenerationCounter, VAULT_GENERATION};
 use credmgr_store::paths::VaultPaths;
 

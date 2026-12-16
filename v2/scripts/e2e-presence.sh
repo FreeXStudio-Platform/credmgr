@@ -26,8 +26,9 @@ bad()  { echo "  FAIL  $*"; FAIL=1; }
 expect() { local what=$1; shift; if eval "$@"; then ok "$what"; else bad "$what"; fi; }
 start() { "$BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; sleep 2; }
 stop()  { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
-login() { local out; out=$(echo "$PW" | "$BIN/credmgr" unlock 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); }
-touch_login() { local out; out=$("$BIN/credmgr" unlock --touch-id 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); LAST=$out; }
+# Doc 30 §4.4 (2.0.0): `credmgr unlock` prints no login; `--export` prints one bound to this terminal.
+login() { local out; out=$(echo "$PW" | "$BIN/credmgr" unlock --export 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); }
+touch_login() { local out; out=$("$BIN/credmgr" unlock --touch-id --export 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); LAST=$out; }
 trap 'stop; rm -rf "$E"' EXIT
 cm() { CREDMGR_TOKEN=$TOKEN "$BIN/credmgr" "$@"; }
 

@@ -121,6 +121,7 @@ const VALUE_TAKING_FLAGS: &[(&str, &str)] = &[
     ("--sibling-visibility", "shared or isolated"),
     ("--security-level", "open, guarded or strict (strict is stored as sealed)"),
     ("--binary", "an absolute path to the credmgr binary, written into an agent client's config"),
+    ("--os", "an OS name (macos, linux or windows) that picks which config path `agent` names"),
     ("--dir", "a folder to write CREDMGR.md into"),
     ("--length", "a number of characters (8-128) for `generate`"),
     ("--format", "json or env, the file format `import` reads"),
@@ -147,6 +148,22 @@ const VALUE_TAKING_FLAGS: &[(&str, &str)] = &[
         "capability names (list,read,...) an agent token carries (ADR-164); the token itself is printed, never taken",
     ),
     ("--expires", "a duration (90m, 8h, 2d or seconds) an agent token lives (ADR-164)"),
+    (
+        "--caps",
+        "capability names (list,read,...) `agent connect --project` gives the token it issues (doc 30 A-8)",
+    ),
+    (
+        "--project",
+        "a project's node id `agent connect` issues a token for and writes an entry naming (doc 30 A-8)",
+    ),
+    (
+        "--folder",
+        "the project folder `agent connect --project` writes `.cursor/mcp.json` or `.vscode/mcp.json` into",
+    ),
+    (
+        "--agent",
+        "an agent token's PUBLIC id (a_ and hex) - `credmgr mcp --agent` reads the token from its file, never from argv (doc 30 A-7)",
+    ),
     ("--entry", "an entry id (e_ and hex) a single-entry grant names (`grant`, ADR-174)"),
     ("--expires-in-days", "a number of days a grant lives (`grant`, ADR-174)"),
     (

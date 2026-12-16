@@ -5,8 +5,9 @@
 //! **Coverage in THIS file:** I-1, I-2, I-3, I-4, I-5, I-6, I-7, I-8, I-9,
 //! I-10, I-11, I-12, I-14, I-15, I-16, I-18, I-19, I-20, I-21, I-22, I-23,
 //! I-24, I-25, (ADR-078, the multi-field entry model) I-27, I-28, I-29,
-//! (ADR-164, node-scoped agent tokens) I-30, and (the 2026-11-20 wiring audit's
-//! Q-1, the switchboard's agent ceiling) I-32.
+//! (ADR-164, node-scoped agent tokens) I-30, (the 2026-11-20 wiring audit's
+//! Q-1, the switchboard's agent ceiling) I-32, and (X03, ADR-182, the owner gate
+//! over a real listener) I-33.
 //!
 //! **Elsewhere in the workspace** (this list is the whole suite's index — keep
 //! it true, a coverage note that lags the code is how a gap hides in plain
@@ -31,6 +32,7 @@
 //! (list+read, not reveal). Using the doc's own graph means every assertion
 //! here can be checked directly against that section's table.
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -561,11 +563,11 @@ fn i11_cwd_scoped_agent_cannot_reach_a_different_node_under_any_argument() {
         .workdirs
         .push("/Users/x/projects/a".to_string());
 
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 4242,
-        cwd: Some("/Users/x/projects/a/sub/dir".to_string()),
-    };
+    let peer = PeerIdentity::for_test(
+        OwnerId::for_test(501),
+        4242,
+        Some("/Users/x/projects/a/sub/dir"),
+    );
     let (scope, _anomaly) = {
         let registry = f.state.registry.read().expect("registry poisoned");
         scope::resolve_scope(&registry, &f.state.tokens, &peer, None)
@@ -718,11 +720,7 @@ fn i16_five_cross_node_denials_in_ten_minutes_trip_the_anomaly() {
         .tokens
         .issue("a", FULL.to_vec(), Origin::Agent, None);
 
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     // Four denials via the real `handle_request` wiring, then check the
     // fifth's return directly — `record_denial` trips exactly on the call
     // that reaches the threshold (rate_limit.rs's own unit tests cover
@@ -816,11 +814,8 @@ fn i12_token_workdir_mismatch_proceeds_and_writes_an_anomaly_to_the_audit_log() 
     );
     // The presenting process's live cwd disagrees with the token's own
     // recorded `boundWorkdir` — I-12's exact setup.
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: Some("/projects/different".to_string()),
-    };
+    let peer =
+        PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some("/projects/different"));
     let request = credmgr_brokerd::protocol::Request {
         id: "r".to_string(),
         op: "entry.list".to_string(),
@@ -903,6 +898,60 @@ fn i22_whoami_names_only_reachable_nodes_never_out_of_scope_ones() {
         assert!(
             !payload.contains(forbidden),
             "out-of-scope node id leaked into the serialised whoami payload: {payload}"
+        );
+    }
+}
+
+/// 30 A-11: while `vault.folderScope` is `scope` (every vault before format 3, A-10), a token-less agent scoped by
+/// its folder is told so by `whoami`, with the remedy; an agent token, the owner and a token-less caller outside every
+/// folder are not. No other field changes.
+#[test]
+fn a11_a_folder_scoped_whoami_carries_the_deprecation_warning_and_nothing_else_does() {
+    fn agent(
+        node: &str,
+        caps: &[Capability],
+        token_id: Option<&str>,
+        cwd: Option<&str>,
+    ) -> BrokerScope {
+        BrokerScope {
+            node_id: node.to_string(),
+            capabilities: caps.to_vec(),
+            origin: Origin::Agent,
+            token_id: token_id.map(str::to_string),
+            bound_workdir: cwd.map(str::to_string),
+        }
+    }
+    let f = build_fixture();
+    f.state.unlock(0).expect("unlock");
+    let folder_scoped = agent(
+        "y",
+        &[Capability::List, Capability::Read],
+        None,
+        Some("/Users/x/projects/y"),
+    );
+    let who = ops::dispatch(
+        &f.state,
+        &folder_scoped,
+        NOW,
+        "whoami",
+        &serde_json::Value::Null,
+    )
+    .unwrap();
+    assert_eq!(who["warning"], "folder_scope_deprecated");
+    assert_eq!(
+        who["remedy"],
+        "connect this project with an agent token: `credmgr agent connect <client> --project <node>`"
+    );
+    assert_eq!(who["node"], "y");
+
+    let unknown_folder = agent(GLOBAL_ID, &[Capability::List], None, Some("/tmp/elsewhere"));
+    let owner = scope_for("y", FULL);
+    let with_token = agent("y", &[Capability::List], Some("a_0f1e2d3c4b5a6978"), None);
+    for scope in [&unknown_folder, &owner, &with_token] {
+        let who = ops::dispatch(&f.state, scope, NOW, "whoami", &serde_json::Value::Null).unwrap();
+        assert!(
+            who.get("warning").is_none() && who.get("remedy").is_none(),
+            "{who}"
         );
     }
 }
@@ -1855,11 +1904,8 @@ fn i27_entry_get_and_field_ops_obey_the_access_graph() {
         .unwrap()
         .workdirs
         .push("/srv/projects/b".to_string());
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 4242,
-        cwd: Some("/srv/projects/b/sub".to_string()),
-    };
+    let peer =
+        PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some("/srv/projects/b/sub"));
     let (agent_in_b, _) = {
         let registry = f.state.registry.read().unwrap();
         scope::resolve_scope(&registry, &f.state.tokens, &peer, None)
@@ -2219,11 +2265,7 @@ fn with_token(
         token: Some(token.to_string()),
         params,
     };
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     server::handle_request_at(&f.state, &peer, &request, now, std::time::Instant::now()).0
 }
 
@@ -2604,64 +2646,131 @@ fn i30e_sealing_a_node_ends_its_agent_tokens_and_a_restore_does_not_revive_them(
     );
 }
 
-/// I-30f (review P2-10): an agent token presented from a folder registered to another node still works on its own
-/// node — the request is not blocked — but the trail records that it was seen there, naming the token by its public id.
+/// I-39e (doc 30 A-15, answering §10 Q-6; it supersedes ADR-164 review P2-10, which this test, I-30f, used to
+/// assert): an agent token presented from a folder registered to **another project** is refused with
+/// `node_access_denied`, one clause of A-15 per block below.
 #[test]
-fn i30f_an_agent_token_used_from_another_nodes_folder_proceeds_and_is_logged() {
+fn i39e_an_agent_token_from_another_projects_folder_is_refused() {
     let f = build_fixture();
     f.state.unlock(0).expect("unlock");
     {
         let mut reg = f.state.registry.write().expect("registry poisoned");
-        reg.nodes
-            .get_mut("a")
-            .unwrap()
-            .workdirs
-            .push("/projects/a".to_string());
-        reg.nodes
-            .get_mut("c")
-            .unwrap()
-            .workdirs
-            .push("/projects/c".to_string());
+        for (id, dir) in [
+            ("a", "/projects/a"),
+            ("c", "/projects/c"),
+            ("x", "/projects/a/x"),
+            ("y", "/elsewhere/y"),
+        ] {
+            reg.nodes
+                .get_mut(id)
+                .unwrap()
+                .workdirs
+                .push(dir.to_string());
+        }
     }
     let (token, t) = f
         .state
         .tokens
         .issue_agent("a", FULL.to_vec(), "copied", NOW, 3600)
         .unwrap();
-    let call = |cwd: &str| {
+    let (x_token, xt) = f
+        .state
+        .tokens
+        .issue_agent("x", FULL.to_vec(), "sub", NOW, 3600)
+        .unwrap();
+    let call = |bearer: &str, op: &str, node: &str, cwd: Option<&str>| {
         let request = credmgr_brokerd::protocol::Request {
             id: "r".to_string(),
-            op: "entry.list".to_string(),
-            token: Some(token.to_string()),
-            params: serde_json::json!({ "node": "a" }),
+            op: op.to_string(),
+            token: Some(bearer.to_string()),
+            params: serde_json::json!({ "node": node }),
         };
-        let peer = credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: Some(cwd.to_string()),
-        };
+        let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), cwd);
         server::handle_request_at(&f.state, &peer, &request, NOW, std::time::Instant::now()).0
     };
-    // From its own folder, or one nobody registered: no anomaly.
-    assert!(call("/projects/a/src").is_ok());
-    assert!(call("/somewhere/else").is_ok());
-    assert!(!audit_lines(&f).contains("anomaly.agent_token_workdir_mismatch"));
-    // From another node's folder: it still reaches only its own node, and the trail says where it was seen.
-    assert!(call("/projects/c").is_ok());
-    let tail = audit_lines(&f);
-    let line = tail
-        .lines()
-        .find(|l| l.contains("anomaly.agent_token_workdir_mismatch"))
-        .unwrap_or_else(|| panic!("no anomaly in {tail}"));
-    assert!(line.contains(&t.public_id), "{line}");
-    assert!(line.contains("another project"), "{line}");
-    // Re-review N-4: filed under the token's node, so it names neither the other node nor its folder.
-    assert!(!line.contains("node c"), "{line}");
-    assert!(!line.contains("/projects/c"), "{line}");
+    let mismatches = || -> Vec<String> {
+        audit_lines(&f)
+            .lines()
+            .filter(|l| l.contains("anomaly.agent_token_workdir_mismatch"))
+            .map(str::to_string)
+            .collect()
+    };
+
+    // (5) Not refused, and nothing to record: its own folder, a folder nobody registered.
+    assert!(call(&token, "entry.list", "a", Some("/projects/a/src")).is_ok());
+    assert!(call(&token, "entry.list", "a", Some("/somewhere/else")).is_ok());
+    assert!(mismatches().is_empty());
+
+    // (1)(2) Another project's folder: `node_access_denied` before dispatch, for every op; the message names the
+    // token's public id and neither the other node nor its folder.
+    for op in ["entry.list", "whoami", "vault.approval_get"] {
+        match call(&token, op, "a", Some("/projects/c/deep")) {
+            Err(OpError::NodeAccessDenied {
+                target,
+                message,
+                rule,
+                ..
+            }) => {
+                assert_eq!(target, "a", "{op}");
+                assert_eq!(rule, "A-15", "{op}");
+                assert!(message.contains(&t.public_id), "{op}: {message}");
+                assert!(message.contains("another project"), "{op}: {message}");
+                assert!(!message.contains("/projects/c"), "{op}: {message}");
+                assert!(!message.contains(" c "), "{op}: {message}");
+            }
+            other => panic!("{op}: {other:?}"),
+        }
+    }
+    // (2) The `TOKENLESS_OK_OPS` answer as for a caller with no token: `vault.status` works, unauthenticated.
+    let status = call(&token, "vault.status", "a", Some("/projects/c")).expect("vault.status");
+    assert_eq!(status["locked"], false, "{status}");
+
+    // (3) The existing record, filed under the token's node with `decision: deny`, naming the token's public id
+    // and neither the other node nor the folder, never the bearer.
+    let lines = mismatches();
+    assert!(!lines.is_empty());
+    for line in &lines {
+        assert!(line.contains(&t.public_id), "{line}");
+        assert!(line.contains(r#""decision":"deny""#), "{line}");
+        assert!(line.contains(r#""nodeId":"a""#), "{line}");
+        assert!(line.contains("another project"), "{line}");
+        assert!(!line.contains("/projects/c"), "{line}");
+        assert!(!line.contains("node c"), "{line}");
+        assert!(
+            !line.contains(token.as_str()),
+            "the bearer never reaches the trail"
+        );
+    }
+    // (3) Each refusal counts as a cross-node denial in the existing limiter: five trip the alarm.
+    let before = f.state.rate_limiter.unseen_alarms();
+    for _ in 0..5 {
+        let _ = call(&token, "entry.list", "a", Some("/projects/c"));
+    }
     assert!(
-        !line.contains(token.as_str()),
-        "the bearer never reaches the trail"
+        f.state.rate_limiter.unseen_alarms() > before,
+        "the refusals count toward the cross-node alarm"
     );
+
+    // (4) An unreadable cwd: the token is honoured.
+    assert!(call(&token, "entry.list", "a", None).is_ok());
+
+    // (5) Another node of the token's own project — its child, its parent, a depth-2 sibling — keeps today's
+    // behaviour: the token reaches its own node only, and the record says `allow`.
+    let before = mismatches().len();
+    assert!(call(&token, "entry.list", "a", Some("/projects/a/x/src")).is_ok());
+    assert!(call(&x_token, "entry.list", "x", Some("/projects/a")).is_ok());
+    assert!(call(&x_token, "entry.list", "x", Some("/elsewhere/y")).is_ok());
+    let allowed: Vec<String> = mismatches().into_iter().skip(before).collect();
+    assert_eq!(allowed.len(), 3, "{allowed:?}");
+    for line in &allowed {
+        assert!(line.contains(r#""decision":"allow""#), "{line}");
+    }
+    assert!(allowed[1].contains(&xt.public_id), "{}", allowed[1]);
+    // ...and from another project's folder the sub-node's token is refused like any other.
+    assert!(matches!(
+        call(&x_token, "entry.list", "x", Some("/projects/c")),
+        Err(OpError::NodeAccessDenied { .. })
+    ));
 }
 
 // ADR-168: a merge never crosses a node boundary. Two nodes hold entries with the same names and the same
@@ -3043,11 +3152,8 @@ fn from_folder(
         token: None,
         params,
     };
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: Some(format!("{cwd}/src")),
-    };
+    let peer =
+        PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some(&format!("{cwd}/src")));
     server::handle_request_at(&f.state, &peer, &request, NOW, std::time::Instant::now()).0
 }
 
@@ -3374,4 +3480,695 @@ fn i32c_an_agent_never_files_a_request_that_raises_its_own_access() {
     .expect("a weakening change from an agent is a request");
     assert_eq!(weaker["state"], "pending", "{weaker}");
     assert_eq!(f.state.setting_requests_all().len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// I-33 (X03 PR-1, ADR-182; docs/36_IPC_CRATE.md §7.2): the owner gate over a real listener and a real client.
+//
+// A second account cannot be made in CI, so the broker is given an owner that is not the test's own
+// (`server::run_as`): the client's credentials are still read from the kernel, and the comparison is the real one.
+
+#[cfg(unix)]
+fn i33_listener(vault_dir: &std::path::Path) -> (credmgr_ipc::Listener, std::path::PathBuf) {
+    std::fs::create_dir_all(vault_dir.join(credmgr_ipc::RUN_DIR)).unwrap();
+    let endpoint = credmgr_ipc::Endpoint::for_vault_dir(vault_dir).unwrap();
+    let lock = credmgr_ipc::BrokerLock::acquire(&endpoint, credmgr_ipc::BROKER_LOCK_WAIT).unwrap();
+    let listener =
+        credmgr_ipc::Listener::bind(&endpoint, lock, credmgr_ipc::ListenerOptions::unlimited())
+            .unwrap();
+    let socket = vault_dir
+        .join(credmgr_ipc::RUN_DIR)
+        .join(credmgr_ipc::SOCKET_NAME);
+    (listener, socket)
+}
+
+#[cfg(unix)]
+#[test]
+fn i33_a_client_of_another_owner_is_closed_before_the_first_frame_and_the_owner_is_served() {
+    use std::io::{BufRead, Read, Write};
+    use std::os::unix::net::UnixStream;
+
+    let logs = tempfile::tempdir().unwrap();
+    credmgr_brokerd::diag_log::install(logs.path()).unwrap();
+    let f = build_fixture();
+    // A request that is audited when it is served: token-less, not a passive poll, refused for reaching
+    // another node from the global list-only scope.
+    let request = b"{\"id\":\"i33\",\"op\":\"entry.list\",\"params\":{\"node\":\"a\"}}\n";
+    let before = audit_lines(&f);
+
+    // The broker runs as an owner no real process has.
+    let (listener, socket) = i33_listener(f.state.paths.root());
+    let state = Arc::clone(&f.state);
+    std::thread::spawn(move || {
+        let _ = server::run_as(
+            state,
+            listener,
+            credmgr_ipc::OwnerId::for_test(u32::MAX - 1),
+        );
+    });
+    let mut stranger = UnixStream::connect(&socket).unwrap();
+    stranger
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .unwrap();
+    let mut got = Vec::new();
+    let n = stranger
+        .read_to_end(&mut got)
+        .expect("the broker closes the connection; the client reads end of stream");
+    assert_eq!(n, 0, "not one byte before the close: {got:?}");
+    // Nothing the client sends now reaches the broker.
+    let _ = stranger.write_all(request);
+    drop(stranger);
+    // The connection is closed inside `Incoming::identify` and the refusal is logged just after, so the client can
+    // see the end of stream a moment before the line is written: wait for it (at most 10 s).
+    let log_file = logs.path().join(credmgr_brokerd::diag_log::FILE_NAME);
+    let mut log = String::new();
+    for _ in 0..500 {
+        log = std::fs::read_to_string(&log_file).unwrap_or_default();
+        if log.contains("event=peer result=not_owner") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        log.contains("event=peer result=not_owner"),
+        "the diagnostic log names the refusal: {log}"
+    );
+    assert_eq!(
+        audit_lines(&f),
+        before,
+        "no audit record for a refused peer"
+    );
+
+    // The same broker, run as the real owner, serves the same client and request.
+    let owner_vault = tempfile::tempdir().unwrap();
+    let (listener, socket) = i33_listener(owner_vault.path());
+    let state = Arc::clone(&f.state);
+    std::thread::spawn(move || {
+        let _ = server::run(state, listener);
+    });
+    let mut client = UnixStream::connect(&socket).unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+        .unwrap();
+    client.write_all(request).unwrap();
+    let mut reply = String::new();
+    std::io::BufReader::new(&client)
+        .read_line(&mut reply)
+        .unwrap();
+    let reply: serde_json::Value = serde_json::from_str(&reply).expect("one JSON reply line");
+    assert_eq!(reply["id"], "i33", "{reply}");
+    assert!(
+        reply["audit"].is_string(),
+        "the served request is audited: {reply}"
+    );
+    assert_ne!(
+        audit_lines(&f),
+        before,
+        "the owner's request reached the audit trail"
+    );
+}
+
+// ---- I-34c, I-36 — an agent token before the first unlock, and its lifetime (doc 30 A-3, A-4) ----------------
+
+/// I-34c (doc 30 A-4): before the first unlock after a restart no registry is loaded, so a presented agent bearer
+/// answers `vault_locked` (a client keeps its token and waits) and never `session_expired` (a client discards it),
+/// whatever folder it is presented from and whatever it asks. The folder-scope fallback is not applied either:
+/// nothing about any folder is known yet.
+#[test]
+fn i34c_before_the_first_unlock_a_token_answers_vault_locked_never_session_expired_or_folder_scope()
+{
+    // The token was issued by the broker that ran before the restart.
+    let before = build_fixture();
+    before.state.unlock(0).expect("unlock");
+    let (bearer, _) = before
+        .state
+        .tokens
+        .issue_agent("a", FULL.to_vec(), "ci runner", NOW, 3600)
+        .unwrap();
+    // The restarted broker: nothing unlocked, no registry read.
+    let dir = tempfile::tempdir().unwrap();
+    let fresh = Arc::new(BrokerState::new(
+        Box::new(SoftwareKeystore::new(
+            SecretBox::new(Box::default()),
+            dir.path().join("keystore-state"),
+        )),
+        credmgr_store::paths::VaultPaths::new(dir.path().join("vault")),
+    ));
+    for cwd in [None, Some("/projects/a"), Some("/projects/a/src")] {
+        let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), cwd);
+        for (op, params) in [
+            ("whoami", serde_json::json!({})),
+            ("entry.list", serde_json::json!({ "node": "a" })),
+            (
+                "entry.reveal",
+                serde_json::json!({ "node": "a", "entry": "e_a1" }),
+            ),
+        ] {
+            let request = credmgr_brokerd::protocol::Request {
+                id: "r".to_string(),
+                op: op.to_string(),
+                token: Some(bearer.to_string()),
+                params,
+            };
+            let r =
+                server::handle_request_at(&fresh, &peer, &request, NOW, std::time::Instant::now())
+                    .0;
+            assert!(
+                matches!(r, Err(OpError::VaultLocked)),
+                "{op} from {cwd:?}: {r:?}"
+            );
+        }
+    }
+}
+
+/// I-36 (doc 30 A-3): a token ends at its expiry and stays ended when the clock is then set back; a token whose
+/// creation the wall clock reads as more than a day in the future (a clock moved back) is refused, and stays
+/// refused when the clock comes forward again.
+#[test]
+fn i36_a_token_that_is_expired_or_older_than_a_moved_back_clock_is_refused() {
+    let f = build_fixture();
+    f.state.unlock(0).expect("unlock");
+    let list = serde_json::json!({ "node": "a" });
+    let (expiring, _) = f
+        .state
+        .tokens
+        .issue_agent("a", FULL.to_vec(), "expiring", NOW, 3600)
+        .unwrap();
+    assert!(with_token(&f, &expiring, NOW + 3599, "entry.list", list.clone()).is_ok());
+    for at in [NOW + 3600, NOW] {
+        let r = with_token(&f, &expiring, at, "entry.list", list.clone());
+        assert!(matches!(r, Err(OpError::SessionExpired)), "{at}: {r:?}");
+    }
+    let (moved, _) = f
+        .state
+        .tokens
+        .issue_agent("a", FULL.to_vec(), "moved", NOW, 3600)
+        .unwrap();
+    assert!(with_token(&f, &moved, NOW - 86_400, "entry.list", list.clone()).is_ok());
+    for at in [NOW - 86_401, NOW] {
+        let r = with_token(&f, &moved, at, "entry.list", list.clone());
+        assert!(matches!(r, Err(OpError::SessionExpired)), "{at}: {r:?}");
+    }
+    // The lifetimes the issue op accepts (doc 30 A-3) are pinned in `agent_tokens.rs`.
+}
+
+// ---- I-37, I-38, I-39 — the owner login bound to the process that asked for it (doc 30 B-1…B-8, K-6) ---------
+
+mod binding_support;
+mod common;
+
+use binding_support::{send_as, FakeTable, BASH, CLI, NODE, ZSH};
+
+/// `acme` with its real folder and one entry, a presence key when `with_key`, and the desk of
+/// `binding_support::desk` installed as the broker's process table. The owner login the fixture made for itself
+/// is bound to this test process, which the fake table does not know, so it is used only before the install.
+fn bound_desk(with_key: bool) -> (common::Fixture, Arc<FakeTable>, Option<f1_support::Signer>) {
+    let (f, owner, _entry) = common::with_acme();
+    let key = with_key
+        .then(|| f1_support::enrol_first_key(&f.state, &f1_support::scope_of(&f.state, &owner)));
+    let t = binding_support::desk();
+    binding_support::install(&f.state, &t);
+    (f, t, key)
+}
+
+/// A login minted for `pid` (in `cwd`) with `bind`, as `credmgr unlock`, `credmgr session` or the app asks.
+fn mint(f: &common::Fixture, t: &FakeTable, pid: u32, cwd: Option<&str>, bind: &str) -> String {
+    let v = send_as(
+        &f.state,
+        &t.peer(pid, cwd),
+        None,
+        common::NOW,
+        "vault.unlock",
+        serde_json::json!({ "passphrase": common::PASSPHRASE, "bind": bind }),
+    )
+    .expect("unlock");
+    assert_eq!(v["binding"], bind, "{v}");
+    v["token"].as_str().expect("a login").to_string()
+}
+
+/// `entry.list` on acme, presented by `pid` in `cwd`.
+fn ask(
+    f: &common::Fixture,
+    t: &FakeTable,
+    pid: u32,
+    cwd: Option<&str>,
+    token: &str,
+) -> Result<serde_json::Value, OpError> {
+    send_as(
+        &f.state,
+        &t.peer(pid, cwd),
+        Some(token),
+        common::NOW,
+        "entry.list",
+        serde_json::json!({ "node": "acme" }),
+    )
+}
+
+fn expired(r: &Result<serde_json::Value, OpError>) -> bool {
+    matches!(r, Err(OpError::SessionExpired))
+}
+
+fn needs_presence(r: &Result<serde_json::Value, OpError>) -> bool {
+    matches!(r, Err(OpError::PresenceRequired { remedy: Some(remedy), .. })
+        if remedy.contains("credmgr session -- <command>"))
+}
+
+fn audit_of(f: &common::Fixture) -> String {
+    let mut all = String::new();
+    if let Ok(dir) = std::fs::read_dir(f.state.paths.audit_dir()) {
+        for e in dir.flatten() {
+            all.push_str(&std::fs::read_to_string(e.path()).unwrap_or_default());
+        }
+    }
+    all
+}
+
+/// I-37a (B-1, B-4): a `self` login (the app's) is honoured from the process that minted it and from no other, a
+/// child of it included; a refusal does not revoke it, and it is recorded.
+#[test]
+fn i37a_a_self_login_is_refused_from_any_other_process() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(150, 1, "/Applications/CredMgr.app/Contents/MacOS/CredMgr");
+    t.spawn(160, 150, NODE);
+    let login = mint(&f, &t, 150, None, "self");
+    assert!(ask(&f, &t, 150, None, &login).is_ok());
+    for pid in [160, 200, 100] {
+        let r = ask(&f, &t, pid, None, &login);
+        assert!(expired(&r), "pid {pid}: {r:?}");
+    }
+    // Not revoked: the app itself still uses it.
+    assert!(ask(&f, &t, 150, None, &login).is_ok());
+    let audit = audit_of(&f);
+    assert!(
+        audit.contains("anomaly.login_outside_its_process"),
+        "{audit}"
+    );
+    assert!(!audit.contains(&login), "the record never holds the bearer");
+}
+
+/// I-37b (B-1, B-4): a `terminal` login (`credmgr unlock --export`) is anchored to the terminal's session leader:
+/// honoured from the shells of that terminal, refused from another terminal, from a job started by launchd or
+/// cron, and from a process that detached from the terminal.
+#[test]
+fn i37b_a_terminal_login_is_refused_outside_its_session_tree_and_after_a_detach() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.exit(300);
+    t.spawn(210, 200, BASH);
+    t.spawn(211, 210, ZSH);
+    assert!(ask(&f, &t, 200, None, &login).is_ok(), "the leader itself");
+    assert!(ask(&f, &t, 210, None, &login).is_ok());
+    assert!(ask(&f, &t, 211, None, &login).is_ok());
+    // Another terminal window: its own session.
+    t.spawn(500, 100, ZSH);
+    t.setsid(500);
+    t.spawn(510, 500, BASH);
+    // A launchd job, a cron job.
+    t.spawn(600, 1, BASH);
+    // A process that detached: its parent ended, so it now hangs from pid 1.
+    t.spawn(220, 200, BASH);
+    t.spawn(230, 220, BASH);
+    t.exit(220);
+    for pid in [500, 510, 600, 230] {
+        let r = ask(&f, &t, pid, None, &login);
+        assert!(expired(&r), "pid {pid}: {r:?}");
+    }
+    // A process of another account under the same shell is not on the path.
+    t.spawn(240, 200, BASH);
+    t.set_owner(240, 502);
+    assert!(expired(&ask(&f, &t, 240, None, &login)));
+    assert!(ask(&f, &t, 210, None, &login).is_ok(), "never revoked");
+}
+
+/// I-37c (B-3): a login dies with its anchor (the terminal's shell, the `credmgr session` wrapper), and a later
+/// process that reuses the anchor's pid does not bring it back.
+#[test]
+fn i37c_a_login_dies_with_its_anchor() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let terminal = mint(&f, &t, 300, None, "terminal");
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    let wrapper = mint(&f, &t, 301, None, "wrapper");
+    t.spawn(310, 301, BASH);
+    t.spawn(210, 200, BASH);
+    assert!(ask(&f, &t, 310, None, &wrapper).is_ok());
+    assert!(ask(&f, &t, 210, None, &terminal).is_ok());
+
+    t.exit(301);
+    assert!(expired(&ask(&f, &t, 310, None, &wrapper)));
+    t.reuse(301, 200, CLI);
+    assert!(
+        expired(&ask(&f, &t, 301, None, &wrapper)),
+        "a reused pid is not the anchor"
+    );
+
+    t.exit(200);
+    assert!(expired(&ask(&f, &t, 210, None, &terminal)));
+    t.reuse(200, 100, ZSH);
+    t.setsid(200);
+    assert!(expired(&ask(&f, &t, 200, None, &terminal)));
+    // The terminal login was revoked when its anchor was found gone, not merely refused.
+    assert!(f.state.tokens.get(&terminal).is_none());
+    assert!(f.state.tokens.get(&wrapper).is_none());
+}
+
+/// I-37d (B-7): a project login (minted inside acme's folder) is checked against its process tree in addition to
+/// the folder rule of ADR-174: inside the folder but outside the tree it is refused; inside the tree but outside
+/// the folder it is refused (K-6, unchanged); inside both it is honoured.
+#[test]
+fn i37d_a_project_login_inside_its_folder_but_outside_its_process_tree_is_refused() {
+    let (f, t, _) = bound_desk(false);
+    let acme = f.acme_workdir.to_string_lossy().into_owned();
+    let src = format!("{acme}/src");
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, Some(&src), "terminal");
+    t.spawn(210, 200, BASH);
+    t.spawn(600, 1, BASH);
+    assert!(ask(&f, &t, 210, Some(&src), &login).is_ok());
+    assert!(expired(&ask(&f, &t, 600, Some(&src), &login)));
+    assert!(expired(&ask(&f, &t, 600, Some(&acme), &login)));
+    assert!(expired(&ask(&f, &t, 210, Some("/tmp"), &login)));
+    assert!(expired(&ask(&f, &t, 210, None, &login)));
+    assert!(ask(&f, &t, 210, Some(&acme), &login).is_ok());
+}
+
+/// The `presence.challenge` a client asks for when a request answers `presence_required` (B-6), signed with `key`,
+/// and the request retried with the proof.
+fn approve_and_ask(
+    f: &common::Fixture,
+    t: &FakeTable,
+    pid: u32,
+    token: &str,
+    key: &f1_support::Signer,
+) -> (serde_json::Value, Result<serde_json::Value, OpError>) {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let params = serde_json::json!({ "node": "acme" });
+    let peer = t.peer(pid, None);
+    let c = send_as(
+        &f.state,
+        &peer,
+        Some(token),
+        common::NOW,
+        "presence.challenge",
+        serde_json::json!({ "op": "entry.list", "params": params }),
+    )
+    .expect("the challenge is answered under the login");
+    let digest = b64.decode(c["digest"].as_str().unwrap()).unwrap();
+    let mut proved = params;
+    proved["presence"] = serde_json::json!({
+        "nonce": c["nonce"],
+        "signature": b64.encode(key.sign(&digest)),
+    });
+    let r = send_as(
+        &f.state,
+        &peer,
+        Some(token),
+        common::NOW,
+        "entry.list",
+        proved,
+    );
+    (c, r)
+}
+
+/// I-38a (B-5, B-6): a program that is neither a shell nor `credmgr` between the requester and the anchor (an
+/// agent started from the terminal, and anything it starts) needs a fresh presence proof naming it; the refusal
+/// says how to do without one, and it is recorded.
+#[test]
+fn i38a_a_program_between_requester_and_anchor_needs_presence() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.spawn(400, 200, NODE);
+    t.spawn(410, 400, BASH);
+    t.spawn(420, 410, CLI);
+    t.set_arg1(420, Some("ls"));
+    for pid in [400, 410, 420] {
+        let r = ask(&f, &t, pid, None, &login);
+        assert!(needs_presence(&r), "pid {pid}: {r:?}");
+    }
+    let audit = audit_of(&f);
+    assert!(
+        audit.contains("anomaly.login_through_unapproved_program"),
+        "{audit}"
+    );
+    assert!(audit.contains("node"), "the record names the program");
+}
+
+/// I-38b (B-6): an approval is for that one process (pid and start time) and what it starts, until it exits: a
+/// sibling, or a later process with the same pid, needs its own.
+#[test]
+fn i38b_an_approval_lasts_for_that_process_only() {
+    let (f, t, key) = bound_desk(true);
+    let key = key.unwrap();
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.spawn(400, 200, NODE);
+    let (c, r) = approve_and_ask(&f, &t, 400, &login, &key);
+    assert!(r.is_ok(), "{r:?}");
+    let reason = c["reason"].as_str().unwrap();
+    assert!(
+        reason.starts_with("Allow node (pid 400, /usr/local/bin/node)"),
+        "{reason}"
+    );
+    assert!(ask(&f, &t, 400, None, &login).is_ok());
+    t.spawn(410, 400, BASH);
+    assert!(ask(&f, &t, 410, None, &login).is_ok(), "what it starts");
+    t.spawn(430, 200, NODE);
+    assert!(needs_presence(&ask(&f, &t, 430, None, &login)), "a sibling");
+    t.reuse(400, 200, NODE);
+    assert!(
+        needs_presence(&ask(&f, &t, 400, None, &login)),
+        "a later process with the same pid"
+    );
+    assert!(audit_of(&f).contains("session.program_allowed"));
+}
+
+/// I-38c (B-5): the program `credmgr session -- <command>` starts is pre-approved; what that program starts is
+/// not, unless it is a shell or `credmgr`.
+#[test]
+fn i38c_the_wrapper_child_is_preapproved_and_its_children_are_not() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    let login = mint(&f, &t, 301, None, "wrapper");
+    t.spawn(310, 301, NODE);
+    t.spawn(320, 310, "/usr/bin/python3");
+    t.spawn(330, 310, BASH);
+    assert!(ask(&f, &t, 301, None, &login).is_ok(), "the wrapper itself");
+    assert!(ask(&f, &t, 310, None, &login).is_ok(), "its child");
+    assert!(ask(&f, &t, 330, None, &login).is_ok(), "a shell below it");
+    let r = ask(&f, &t, 320, None, &login);
+    assert!(needs_presence(&r), "{r:?}");
+    // The wrapper's login is not the terminal's: the shell that started the wrapper is outside it.
+    assert!(expired(&ask(&f, &t, 200, None, &login)));
+}
+
+/// I-38d (B-6): without a presence key no proof can be made, so the request stays refused, a forged proof
+/// included, and the refusal keeps naming the way round it.
+#[test]
+fn i38d_without_a_presence_key_the_request_stays_refused() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.spawn(400, 200, NODE);
+    assert!(needs_presence(&ask(&f, &t, 400, None, &login)));
+    let forged = send_as(
+        &f.state,
+        &t.peer(400, None),
+        Some(&login),
+        common::NOW,
+        "entry.list",
+        serde_json::json!({ "node": "acme",
+            "presence": { "nonce": "AAAAAAAAAAAAAAAAAAAAAA==", "signature": "AAAA" } }),
+    );
+    assert!(forged.is_err(), "{forged:?}");
+    assert!(needs_presence(&ask(&f, &t, 400, None, &login)));
+}
+
+/// I-38e (B-5): a `credmgr run` between the requester and the anchor is a barrier: nothing it starts has
+/// standing under the login, a shell included.
+#[test]
+fn i38e_a_child_of_credmgr_run_has_no_standing() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.spawn(302, 200, CLI);
+    t.set_arg1(302, Some("run"));
+    t.spawn(340, 302, BASH);
+    t.spawn(341, 340, CLI);
+    t.set_arg1(341, Some("ls"));
+    for pid in [340, 341] {
+        let r = ask(&f, &t, pid, None, &login);
+        assert!(expired(&r), "pid {pid}: {r:?}");
+    }
+}
+
+/// I-38h (B-4, B-5): `credmgr run`'s own request (the trusted `credmgr` peer) and `credmgr session`'s own requests
+/// pass; a `credmgr` above the peer whose argv cannot be read counts as a `credmgr run` (fail closed).
+#[test]
+fn i38h_credmgr_run_and_credmgr_session_requests_of_their_own_pass() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let terminal = mint(&f, &t, 300, None, "terminal");
+    t.spawn(302, 200, CLI);
+    t.set_arg1(302, Some("run"));
+    assert!(
+        ask(&f, &t, 302, None, &terminal).is_ok(),
+        "credmgr run itself"
+    );
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    let wrapper = mint(&f, &t, 301, None, "wrapper");
+    assert!(
+        ask(&f, &t, 301, None, &wrapper).is_ok(),
+        "credmgr session itself"
+    );
+    assert!(ask(&f, &t, 301, None, &terminal).is_ok());
+    t.spawn(303, 200, CLI);
+    t.set_arg1(303, None);
+    t.spawn(350, 303, BASH);
+    assert!(
+        ask(&f, &t, 303, None, &terminal).is_ok(),
+        "the peer itself, whatever its argv"
+    );
+    assert!(expired(&ask(&f, &t, 350, None, &terminal)));
+}
+
+/// I-38f (B-5): a shell is a full path `/etc/shells` lists (Q-4); a program named like one elsewhere is not.
+#[test]
+fn i38f_a_file_named_like_a_shell_is_not_a_shell() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    for (pid, exe) in [
+        (410, "/tmp/zsh"),
+        (420, "/usr/local/bin/zsh"),
+        (430, "/opt/elsewhere/bin/bash"),
+    ] {
+        t.spawn(pid, 200, exe);
+        let r = ask(&f, &t, pid, None, &login);
+        assert!(needs_presence(&r), "{exe}: {r:?}");
+    }
+    t.spawn(440, 200, BASH);
+    assert!(ask(&f, &t, 440, None, &login).is_ok());
+}
+
+/// I-38g (B-3): the anchor calling `exec` (same pid, same start, another program) revokes the login, and it stays
+/// revoked when the program is the shell again.
+#[test]
+fn i38g_exec_in_the_anchor_revokes_the_login() {
+    let (f, t, _) = bound_desk(false);
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    let login = mint(&f, &t, 300, None, "terminal");
+    t.spawn(210, 200, BASH);
+    assert!(ask(&f, &t, 210, None, &login).is_ok());
+    t.exec(200, NODE);
+    assert!(expired(&ask(&f, &t, 210, None, &login)));
+    t.exec(200, ZSH);
+    assert!(expired(&ask(&f, &t, 210, None, &login)));
+    assert!(f.state.tokens.get(&login).is_none());
+}
+
+/// I-39a (K-6, B-7): whatever its binding, a login minted inside acme's folder is a project login: it reaches acme
+/// only, from acme's folder only, and holds none of the owner's powers.
+#[test]
+fn i39a_k6_holds_for_every_binding_kind() {
+    let (f, t, _) = bound_desk(false);
+    let acme = f.acme_workdir.to_string_lossy().into_owned();
+    let src = format!("{acme}/src");
+    t.spawn(150, 1, "/Applications/CredMgr.app/Contents/MacOS/CredMgr");
+    t.spawn(300, 200, CLI);
+    t.set_arg1(300, Some("unlock"));
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    for (pid, bind) in [(150, "self"), (301, "wrapper"), (300, "terminal")] {
+        let login = mint(&f, &t, pid, Some(&src), bind);
+        let user = if bind == "terminal" { 200 } else { pid };
+        assert!(ask(&f, &t, user, Some(&src), &login).is_ok(), "{bind}");
+        for cwd in [Some("/tmp"), None] {
+            let r = ask(&f, &t, user, cwd, &login);
+            assert!(expired(&r), "{bind} from {cwd:?}: {r:?}");
+        }
+        let owner_op = send_as(
+            &f.state,
+            &t.peer(user, Some(&src)),
+            Some(&login),
+            common::NOW,
+            "node.create",
+            serde_json::json!({ "id": "gamma", "label": "Gamma", "parentId": "global" }),
+        );
+        assert!(owner_op.is_err(), "{bind}: {owner_op:?}");
+        let global = send_as(
+            &f.state,
+            &t.peer(user, Some(&src)),
+            Some(&login),
+            common::NOW,
+            "whoami",
+            serde_json::json!({}),
+        )
+        .unwrap();
+        assert_eq!(global["node"], "acme", "{bind}: {global}");
+    }
+}
+
+/// I-39c (K-6): a project login presented with no readable working folder is refused (the folder rule fails
+/// closed), whatever its binding says about the process.
+#[test]
+fn i39c_a_project_login_with_no_readable_cwd_is_refused() {
+    let (f, t, _) = bound_desk(false);
+    let acme = f.acme_workdir.to_string_lossy().into_owned();
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    let login = mint(&f, &t, 301, Some(&acme), "wrapper");
+    t.spawn(310, 301, BASH);
+    assert!(ask(&f, &t, 310, Some(&acme), &login).is_ok());
+    assert!(expired(&ask(&f, &t, 310, None, &login)));
+    assert!(expired(&ask(&f, &t, 301, None, &login)));
+}
+
+/// I-39d (A-13, K-6): `credmgr session` run inside a project folder mints a project login, exactly as
+/// `credmgr unlock` there did; run outside every project folder it mints the owner's login.
+#[test]
+fn i39d_a_session_minted_in_a_project_folder_is_a_project_login() {
+    let (f, t, _) = bound_desk(false);
+    let acme = f.acme_workdir.to_string_lossy().into_owned();
+    t.spawn(301, 200, CLI);
+    t.set_arg1(301, Some("session"));
+    let project = mint(&f, &t, 301, Some(&acme), "wrapper");
+    let who = send_as(
+        &f.state,
+        &t.peer(301, Some(&acme)),
+        Some(&project),
+        common::NOW,
+        "whoami",
+        serde_json::json!({}),
+    )
+    .unwrap();
+    assert_eq!(who["node"], "acme", "{who}");
+    t.spawn(302, 200, CLI);
+    t.set_arg1(302, Some("session"));
+    let owner = mint(&f, &t, 302, Some("/tmp"), "wrapper");
+    let who = send_as(
+        &f.state,
+        &t.peer(302, Some("/tmp")),
+        Some(&owner),
+        common::NOW,
+        "whoami",
+        serde_json::json!({}),
+    )
+    .unwrap();
+    assert_eq!(who["node"], "global", "{who}");
 }

@@ -12,24 +12,32 @@ answers back. The only state it owns is **custody of the session token**.
 
 ## What exists, and what does not
 
-**Wired — 8 of 38 broker ops**, the read and authentication surface:
-`vault.status` · `vault.unlock` · `vault.gate_verify` · `vault.lock` · `whoami` ·
-`graph.snapshot` · `entry.list` · `entry.reveal`
-
-**Not wired — the other 30.** Every mutating op (`entry.create`/`update`/`rotate`/`remove`/
-`restore`/`undo`, and the `node.*`, `grant.*`, `totp.*`, `vault.pending_*`, `vault.node_*`,
-`maintenance.*`, `audit.*`, `search` families). This is deliberate, not a backlog: each
-mutating op carries an optimistic-concurrency `generation`, and several sit behind presence
-or approval gates whose UX is Phase 6 work. Wiring them ahead of the screens that drive them
-would be guessing at their shape.
+**The bridge reaches every op the broker dispatches, and nothing else.** `tests/drift_guards.rs`
+(`the_bridge_covers_every_op_the_broker_dispatches_and_nothing_else`) reads `crates/brokerd/src/ops.rs` and fails when
+a broker op has no command or a command names an op the broker does not have; the count is in `v2/docs/18_ENDPOINT_INDEX.md`,
+not here. Every screen of the app is wired to it. On top of the broker ops the shell has its own commands
+(`commands::SHELL_COMMANDS`: the clipboard, Touch ID, the icon, screen-capture protection and similar); those wrap no op,
+or one op, and `tests/drift_guards.rs` checks them too. The modules below are the shell's source files.
 
 | file | job |
 |---|---|
-| `src/vault_paths.rs` | resolve `<vault>/run/broker.sock` |
+| `src/vault_paths.rs` | resolve `<vault>/run/broker.sock`, the log directory and, in the `mas` edition, the group-container layout |
 | `src/transport.rs` | one request, one response, over the UDS |
 | `src/error.rs` | the single error shape; carries the broker's own vocabulary |
 | `src/session.rs` | holds the ADR-056 token; never lets it reach the webview |
-| `src/commands.rs` | the `#[tauri::command]` surface |
+| `src/commands.rs` | the `#[tauri::command]` surface: one command per broker op, and the shell's own |
+| `src/presence.rs` | Touch ID through the Secure Enclave helper (ADR-098): asks the chip, attaches the proof; the webview sees no nonce, digest or signature |
+| `src/agents.rs` | Settings, wiring agent clients (ADR-141 to 143): plan, diff, backup, write; never writes Claude Code's `~/.claude.json` |
+| `src/approval_notify.rs` | a waiting agent request shown while the window is hidden (ADR-173): menu-bar count, one notification per request, Dock bounce; no value |
+| `src/login_agent.rs` | Settings: install, check and remove the launchd user agent that starts `credmgrd` at login (ADR-156); `mas` edition uses SMAppService (ADR-162) |
+| `src/restore.rs` | Settings, restore from a backup (ADR-166): runs the bundled `credmgr restore`, restores nothing itself |
+| `src/env_preview.rs` | `env_preview` (ADR-122): reads pasted `.env` text with the CLI's parser; no broker call |
+| `src/diag_log.rs` | the shell's half of the diagnostic log, `desktop.log` (ADR-159); off unless `CREDMGR_DIAG_LOG=1` |
+| `src/tray.rs` | the menu-bar icon: reopen, lock, quit |
+
+The crate declares one cargo feature, `mas` (ADR-162, the Mac App Store edition; only `scripts/release-app.sh --mas` builds it),
+and links `credmgr-core` for its pure `parser`, `fields` and `inference` modules only (a test fails on any other path);
+`tests/dependency_policy.rs` keeps an HTTP client out of the tree.
 
 ## Four things that will bite you
 
@@ -59,8 +67,8 @@ verbatim, so a denial rendered on screen is the same word `audit.tail` records f
 on the code. A friendlier vocabulary here puts the screen and the audit log into two
 languages for one event.
 
-**4. This crate is its own Cargo workspace** (ADR-035), on current stable, not the 1.78 MSRV
-pin the security crates use. `cargo test --workspace` from `v2/` **does not build or test this
+**4. This crate is its own Cargo workspace** (ADR-035), pinned at 1.94.1 like the security crates (ADR-178),
+with its own lockfile. `cargo test --workspace` from `v2/` **does not build or test this
 crate** — run `cargo test` from this directory. That is also why nothing here can
 `use credmgr_brokerd::protocol`, which is what the drift guards exist for.
 
@@ -95,18 +103,17 @@ offender. A guard nobody has watched fail is not known to work.
 
 ## Two known limitations, named rather than hidden
 
-- **The passphrase argument is inert.** `vault.unlock` ignores it — the broker's keystore is
-  fixed at process start, and per-request passphrase wiring is Phase 5's `PlatformKeystore`
-  work (ADR-041). It is sent anyway, exactly as `crates/cli`'s `cmd_unlock` does, so the call
-  site needs no change the day that lands. It arrives as a JS string already copied by the IPC
-  layer, and Rust does not guarantee the heap allocation is zeroised.
+- **The passphrase travels in a JS string.** `vault.unlock` uses the passphrase: the broker proves it and opens the vault
+  (the live unlock, ADR-063; checked against `crates/brokerd/src/ops.rs` on 2026-11-30).
+  The passphrase arrives as a JS string already copied by the IPC layer, and Rust does not guarantee the heap
+  allocation is zeroised.
 - **Unix only.** `credmgrd` binds a `UnixListener`, so there is no Windows named pipe to talk
   to yet (`16_CROSS_PLATFORM.md` plans one). Non-Unix builds compile and return
   `platform_unsupported` rather than failing to build.
 
 ## The shell's own commands, events and checks
 
-Beyond the broker bridge, the shell does five things the webview cannot do for itself. Each has its design note in the
+Beyond the broker bridge, the shell does several things the webview cannot do for itself. Each has its design note in the
 module's own doc comment; this is the map.
 
 | file | job |

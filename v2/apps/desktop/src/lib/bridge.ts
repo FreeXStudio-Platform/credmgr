@@ -230,7 +230,11 @@ export interface BridgeError {
   source: "transport" | "protocol" | "broker" | "bridge";
   code: BrokerErrorCode | BridgeLocalCode | (string & {});
   message: string;
-  /** The broker's own denial body — `rule`, `remedy`, `expectedGeneration`… */
+  /**
+   * The broker's own denial body — `rule`, `remedy`, `expectedGeneration`… A `presence_required` for a login presented
+   * through a program other than a shell or `credmgr` carries `remedy` too (doc 30 B-6, X08); the app's own login is
+   * bound to the shell process itself (`bind: "self"`), so the app never meets it.
+   */
   detail?: Record<string, unknown>;
 }
 
@@ -277,6 +281,33 @@ export interface AuthState {
    * `vaultStatus` and left out when not. Absent on a vault made before recovery wraps existed: the next passphrase change writes one.
    */
   recoveryUnlock?: boolean;
+  /**
+   * X09 (`docs/32 §4.6`): what the broker observes of sleep, screen lock and user switch. The broker sends it on every `vault.status`;
+   * the shell's `auth_state` does not forward it yet (register X09, remaining), so it is absent from the real app today.
+   */
+  sessionLock?: SessionLockStatus;
+  /** X09 (`docs/32 §4.5`): why the vault last locked (`null` until the broker locked an unlocked vault). Not forwarded by the shell yet. */
+  lastLock?: LastLock | null;
+}
+
+export type SessionLockState = "active" | "degraded" | "unavailable";
+export type BrokerLockReason = "sleep" | "screen_locked" | "left_console" | "idle" | "session_watch_lost" | "slept_unobserved" | "owner" | "shutdown";
+
+export interface SessionLockStatus {
+  state: SessionLockState;
+  /** `credmgr-session-watch` when the helper reported ready; `null` when nothing is observed. */
+  mechanism: string | null;
+  /** The sources a `degraded` observer does not see (`power`, `screen_lock`, `console`). */
+  missing: string[];
+  /** `helper_missing`, `helper_untrusted`, `helper_exited`, `helper_starting`, `no_gui_session` or `source_unavailable`; `null` when active. */
+  reason: string | null;
+  restarts: number;
+}
+
+export interface LastLock {
+  reason: BrokerLockReason;
+  /** Seconds since the epoch. */
+  at: number;
 }
 
 export interface Whoami {
@@ -788,7 +819,7 @@ export const nodeCreate = (id: string, label: string, parentId: string, workdirs
 
 /**
  * Replaces a node's bound directories — absolute, existing, one directory to one node. `[]` clears.
- * @no-ui-caller no screen yet (rc.2 backlog): a node's work folders are set when it is created (node_create); changing them later is `credmgr node workdir`.
+ * @no-ui-caller no screen yet (register row F35): a node's work folders are set when it is created (node_create); changing them later is `credmgr node workdir`.
  */
 export const nodeSetWorkdirs = (node: string, workdirs: string[]) =>
   invoke<{ node: string; workdirs: string[]; audit?: string }>("node_set_workdirs", { node, workdirs });
@@ -1383,7 +1414,7 @@ export interface ExpiringEntry {
 
 /**
  * Entries that expire within `days` (the broker's 30 when absent), already expired included, soonest first; one node or every one.
- * @no-ui-caller no screen yet (rc.2 backlog): each entry's expiry chip and Tidy up's expired and expiring findings cover it in the app; the due list is `credmgr expiring`.
+ * @no-ui-caller no screen yet (register row F35): each entry's expiry chip and Tidy up's expired and expiring findings cover it in the app; the due list is `credmgr expiring`.
  */
 export const entryExpiring = (node?: string, days?: number) =>
   invoke<{ days: number; now: number; entries: ExpiringEntry[] }>("entry_expiring", { node, days });
@@ -1435,6 +1466,12 @@ export interface AgentTokenInfo {
   expiresAt: number;
   lastUsedAt: number | null;
   rotatedAt: number | null;
+  /**
+   * 30 §3.3: whether the token survives a broker restart. `false` until vault format 3 (register item X17): until
+   * then a restart revokes every agent token and a connected project has to be connected again. Absent from an
+   * older broker, which means the same.
+   */
+  durable?: boolean;
 }
 
 /**
@@ -1454,6 +1491,8 @@ export interface AgentTokenIssued {
   expiresAt: number;
   lastUsedAt: number | null;
   rotatedAt: number | null;
+  /** As {@link AgentTokenInfo.durable}. */
+  durable?: boolean;
   copied: boolean;
   /** Present when `copied`: seconds until the clipboard clears itself. */
   clearAfterSeconds?: number;
@@ -1464,7 +1503,7 @@ export interface AgentTokenIssued {
 }
 
 /**
- * A token for exactly one node (`expiresIn` seconds, 60 to 604800, one day when absent). Needs the owner's login, the
+ * A token for exactly one node (`expiresIn` seconds, 60 to 15552000 (180 days), 30 days when absent). Needs the owner's login, the
  * vault's second factor where enrolled and Touch ID (the shell asks for the proof itself); `capabilities` must be a
  * subset of what the node gives agents. The new token goes to the concealed clipboard, never to the page.
  */
@@ -1964,7 +2003,7 @@ export const settingsGet = (id: string, node?: string) => invoke<SettingView>("s
 export const settingsSet = (id: string, value: unknown, reason: string, node?: string) =>
   invoke<SettingSetResult>("settings_set", { id, value, reason, node });
 /**
- * @no-ui-caller no screen yet (rc.2 backlog): the switchboard shows each setting and its history; a revert is `credmgr settings revert` or the MCP tool credmgr_settings_revert.
+ * @no-ui-caller no screen yet (register row F35): the switchboard shows each setting and its history; a revert is `credmgr settings revert` or the MCP tool credmgr_settings_revert.
  */
 export const settingsRevert = (change: string, reason?: string) => invoke<SettingSetResult>("settings_revert", { change, reason });
 /**
@@ -2151,6 +2190,59 @@ export interface KeystoreStatus {
   warning?: string | null;
   protects: string;
   doesNotProtect: string;
+  /** X06 (design 29 R27): the machine lock's backend, tier and key id. */
+  machineLock?: KeystoreMachineLock;
+  /** X06 (design 29 R27): the device key the Touch ID unlock wraps to, as the start-up probe found it. */
+  deviceWrap?: KeystoreDeviceWrap;
+  /** X06 (design 29 R27): what keeps an older copy from being taken for the current one. */
+  rollback?: KeystoreRollback;
+  /** X06 (design 29 R18): the start-up probe's outcome per kind of backend. */
+  probe?: KeystoreProbe;
+  /** X06 (design 29 R27): weaker protection taken in place of a stronger one (sticky, audited; never a refusal). */
+  downgraded?: string[];
+  /** X06 (design 29 R27): the plain-words rows (`crates/core/src/keystore_words.rs`, one table for the CLI, the app and the broker). */
+  words?: KeystoreWords;
+}
+
+export type KeystoreTier = "hardware" | "os-protected" | "file" | "off";
+export type KeystoreProbeOutcome = "ok" | "failed" | "unavailable";
+
+export interface KeystoreMachineLock {
+  backend: string | null;
+  tier: KeystoreTier;
+  keyId: string | null;
+  opensHere: boolean;
+}
+
+export interface KeystoreDeviceWrap {
+  backend: string | null;
+  tier: KeystoreTier | null;
+  available: boolean;
+}
+
+export interface KeystoreRollbackResists {
+  folderCopy: boolean;
+  stateFolderRestore: boolean;
+  diskSnapshot: boolean;
+}
+
+export interface KeystoreRollback {
+  /** The counter anchor's backend; `null` in 2.0.0 (ADR-183: no hardware rollback counter on macOS). */
+  anchor: string | null;
+  counter: "file";
+  resists: KeystoreRollbackResists;
+}
+
+export interface KeystoreProbe {
+  device: KeystoreProbeOutcome;
+  seal: KeystoreProbeOutcome;
+  anchor: KeystoreProbeOutcome;
+}
+
+export interface KeystoreWords {
+  machineLock: string;
+  deviceWrap: string | null;
+  rollback: string;
 }
 
 /**
@@ -2335,6 +2427,52 @@ export const agentApply = (client: string, action: "connect" | "disconnect", tok
     token,
   });
 
+/**
+ * 30 A-8: what connecting one project would change. Cursor and VS Code get a file in `folder`, Claude Desktop and
+ * Windsurf a user-level entry named `credmgr-<node>`, Claude Code a command (`command`, with `path` null). Drawn with a
+ * placeholder public id, before any token exists; issues nothing and writes nothing.
+ */
+export interface AgentProjectPlan {
+  client: string;
+  label: string;
+  path: string | null;
+  entryName?: string;
+  exists?: boolean;
+  diff: Array<{ kind: " " | "+" | "-"; text: string }>;
+  /** Pass to {@link agentProjectConnect}: it issues and writes only if the file is still what the diff showed. */
+  token: string;
+  command: string | null;
+  binaryFound: boolean;
+}
+export const agentProjectPlan = (client: string, node: string, folder?: string) =>
+  invoke<AgentProjectPlan>("agent_project_plan", { client, node, folder });
+
+/**
+ * 30 A-6, A-8, A-9: issue an agent token for `node` (owner's login, second factor, Touch ID), write it to its token
+ * file from the shell (the page never sees it), then write the entry the plan showed, naming only the token's public
+ * id. A failed write revokes the token. `durable: false` means a broker restart ends it (until vault format 3).
+ */
+export interface AgentProjectConnected {
+  id: string;
+  tokenFile: string;
+  written: boolean;
+  path: string | null;
+  backup?: string | null;
+  restart?: string;
+  /** Claude Code: the `claude mcp add --scope local …` command to run from the project folder. */
+  command: string | null;
+  durable: boolean;
+}
+export const agentProjectConnect = (
+  client: string,
+  node: string,
+  folder: string | undefined,
+  capabilities: AgentTokenCapability[],
+  expires: number | undefined,
+  token: string,
+) =>
+  invoke<AgentProjectConnected>("agent_project_connect", { client, node, folder, capabilities, expires, token });
+
 /** The Vault Protocol prompt (`format: "prompt"`) or the text of CREDMGR.md (`"md"`), for a node. Names and structure only. */
 export const agentPrompt = (node: string, reachable: string[], level: SecurityLevel, format: "prompt" | "md") =>
   invoke<{ text: string; format: string }>("agent_prompt", { node, reachable, level, format });
@@ -2343,7 +2481,7 @@ export const agentPrompt = (node: string, reachable: string[], level: SecurityLe
 
 /**
  * Replace a node's key and re-seal everything sealed to the old one. Costs a fresh second factor and Touch ID.
- * @no-ui-caller no screen yet (rc.2 backlog): a new key for a node is `credmgr node rekey` (ADR-130).
+ * @no-ui-caller no screen yet (register row F35): a new key for a node is `credmgr node rekey` (ADR-130).
  */
 export const nodeRekey = (node: string) =>
   invoke<{ node: string; publicKey: string; entries: number; note: boolean; history: number; removed: number }>(
@@ -2369,7 +2507,7 @@ export const orphanDestroy = (confirm: string, count: number, entries?: string[]
 
 /**
  * Entries whose field VALUES contain `term`: node, id and name only - never a value. Needs `reveal`; rate limited.
- * @no-ui-caller no screen yet (rc.2 backlog): a search of values needs the reveal capability and is rate limited; `credmgr search --content`.
+ * @no-ui-caller no screen yet (register row F35): a search of values needs the reveal capability and is rate limited; `credmgr search --content`.
  */
 export const searchContent = (term: string, node?: string) =>
   invoke<{ results: Array<{ node: string; id: string; name: string }>; truncated: boolean }>("search_content", {
@@ -2380,7 +2518,7 @@ export const searchContent = (term: string, node?: string) =>
 /**
  * An age-encrypted archive of a node, built inside the broker (base64). Give a passphrase (12+ characters)
  * or age recipients. Costs a fresh second factor and Touch ID. 2FA seeds are left out and counted.
- * @no-ui-caller no screen yet (rc.2 backlog): the archive comes back as base64 and the app has no save-to-file path (no file plugin, ADR-166 §7); `credmgr node export`.
+ * @no-ui-caller no screen yet (register row F35): the archive comes back as base64 and the app has no save-to-file path (no file plugin, ADR-166 §7); `credmgr node export`.
  */
 export const nodeExport = (node: string, passphrase?: string, recipients?: string[]) =>
   invoke<{ node: string; format: "age-v1"; entries: number; omittedSeeds: number; archive: string }>(
@@ -2392,21 +2530,21 @@ export const nodeExport = (node: string, passphrase?: string, recipients?: strin
 
 /**
  * Begin giving a project a second factor of its own. Not for `global` (use the vault's own `vaultGateEnroll*`).
- * @no-ui-caller no screen yet (rc.2 backlog): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
+ * @no-ui-caller no screen yet (register row F35): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
  */
 export const nodeGateEnrollBegin = (node: string) =>
   invoke<{ node: string; otpauthUri: string }>("node_gate_enroll_begin", { node });
 
 /**
  * Confirm it with one valid code; the project's own ten recovery codes come back once.
- * @no-ui-caller no screen yet (rc.2 backlog): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
+ * @no-ui-caller no screen yet (register row F35): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
  */
 export const nodeGateEnrollConfirm = (node: string, code: string) =>
   invoke<{ node: string; recoveryCodes: string[] }>("node_gate_enroll_confirm", { node, code });
 
 /**
  * Step up for one project: its own code opens that project (and no other) for five minutes.
- * @no-ui-caller no screen yet (rc.2 backlog): stepping up with a project's own second factor (ADR-135) is `credmgr node gate verify`.
+ * @no-ui-caller no screen yet (register row F35): stepping up with a project's own second factor (ADR-135) is `credmgr node gate verify`.
  */
 export const nodeGateVerify = (node: string, code: string) =>
   invoke<{ node: string; elevated: true; expiresIn: number }>("node_gate_verify", { node, code });
@@ -2414,7 +2552,7 @@ export const nodeGateVerify = (node: string, code: string) =>
 /**
  * Remove a project's own second factor. With neither optional it needs its fresh code and Touch ID; with
  * the vault `passphrase` and the root `recoveryCode` together it is the last door for a lost authenticator.
- * @no-ui-caller no screen yet (rc.2 backlog): removing a project's own second factor (ADR-135) is `credmgr node gate remove`.
+ * @no-ui-caller no screen yet (register row F35): removing a project's own second factor (ADR-135) is `credmgr node gate remove`.
  */
 export const nodeGateRemove = (node: string, passphrase?: string, recoveryCode?: string) =>
   invoke<{ node: string; removed: boolean }>("node_gate_remove", { node, passphrase, recoveryCode });

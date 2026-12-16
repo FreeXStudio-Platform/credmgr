@@ -35,7 +35,7 @@ row while the step before it never happened) carries `blocked_by="<gap id>"`: wh
 is XFAIL the row is reported BLOCKED - loud, not counted as a pass, a failure under --strict - instead
 of a PASS that claims evidence nobody gathered.
 
-Proving the matrix can fail (demonstrations; see v2/scripts/RUNNING.md):
+Proving the matrix can fail (demonstrations; see v2/docs/archive/autobuild/RUNNING.md):
     --check-coverage --drop-op audit.get      removes every audit.get row -> UNCOVERED, exit 1
     --mutate-op grant.create                  swaps grant.create's expectations for impossible ones -> exit 1
 
@@ -279,6 +279,82 @@ def _set_eq(*items: Any) -> Callable[[Any], bool]:
     return lambda v: isinstance(v, list) and set(v) == set(items)
 
 
+_LOCK_REASONS = ("sleep", "screen_locked", "left_console", "idle", "session_watch_lost", "slept_unobserved", "owner",
+                 "shutdown")
+
+
+def _session_lock(v: Any) -> bool:
+    """vault.status sessionLock (X09, docs/32 §4.6): state, mechanism, missing, reason, restarts. Off macOS no observer
+    is built (§4.4), so the broker says `unavailable` / `source_unavailable`; on a Mac the debug broker has no helper
+    beside it in target/debug unless one was built there."""
+    if not isinstance(v, dict) or set(v) != {"state", "mechanism", "missing", "reason", "restarts"}:
+        return False
+    if not isinstance(v["missing"], list) or not isinstance(v["restarts"], int) or v["restarts"] < 0:
+        return False
+    if sys.platform != "darwin":
+        return v["state"] == "unavailable" and v["reason"] == "source_unavailable" and v["mechanism"] is None
+    if v["state"] == "active":
+        return v["reason"] is None and v["missing"] == [] and isinstance(v["mechanism"], str)
+    return v["state"] in ("degraded", "unavailable") and isinstance(v["reason"], str)
+
+
+def _last_lock(*reasons: str) -> Callable[[Any], bool]:
+    """vault.status lastLock (X09, docs/32 §4.5): null until this broker locked an unlocked vault, then {reason, at}."""
+    def check(v: Any) -> bool:
+        if not reasons:
+            return v is None
+        return (isinstance(v, dict) and set(v) == {"reason", "at"} and v["reason"] in reasons
+                and v["reason"] in _LOCK_REASONS and isinstance(v["at"], int) and v["at"] > 0)
+    return check
+
+
+def _session_findings(v: Any) -> bool:
+    """maintenance.doctor findings (X09, docs/32 §4.6): off macOS the one session-lock finding with its sentence."""
+    if not isinstance(v, list):
+        return False
+    rows = [f for f in v if isinstance(f, dict) and f.get("kind") == "session_lock"]
+    if sys.platform != "darwin" and len(rows) != 1:
+        return False
+    return all(isinstance(f.get("message"), str) and f["message"].startswith("The vault will lock after ")
+               and "minutes of inactivity" in f["message"] for f in rows)
+
+
+_PROBE_WORDS = ("ok", "failed", "unavailable")
+_TIER_WORDS = ("hardware", "os-protected", "file", "off")
+
+
+def _ks_machine_lock(v: Any) -> bool:
+    """keystore.status machineLock (design 29 R27): the file tier when bound, off (no backend, no key id) when not."""
+    if not isinstance(v, dict) or set(v) != {"backend", "tier", "keyId", "opensHere"}:
+        return False
+    if v["tier"] == "file":
+        return v["backend"] == "file" and isinstance(v["keyId"], str) and isinstance(v["opensHere"], bool)
+    return v["tier"] == "off" and v["backend"] is None and v["keyId"] is None and isinstance(v["opensHere"], bool)
+
+
+def _ks_device_wrap(v: Any) -> bool:
+    if not isinstance(v, dict) or set(v) != {"backend", "tier", "available"} or not isinstance(v["available"], bool):
+        return False
+    if sys.platform != "darwin":
+        # No Secure Enclave helper off macOS: no device key at all.
+        return v == {"backend": None, "tier": None, "available": False}
+    return v["tier"] in (None, *_TIER_WORDS)
+
+
+def _ks_probe(v: Any) -> bool:
+    if not isinstance(v, dict) or set(v) != {"device", "seal", "anchor"}:
+        return False
+    device_ok = v["device"] == "unavailable" if sys.platform != "darwin" else v["device"] in _PROBE_WORDS
+    return device_ok and v["seal"] == "ok" and v["anchor"] == "unavailable"
+
+
+def _ks_words(v: Any) -> bool:
+    return (isinstance(v, dict) and set(v) == {"machineLock", "deviceWrap", "rollback"}
+            and isinstance(v["machineLock"], str) and len(v["machineLock"]) >= 10
+            and (v["deviceWrap"] is None or isinstance(v["deviceWrap"], str))
+            and isinstance(v["rollback"], str) and len(v["rollback"]) >= 10)
+
+
 def _no_value(v: Any, marker: str) -> None:
     """An answer that must carry names and counts only: the marker (part of a value that was sent) must not come back."""
     if marker in json.dumps(v):
@@ -427,7 +503,8 @@ def build_steps() -> list[Step]:
 
     # ---- 1. bootstrap: a vault that does not exist yet ----------------------------------------
     add(S("vault.status", "before any vault exists: locked, and not initialised (the first-run signal)", {},
-          ok("{locked:true, initialized:false}", shape(locked=True, initialized=False)), "anon", primary=True))
+          ok("{locked:true, initialized:false, sessionLock, lastLock:null}", shape(
+              locked=True, initialized=False, sessionLock=_session_lock, lastLock=_last_lock())), "anon", primary=True))
     add(S("vault.init_confirm", "nothing in flight", lambda c: {"recoveryCode": "0000-0000"},
           refuse("vault_init_not_pending"), "anon"))
     add(S("vault.init_begin", "passphrase missing", {}, refuse("malformed_request"), "anon"))
@@ -450,7 +527,18 @@ def build_steps() -> list[Step]:
     add(S("vault.unlock", "right passphrase mints the owner session", lambda c: {"passphrase": c["pw"]},
           ok("{locked:false, token}", shape(locked=False, token=_is_str(8))), "anon", primary=True, fatal=True,
           save=_save_secret("tok", lambda v: v["token"])))
-    add(S("vault.status", "unlocked", {}, ok("{locked:false, initialized:true}", shape(locked=False, initialized=True))))
+    # Doc 30 B-1 (X08): `login: false` opens the vault and mints nothing; an unknown `bind` is refused before any
+    # key work, so it is never counted as a wrong passphrase (brokerd/tests/login_binding.rs).
+    add(S("vault.unlock", "login:false mints no login", lambda c: {"passphrase": c["pw"], "login": False},
+          ok("{locked:false, no token}", lambda v, c: (shape(locked=False)(v, c), _absent("token")(v, c))), "anon"))
+    add(S("vault.unlock", "an unknown bind is refused before the passphrase is tried",
+          {"passphrase": "definitely-not-the-passphrase", "bind": "parent"}, refuse("malformed_request"), "anon"))
+    add(S("vault.unlock", "a login is bound to the asking process, and the answer names only the kind",
+          lambda c: {"passphrase": c["pw"], "bind": "self"},
+          ok("{locked:false, token, binding:self, session}",
+             shape(locked=False, token=_is_str(8), binding="self", session=_is_str(18))), "anon"))
+    add(S("vault.status", "unlocked", {}, ok("{locked:false, initialized:true, sessionLock, lastLock:null}", shape(
+        locked=False, initialized=True, sessionLock=_session_lock, lastLock=_last_lock()))))
     add(S("entry.list", "a token the broker does not hold is refused, not demoted", {"node": "global"},
           refuse("session_expired"), "stale"))
 
@@ -1265,7 +1353,8 @@ def build_steps() -> list[Step]:
     add(S("maintenance.verify", "every node's manifest, binding and envelope digests hold", {},
           ok("{ok:true, errors:[]}", shape(ok=True, errors=[], nodesChecked=_positive, warnings=list)), primary=True))
     add(S("maintenance.doctor", "default apply on a healthy vault finds nothing to fix", {},
-          ok("{applied:true, fixCount:0}", shape(applied=True, fixCount=0, fixes=[], unfixable=[])), primary=True))
+          ok("{applied:true, fixCount:0, findings}", shape(applied=True, fixCount=0, fixes=[], unfixable=[],
+                                                           findings=_session_findings)), primary=True))
     add(S("maintenance.doctor", "a dry run that asks about expired seals only lists them (none here)",
           {"apply": False, "purgeExpiredSeals": True},
           ok("{applied:false, no would-purge rows}", shape(applied=False, fixes=lambda f: not any(
@@ -1317,8 +1406,15 @@ def build_steps() -> list[Step]:
           refuse("presence_required", operation="agent.token_issue"), primary=True))
     add(S("agent.token_issue", "admin is never an agent token's",
           {"node": "acme", "label": "matrix agent", "capabilities": ["admin"]}, refuse("malformed_request")))
-    add(S("agent.token_issue", "an expiry beyond seven days",
-          {"node": "acme", "label": "matrix agent", "capabilities": ["list"], "expiresIn": 604801},
+    # Doc 30 A-3 (Q-3): 60 seconds to 180 days; the 180-day bound itself passes to the Touch ID gate.
+    add(S("agent.token_issue", "an expiry of exactly 180 days passes the bound, stops at the Touch ID gate",
+          {"node": "acme", "label": "matrix agent", "capabilities": ["list"], "expiresIn": 15552000},
+          refuse("presence_required", operation="agent.token_issue")))
+    add(S("agent.token_issue", "an expiry beyond 180 days",
+          {"node": "acme", "label": "matrix agent", "capabilities": ["list"], "expiresIn": 15552001},
+          refuse("malformed_request")))
+    add(S("agent.token_issue", "an expiry under 60 seconds",
+          {"node": "acme", "label": "matrix agent", "capabilities": ["list"], "expiresIn": 59},
           refuse("malformed_request")))
     add(S("agent.token_issue", "label missing", {"node": "acme", "capabilities": ["list"]},
           refuse("malformed_request")))
@@ -1329,7 +1425,7 @@ def build_steps() -> list[Step]:
           refuse("capability_not_held", capability="admin"), "agent:acme"))
     add(S("agent.token_status", "no token is live, metadata only", {},
           ok("{tokens:[], max, defaultExpiresIn, maxExpiresIn}",
-             shape(tokens=[], max=32, defaultExpiresIn=86400, maxExpiresIn=604800)), primary=True))
+             shape(tokens=[], max=256, defaultExpiresIn=2592000, maxExpiresIn=15552000)), primary=True))
     add(S("agent.token_status", "an agent never lists tokens", {},
           refuse("capability_not_held", capability="admin"), "agent:acme"))
     add(S("agent.token_rotate", "no token exists to rotate", {"id": "a_0000000000000000"},
@@ -1393,7 +1489,14 @@ def build_steps() -> list[Step]:
               # ADR-174: no presence key or gate yet (O-5), a temporary folder no sync service shares (O-3), and the
               # device key's Time Machine state, which depends on the host (O-2).
               bindProof="none", syncedFolder=None, deviceKeyTimeMachineExcluded=ANY, deviceKeyTimeMachineCovered=ANY,
-              protects=_is_str(20), doesNotProtect=_is_str(20))
+              protects=_is_str(20), doesNotProtect=_is_str(20),
+              # X06 (design 29 R27): the additive backend fields. The machine lock is the file tier or off; no
+              # counter anchor exists in 2.0.0 (ADR-183), so rollback resists an older folder copy only; the start-up
+              # probe finds no device key off macOS, and the file seal always answers.
+              machineLock=_ks_machine_lock, deviceWrap=_ks_device_wrap,
+              rollback={"anchor": None, "counter": "file",
+                        "resists": {"folderCopy": True, "stateFolderRestore": False, "diskSnapshot": False}},
+              probe=_ks_probe, downgraded=[], words=_ks_words)
     add(S("keystore.status", "off on a new vault: the honest tier, never the Secure Enclave", {},
           ok("{bound:false, tier:off, secureEnclave:false}", shape(**{**ML, "bound": False, "tier": "off"})), primary=True))
     add(S("keystore.status", "an agent is refused before anything is read", {},
@@ -1540,8 +1643,8 @@ def build_steps() -> list[Step]:
           refuse("two_factor_required", scope="global", expiresIn=0)))
     add(S("vault.lock", "lock the vault (drops every login session)", {}, ok("{locked:true}", shape(locked=True)),
           primary=True, fatal=True))
-    add(S("vault.status", "locked", {}, ok("{locked:true, initialized:true}", shape(locked=True, initialized=True)),
-          "anon"))
+    add(S("vault.status", "locked", {}, ok("{locked:true, initialized:true, lastLock:owner}", shape(
+        locked=True, initialized=True, sessionLock=_session_lock, lastLock=_last_lock("owner"))), "anon"))
     add(S("entry.list", "the login that was locked away is refused as session_expired", {"node": "acme"},
           refuse("session_expired"), "owner"))
     add(S("entry.create", "an agent can still write while locked - to the tray",

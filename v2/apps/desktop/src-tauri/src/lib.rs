@@ -132,6 +132,8 @@ pub fn configure<R: tauri::Runtime>(
             commands::agent_snippet,
             commands::agent_plan,
             commands::agent_apply,
+            commands::agent_project_plan,
+            commands::agent_project_connect,
             commands::agent_prompt,
             // Hand-written — token custody and AuthState (commands::HAND_WRITTEN).
             commands::vault_status,

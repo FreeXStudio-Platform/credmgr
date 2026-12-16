@@ -2,9 +2,11 @@
 //! `search --node` — the REAL compiled `credmgr` binary against a REAL broker on a temporary socket,
 //! starting from `credmgr init` so the passphrase change is a real root rotation of a real vault.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -41,9 +43,10 @@ fn start_fixture_broker_on_empty_vault() -> Fixture {
     let state = Arc::new(BrokerState::new(Box::new(keystore), paths.clone()));
     state.set_state_dir_for_test(state_dir);
 
-    let socket_path = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket_path).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     wait_for_socket(&paths.run_socket());
 
@@ -83,7 +86,7 @@ fn run_credmgr_init(
     passphrase: &str,
     confirm_with: impl FnOnce(&str) -> String,
 ) -> InitRun {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .arg("init")
         .env("CREDMGR_VAULT_DIR", vault_dir)
         .stdin(Stdio::piped())
@@ -145,7 +148,7 @@ struct Out {
 }
 
 fn cli(vault_dir: &Path, token: Option<&str>, args: &[&str], stdin: &str) -> Out {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut cmd = common::credmgr();
     cmd.args(args)
         .env("CREDMGR_VAULT_DIR", vault_dir)
         .env_remove("CREDMGR_TOKEN")
@@ -156,12 +159,11 @@ fn cli(vault_dir: &Path, token: Option<&str>, args: &[&str], stdin: &str) -> Out
         cmd.env("CREDMGR_TOKEN", t);
     }
     let mut child = cmd.spawn().expect("launch credmgr");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(stdin.as_bytes())
-        .unwrap();
+    // A command that refuses before it reads its input (an open vault, a bad flag) may exit first and close the
+    // pipe; that is the answer under test, read below from the exit status and stderr, not a harness failure.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "write stdin: {e}");
+    }
     let out = child.wait_with_output().unwrap();
     Out {
         ok: out.status.success(),
@@ -179,7 +181,7 @@ fn run_keystore_bind(
     current_code: &str,
     retype: impl FnOnce(&str) -> Vec<String>,
 ) -> InitRun {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .args(["keystore", "bind"])
         .env("CREDMGR_VAULT_DIR", vault_dir)
         .env("CREDMGR_TOKEN", token)
@@ -229,16 +231,19 @@ fn run_keystore_bind(
     }
 }
 
+/// A login for the `credmgr` children of this test (doc 30 B-1, `common::login_for_children`). The CLI's own
+/// `credmgr unlock` still opens the vault, and prints no login (§4.4): checked here every time.
 fn unlock(vault_dir: &Path, passphrase: &str) -> Result<String, String> {
     let out = cli(vault_dir, None, &["unlock"], &format!("{passphrase}\n"));
     if !out.ok {
         return Err(out.stderr);
     }
-    out.stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("export CREDMGR_TOKEN="))
-        .map(str::to_string)
-        .ok_or(out.stdout)
+    assert!(
+        !out.stdout.contains("CREDMGR_TOKEN="),
+        "credmgr unlock prints no login: {}",
+        out.stdout
+    );
+    common::login_for_children(vault_dir, passphrase)
 }
 
 const NEW_PASSPHRASE: &str = "a brand new passphrase 2027";
@@ -608,7 +613,7 @@ fn edit_applies_only_changed_metadata_through_the_editor_without_a_value() {
     let edit = |extra: &[&str]| {
         let mut args = vec!["edit", "STRIPE_KEY", "--node", "global"];
         args.extend_from_slice(extra);
-        let out = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+        let out = common::credmgr()
             .args(&args)
             .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
             .env("CREDMGR_TOKEN", &token)
@@ -759,12 +764,19 @@ fn recover_opens_the_vault_with_the_code_sets_the_new_passphrase_and_retires_the
         .find_map(|l| l.strip_prefix("RECOVERY_CODE="))
         .expect("a new recovery code is printed");
     assert_ne!(code, init.recovery_code);
-    let token = recovered
-        .stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("export CREDMGR_TOKEN="))
-        .expect("the vault is open and a login is printed")
-        .to_string();
+    // Doc 30 §4.4: the vault is open and no login is printed; the way to one is named.
+    assert!(
+        !recovered.stdout.contains("CREDMGR_TOKEN="),
+        "{}",
+        recovered.stdout
+    );
+    assert!(
+        recovered.stderr.contains("credmgr session -- <command>"),
+        "{}",
+        recovered.stderr
+    );
+    let token = common::login_for_children(&fixture.vault_dir, NEW_PASSPHRASE)
+        .expect("the new passphrase opens a login");
     for text in [&recovered.stdout, &recovered.stderr] {
         assert!(!text.contains(NEW_PASSPHRASE) && !text.contains(&init.recovery_code));
     }

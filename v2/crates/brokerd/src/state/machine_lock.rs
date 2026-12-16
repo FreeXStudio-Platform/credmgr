@@ -58,12 +58,13 @@ use credmgr_core::recovery::{
 };
 use credmgr_core::registry::ORPHAN_ID;
 use credmgr_keystore::machine_lock::{
-    self, DeviceKey, KeyFileHealth, MachineLockError, SyncedFolder, WrapForm,
+    self, KeyFileHealth, MachineLockError, SyncedFolder, WrapForm,
 };
-use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::machine_seal::{FileMachineSeal, MachineSeal};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::atomic;
 use credmgr_store::error::StoreError;
+use credmgr_store::paths::StatePaths;
 
 use super::durable::{ct_eq_32, PassRootError};
 use super::rotate::{
@@ -167,9 +168,7 @@ pub struct MachineLockPrepared {
 
 /// The vault's identity file's contents are 32 lower-case hex digits.
 fn valid_vault_id(s: &str) -> bool {
-    s.len() == 32
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    credmgr_store::paths::is_vault_id(s)
 }
 
 /// `<state>/machine/vaults/<vault id>.json`: this Mac bound the vault whose identity is `vault_id` (review
@@ -414,7 +413,7 @@ fn same_or_inside(path: &Path, dir: &Path) -> bool {
 impl BrokerState {
     /// `<state>/machine/lock.key` — this Mac's device key. In the state directory, outside the vault folder.
     pub fn device_key_path(&self) -> PathBuf {
-        self.state_dir().join("machine").join("lock.key")
+        self.state_paths().machine_key()
     }
 
     /// The vault's identity (review N4): `vault.id` in the vault folder, when it holds a valid one.
@@ -439,11 +438,13 @@ impl BrokerState {
 
     /// `<state>/machine/vaults/<vault id>.json` (several vaults can share one state directory); `None` when
     /// the vault has no identity, which means this Mac never bound it.
-    fn bind_record_path_for(&self, vault_id: &str) -> PathBuf {
-        self.state_dir()
-            .join("machine")
-            .join("vaults")
-            .join(format!("{vault_id}.json"))
+    fn bind_record_path_for(&self, vault_id: &str) -> Option<PathBuf> {
+        self.state_paths().bind_record(vault_id).ok()
+    }
+
+    /// The state folder's layout (`credmgr_store::paths::StatePaths`), over this broker's state directory.
+    fn state_paths(&self) -> StatePaths {
+        StatePaths::new(self.state_dir())
     }
 
     /// This Mac's record for this vault, as it counts (review M2): a pending record counts only once the
@@ -463,7 +464,7 @@ impl BrokerState {
 
     fn read_bind_record_raw(&self) -> Option<BindRecord> {
         let id = self.vault_id()?;
-        let bytes = atomic::read(&self.bind_record_path_for(&id)).ok()?;
+        let bytes = atomic::read(&self.bind_record_path_for(&id)?).ok()?;
         let record: BindRecord = serde_json::from_slice(&bytes).ok()?;
         (record.vault_id == id).then_some(record)
     }
@@ -494,7 +495,15 @@ impl BrokerState {
     }
 
     fn write_bind_record(&self, record: &BindRecord) -> Result<(), StoreError> {
-        let path = self.bind_record_path_for(&record.vault_id);
+        let path = self
+            .bind_record_path_for(&record.vault_id)
+            .ok_or_else(|| StoreError::Io {
+                path: self.state_paths().bind_records_dir(),
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "a vault id is 32 lower-case hex digits",
+                ),
+            })?;
         let bytes = serde_json::to_vec_pretty(record).map_err(|e| StoreError::Json {
             path: path.clone(),
             source: e,
@@ -508,7 +517,9 @@ impl BrokerState {
         let Some(id) = self.vault_id() else {
             return Ok(());
         };
-        let path = self.bind_record_path_for(&id);
+        let Some(path) = self.bind_record_path_for(&id) else {
+            return Ok(());
+        };
         match std::fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -526,7 +537,7 @@ impl BrokerState {
         if current.is_some() && self.read_bind_record_raw().is_some() {
             return None;
         }
-        let dir = self.state_dir().join("machine").join("vaults");
+        let dir = self.state_paths().bind_records_dir();
         let here = self.paths.root();
         let here_text = here.display().to_string();
         let here_canon = std::fs::canonicalize(here).ok();
@@ -574,7 +585,9 @@ impl BrokerState {
             .vault_id
             .clone()
             .unwrap_or_else(|| "none".to_string());
-        let path = self.bind_record_path_for(&detached.record_vault_id);
+        let Some(path) = self.bind_record_path_for(&detached.record_vault_id) else {
+            return;
+        };
         let Some(mut record) = atomic::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<BindRecord>(&b).ok())
@@ -729,12 +742,12 @@ impl BrokerState {
             WrapForm::Plain => Ok(stored.clone()),
             WrapForm::Damaged => Err(MachineLockError::Damaged),
             WrapForm::Sealed { .. } => {
-                let key = DeviceKey::load(&self.device_key_path())?
+                let seal = FileMachineSeal::load(&self.device_key_path())?
                     .ok_or(MachineLockError::DeviceKeyMissing)?;
-                let bytes = machine_lock::open(&key, &stored.bytes)?;
+                let bytes = seal.open(&stored.bytes, &[])?;
                 Ok(WrappedKey {
                     keystore: KeystoreId::Software,
-                    bytes,
+                    bytes: bytes.to_vec(),
                 })
             }
         }
@@ -774,10 +787,12 @@ impl BrokerState {
         if !self.bound_here_or_marked() {
             return self.paths.backups_dir();
         }
-        let id = self
-            .ensure_vault_id()
-            .unwrap_or_else(|_| "unidentified".to_string());
-        self.state_dir().join("backups").join(id)
+        let state = self.state_paths();
+        let unidentified = || state.backups_dir().join("unidentified");
+        match self.ensure_vault_id() {
+            Ok(id) => state.vault_backups(&id).unwrap_or_else(|_| unidentified()),
+            Err(_) => unidentified(),
+        }
     }
 
     /// Every folder this vault's archives may be in (the newest across them is the rebuild candidate): the
@@ -785,7 +800,9 @@ impl BrokerState {
     pub fn backup_dirs(&self) -> Vec<PathBuf> {
         let mut dirs = vec![self.paths.backups_dir()];
         if let Some(id) = self.vault_id() {
-            dirs.push(self.state_dir().join("backups").join(id));
+            if let Ok(dir) = self.state_paths().vault_backups(&id) {
+                dirs.push(dir);
+            }
         }
         dirs
     }
@@ -805,12 +822,12 @@ impl BrokerState {
         };
         let key_path = self.device_key_path();
         let (device_key_present, device_key_id, device_key_unreadable, born_excluded) =
-            match DeviceKey::load(&key_path) {
+            match FileMachineSeal::load(&key_path) {
                 Ok(Some(k)) => (
                     true,
-                    Some(machine_lock::key_id_hex(&k.id())),
+                    Some(machine_lock::key_id_hex(&k.key_id())),
                     false,
-                    machine_lock::key_born_excluded(&key_path, &k.id()),
+                    machine_lock::key_born_excluded(&key_path, &k.key_id()),
                 ),
                 Ok(None) => (false, None, false, false),
                 Err(_) => (false, None, true, false),
@@ -876,7 +893,7 @@ impl BrokerState {
     /// id and another folder; a record for this folder under an old id is this vault's own, detached). Such a
     /// vault may be sealed under this Mac's device key, so the key is never put aside for it.
     fn another_vault_bound_here(&self) -> bool {
-        let dir = self.state_dir().join("machine").join("vaults");
+        let dir = self.state_paths().bind_records_dir();
         let current = self.vault_id();
         let here = self.paths.root();
         let here_text = here.display().to_string();
@@ -908,18 +925,19 @@ impl BrokerState {
         &self,
         key_path: &Path,
     ) -> Result<bool, MachineLockOpError> {
-        let Some(existing) = DeviceKey::load(key_path).map_err(MachineLockOpError::MachineLock)?
+        let Some(existing) = FileMachineSeal::load(key_path)
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?
         else {
             return Ok(false);
         };
         let time_machine_here = machine_lock::backup_excluded(key_path).is_some();
         if !time_machine_here
-            || machine_lock::key_born_excluded(key_path, &existing.id())
+            || machine_lock::key_born_excluded(key_path, &existing.key_id())
             || self.another_vault_bound_here()
         {
             return Ok(false);
         }
-        machine_lock::retire_device_key(key_path, &existing)
+        machine_lock::retire_device_key(key_path, existing.file_key())
             .map_err(MachineLockOpError::MachineLock)?;
         Ok(true)
     }
@@ -1001,8 +1019,8 @@ impl BrokerState {
                 key_path.display()
             ));
         }
-        match DeviceKey::load_or_create(&key_path) {
-            Ok((key, created)) => {
+        match FileMachineSeal::load_or_create(&key_path) {
+            Ok((seal, created)) => {
                 // ADR-174 O-2 (not for the bind's own rotation: its commit has just done it).
                 if !force {
                     let _ = self.exclude_device_key_from_time_machine();
@@ -1015,7 +1033,10 @@ impl BrokerState {
                         let _ = self.write_bind_record(&r);
                     }
                 }
-                let sealed = machine_lock::seal(&key, &plain.bytes);
+                let sealed = match seal.seal(&plain.bytes, &[]) {
+                    Ok(sealed) => sealed,
+                    Err(e) => return unsealed(e.to_string()),
+                };
                 (
                     WrappedKey {
                         keystore: KeystoreId::Software,
@@ -1146,15 +1167,13 @@ impl BrokerState {
         self.bind_preflight()?;
         // A key file that is there but unusable (a directory, a symlink, another user's) would stop the
         // commit; say so now. A missing one is fine: the commit makes it.
-        DeviceKey::load(&key_path).map_err(MachineLockOpError::MachineLock)?;
+        FileMachineSeal::load(&key_path).map_err(|e| MachineLockOpError::MachineLock(e.into()))?;
 
         let mut fresh = [0u8; 32];
         OsRng.fill_bytes(&mut fresh);
         let new_root: SecretBox<[u8; 32]> = SecretBox::new(Box::new(fresh));
         fresh.zeroize();
-        let pass_wrap = SoftwareKeystore::new(clone_secret(&passphrase), self.state_dir())
-            .wrap_root(&new_root)
-            .map_err(|e| MachineLockOpError::MachineLock(MachineLockError::Io(e.to_string())))?;
+        let pass_wrap = credmgr_keystore::software::wrap_root(&passphrase, &new_root);
         drop(passphrase);
         let new_code = Zeroizing::new(generate_recovery_code());
         let shown = format_recovery_code(&new_code);
@@ -1304,8 +1323,8 @@ impl BrokerState {
         // held) is put aside and a fresh one, excluded before it reaches its path, is made: this vault is plain,
         // so no wrap of it needs the old key. Not when another vault on this Mac is sealed under it.
         let device_key_replaced = self.retire_device_key_if_it_may_be_in_time_machine(&key_path)?;
-        let (key, created) =
-            DeviceKey::load_or_create(&key_path).map_err(MachineLockOpError::MachineLock)?;
+        let (key, created) = FileMachineSeal::load_or_create(&key_path)
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?;
         // The exclusion verified (and set, for a key kept); a failure is a status warning, never a refusal.
         let _ = self.exclude_device_key_from_time_machine();
         // Review M2: the record (with the pre-bind public keys) is durable before the rotation, but marked
@@ -1356,7 +1375,7 @@ impl BrokerState {
                 already: false,
                 device_key_created: created,
                 device_key_replaced,
-                key_id: Some(machine_lock::key_id_hex(&key.id())),
+                key_id: Some(machine_lock::key_id_hex(&key.key_id())),
                 rotation: Some(rotation),
                 nodes_rekeyed: Vec::new(),
                 rekey_failed: Vec::new(),
@@ -1387,7 +1406,7 @@ impl BrokerState {
             already: false,
             device_key_created: created,
             device_key_replaced,
-            key_id: Some(machine_lock::key_id_hex(&key.id())),
+            key_id: Some(machine_lock::key_id_hex(&key.key_id())),
             rotation: Some(rotation),
             nodes_rekeyed,
             rekey_failed,
@@ -1486,12 +1505,13 @@ impl BrokerState {
                 "the passphrase file changed since the bind was prepared; start again".into(),
             ));
         };
-        let key = DeviceKey::load(&self.device_key_path())
-            .map_err(MachineLockOpError::MachineLock)?
+        let key = FileMachineSeal::load(&self.device_key_path())
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?
             .ok_or(MachineLockOpError::MachineLock(
                 MachineLockError::DeviceKeyMissing,
             ))?;
-        machine_lock::open(&key, stored).map_err(MachineLockOpError::MachineLock)?;
+        key.open(stored, &[])
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?;
         Ok(machine_lock::key_id_hex(&key_id))
     }
 
@@ -1635,12 +1655,14 @@ impl BrokerState {
             }
             WrapForm::Sealed { key_id } => key_id,
         };
-        let key = DeviceKey::load(&self.device_key_path())
-            .map_err(MachineLockOpError::MachineLock)?
+        let key = FileMachineSeal::load(&self.device_key_path())
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?
             .ok_or(MachineLockOpError::MachineLock(
                 MachineLockError::DeviceKeyMissing,
             ))?;
-        let plain = machine_lock::open(&key, &stored).map_err(MachineLockOpError::MachineLock)?;
+        let plain = key
+            .open(&stored, &[])
+            .map_err(|e| MachineLockOpError::MachineLock(e.into()))?;
         // Review N4: the record goes first. A crash after this line leaves the sealed file and no record:
         // still bound, still opening with the passphrase here, and status says it is bound. The other order
         // could leave a plain file with a record, and the next rotation would turn the lock back on.

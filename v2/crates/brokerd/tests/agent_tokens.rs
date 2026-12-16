@@ -13,6 +13,7 @@
 
 mod f1_support;
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -142,7 +143,11 @@ fn issuing_needs_the_owners_login_a_fresh_second_factor_and_a_proof() {
     assert!(bearer(&v).starts_with("cma_"));
     assert_eq!(v["node"], "acme");
     assert_eq!(v["capabilities"], json!(["list", "read"]));
-    assert_eq!(v["expiresAt"], json!(LATER + 86_400), "one day by default");
+    assert_eq!(
+        v["expiresAt"],
+        json!(LATER + 30 * 86_400),
+        "thirty days by default (doc 30 A-3)"
+    );
     assert_eq!(v["shownOnce"], true);
 
     // No agent reaches the op, and none is ever asked for a finger: a token-less caller, a fixture token.
@@ -172,7 +177,7 @@ fn everything_that_needs_no_finger_is_checked_before_the_prompt() {
         json!({ "node": "acme", "label": "x".repeat(65), "capabilities": ["list"] }),
         json!({ "node": "acme", "label": "x", "capabilities": ["list"], "expiresIn": 0 }),
         json!({ "node": "acme", "label": "x", "capabilities": ["list"], "expiresIn": 59 }),
-        json!({ "node": "acme", "label": "x", "capabilities": ["list"], "expiresIn": 604_801 }),
+        json!({ "node": "acme", "label": "x", "capabilities": ["list"], "expiresIn": 180 * 86_400 + 1 }),
         json!({ "node": "acme", "label": "x", "capabilities": ["list"], "expiresIn": "1d" }),
         json!({ "node": "orphan", "label": "x", "capabilities": ["list"] }),
         json!({ "label": "x", "capabilities": ["list"] }),
@@ -254,7 +259,11 @@ fn the_secret_is_shown_once_and_never_listed_logged_or_audited() {
     assert_eq!(row["id"], json!(id));
     assert_eq!(row["lastUsedAt"], json!(NOW));
     assert!(row.get("token").is_none());
-    assert_eq!(status["max"], 32);
+    assert_eq!(status["max"], 256);
+    assert_eq!(
+        row["durable"], false,
+        "memory-only until vault format 3 (X17)"
+    );
 
     // A refusal does not echo it.
     let refused = with_token(
@@ -386,23 +395,22 @@ fn rotation_replaces_the_secret_revocation_ends_the_token_and_expiry_ends_it_on_
         Err(OpError::NotFound(_))
     ));
 
-    // The longest expiry is seven days, and it ends at its second.
-    let week =
-        json!({ "node": "acme", "label": "week", "capabilities": ["list"], "expiresIn": 604_800 });
-    let w = bearer(&issue(&state, &owner, &key, week));
-    assert!(with_token(&state, &w, NOW + 604_799, "entry.list", list.clone()).is_ok());
+    // The longest expiry is 180 days (doc 30 A-3), and it ends at its second; one second more is refused.
+    let max = 180 * 86_400;
+    let mut too_long =
+        json!({ "node": "acme", "label": "half", "capabilities": ["list"], "expiresIn": max + 1 });
     assert!(matches!(
-        with_token(&state, &w, NOW + 604_800, "entry.list", list.clone()),
+        call(&state, &owner, NOW, "agent.token_issue", too_long.clone()),
+        Err(OpError::Malformed(_))
+    ));
+    too_long["expiresIn"] = json!(max);
+    let w = bearer(&issue(&state, &owner, &key, too_long));
+    assert!(with_token(&state, &w, NOW + max - 1, "entry.list", list.clone()).is_ok());
+    assert!(matches!(
+        with_token(&state, &w, NOW + max, "entry.list", list.clone()),
         Err(OpError::SessionExpired)
     ));
-    let status = call(
-        &state,
-        &owner,
-        NOW + 604_800,
-        "agent.token_status",
-        json!({}),
-    )
-    .unwrap();
+    let status = call(&state, &owner, NOW + max, "agent.token_status", json!({})).unwrap();
     assert_eq!(status["tokens"], json!([]));
 }
 
@@ -442,8 +450,31 @@ fn a_restart_revokes_every_agent_token_and_narrowing_a_node_narrows_its_tokens()
             capability: Capability::Create
         })
     ));
-    // Nothing about a token is on disk, so a restarted broker holds none.
-    let (state, _owner) = restart(&v, state, None);
+    // Doc 30 A-4: before the first unlock after a restart no registry is loaded, so a presented agent bearer is
+    // `vault_locked` (a client keeps it), not `session_expired` (a client discards it). A login is unchanged.
+    drop(state);
+    let fresh = v.broker(None);
+    assert!(matches!(
+        with_token(&fresh, &token, NOW, "whoami", json!({})),
+        Err(OpError::VaultLocked)
+    ));
+    assert!(matches!(
+        with_token(&fresh, &token, NOW, "entry.list", json!({ "node": "acme" })),
+        Err(OpError::VaultLocked)
+    ));
+    assert!(matches!(
+        with_token(
+            &fresh,
+            &format!("cmt_{}", "0".repeat(32)),
+            NOW,
+            "whoami",
+            json!({})
+        ),
+        Err(OpError::SessionExpired)
+    ));
+    // Nothing about a token is on disk until vault format 3 (X17, doc 30 A-2), so once unlocked a restarted
+    // broker holds none.
+    let (state, _owner) = restart(&v, fresh, None);
     assert!(state.tokens.agent_tokens(NOW).is_empty());
     assert!(matches!(
         with_token(&state, &token, NOW, "whoami", json!({})),
@@ -807,11 +838,8 @@ fn no_agent_reads_the_pending_approvals_of_other_nodes_even_while_the_vault_is_l
             token: token.map(str::to_string),
             params: json!({}),
         };
-        let peer = credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: Some("/projects/beta".into()),
-        };
+        let peer =
+            PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some("/projects/beta"));
         server::handle_request_at(&state, &peer, &request, NOW, Instant::now()).0
     };
     let refused = |r: Result<Value, OpError>| matches!(r, Err(OpError::CapabilityNotHeld { .. }));

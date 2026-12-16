@@ -13,5 +13,6 @@
 #![forbid(unsafe_code)]
 
 pub mod server;
+pub mod token_file;
 pub mod tools;
 pub mod transport;

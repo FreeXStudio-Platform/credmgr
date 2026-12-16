@@ -33,9 +33,20 @@ SYMBOLS_RE='TcpListener|TcpStream|UdpSocket|hyper::|reqwest|rustls|openssl|nativ
 if ! command -v nm >/dev/null; then fail "nm is not installed"; fi
 if nm_out="$(nm -C "$DAEMON" 2>/dev/null || nm "$DAEMON" 2>/dev/null)"; then
   [ -n "$nm_out" ] || fail "nm read no symbols from $DAEMON (stripped?) - the scan would prove nothing"
-  hits="$(printf '%s\n' "$nm_out" | grep -E "$SYMBOLS_RE" | head -5 || true)"
+  # Identical-code folding (owner decision 2026-12-14): the linker gives one function every name whose bytes are
+  # the same, so `UnixStream::set_read_timeout` (a setsockopt on the broker's own Unix socket) also appears as
+  # `TcpStream::set_read_timeout` / `UdpSocket::set_read_timeout` at the SAME address. A network-named symbol is
+  # such an alias only when its exact address also carries a `std::os::unix::net::` symbol; any other network
+  # symbol, and every library in LIBS_RE below, still fails.
+  unix_addrs="$(printf '%s\n' "$nm_out" | awk '/std::os::unix::net::/ {print $1}' | sort -u)"
+  named="$(printf '%s\n' "$nm_out" | grep -E "$SYMBOLS_RE" || true)"
+  hits="$(printf '%s\n' "$named" | awk -v unix="$unix_addrs" '
+      BEGIN { n = split(unix, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") u[a[i]] = 1 }
+      NF && !($1 in u)' | head -5)"
   [ -z "$hits" ] || fail "credmgrd links network or TLS code:
 $hits"
+  aliases="$(printf '%s\n' "$named" | awk 'NF' | wc -l | tr -d ' ')"
+  [ "$aliases" = "0" ] || say "A-1: $aliases network-named symbol(s), each at the address of a std::os::unix::net function (identical-code alias)"
 else
   fail "nm could not read $DAEMON"
 fi

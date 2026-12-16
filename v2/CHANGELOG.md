@@ -26,14 +26,17 @@ The table is newest first (the version sections below run oldest first, with `[U
 
 | When | Version | What landed |
 |---|---|---|
-| 2026-11-20 | `2.0.0-rc.2` (local build, unsigned) | Forgot your passphrase? Open the vault with the recovery code, from the Lock screen or `credmgr recover` (ADR-163); the machine lock, which ties the passphrase to this Mac (ADR-165); node-scoped agent tokens for AI assistants, the secret shown once (ADR-164); the Mac App Store edition behind a build feature, not submitted (ADR-162); restore from a backup in the app (ADR-166) and the rc.2 app controls. |
-| 2026-11-20 | `2.0.0-rc.2` (local build, unsigned) | Tags on entries (ADR-167) and merging duplicates inside one project, with suggestions, dismissals and undo (ADR-168). Broker operations 93 → 102, commands +2 (`tag`, `merge`); MCP tools 21 and error codes 27 unchanged. |
-| 2026-11-14 | `2.0.0-rc.2` (local build, unsigned) | Move an entry to another project, sealed again with that project's key in one crash-safe step, from the entry detail or `credmgr move` (ADR-158); Tidy up, the doctor's scan of your entries (shared values, near-identical names, misfiled, weak, mistyped, expired, expiring and stale), never showing a value, its "Move to <project>" applied one entry at a time through Move (ADR-161); a diagnostic log with no names or values, off unless you turn it on (ADR-159); reading an authenticator QR-code image in Add entry (ADR-160). Broker operations 91 → 93, commands 45 → 46; MCP tools 21 and error codes 27 unchanged. |
-| 2026-11-12 | `2.0.0-rc.2` (local build, unsigned) | The quick wins left for the app: the expiry chip and Set expiry dialog on an entry, the entry's History tab, and the broker carried inside `CredMgr.app` so Start at login starts it (ADR-157). Notes as MCP tools still waits on a decision. |
-| 2026-11-09 | `2.0.0-rc.2` (local build, unsigned) | The switchboard: every setting readable and changeable by you and by AI assistants, weakening changes waiting for your approval (ADR-155). The post-launch quick wins: change the passphrase, expiry dates, entry history, search within a project, lookup by reference, the anomaly notice, start at login, the airlock check in CI, the I-10 isolation test and five hardening items (ADR-156; 84 → 91 broker operations). |
-| 2026-11-08 | `2.0.0-rc.2` (local build, unsigned) | The 2.x plan (ADR-153) and the licence core, not wired (ADR-154); F01 recorded as known risk K-25. Confirm before showing secrets, a vault setting off by default, with the new `session.confirm` operation (75 → 76) and `confirmation_required` error (ADR-150); a Touch ID prompt no longer makes the app drop the seed it asked for (ADR-149); About shows the build commit; the design drop of 2026-11-08 merged (Settings › Security grouped, "hide seed"; ADR-151). |
-| 2026-11-07 | `2.0.0-rc.2` (local build, unsigned until a Developer ID is applied) | Touch ID on the Mac: a Secure Enclave key proves presence for the gated operations, sealed entries open in the app, and the vault can be unlocked with Touch ID (ADR-098); agent security levels and client wiring (ADR-140 to ADR-143); twelve broker operations (63 → 75); `credmgr restore` and the rc.1 backend batch (ADR-110 to ADR-115); pre-stable security fixes (ADR-148); scope (ADR-147). |
-| 2026-11-01 | `2.0.0-beta.1` (public repository) | The repository is public as a single neutral commit; first release built from it. Source-available licence (ADR-096). First hosted CI and CodeQL runs: the workspace on macOS 15 and Ubuntu 22.04, the desktop app also on Windows. |
+| 2026-12-15 | `2.9.1` (this release, unsigned) | A dependency patch to the desktop app: two advisories fixed (cookie, url) and a yanked crate replaced; the desktop app's dependencies are now checked in CI like the rest. No change to the vault, the broker or any file format. |
+| 2026-12-04 | `2.9.0` (published 2026-12-15 as a GitHub pre-release, unsigned) | One minor version per feature batch (ADR-189, ADR-190). `credmgr unlock` stops printing a login: `credmgr session -- <command>` or `unlock --export`, bound to this terminal (X08, ADR-184); agent tokens can be kept on disk once format 3 lands (X07, ADR-184); a locked Mac screen locks the vault (X09, ADR-188, macOS helper); the IPC crate, one folder-rules crate, per-OS clipboard and machine-lock seams, a Windows and Linux arm64 compile check, older-vault upgrade fixtures and a cross-OS journey harness (X03, X04, X05, X06, X13, X14, T12). |
+| 2026-11-21 | `2.8.0` (was `2.0.0-rc.3`; never published) | The wiring and isolation audit (no serious finding; a project-existence leak in search, the socket folder mode and the MCP forbidden list fixed, agents limited to their own project's settings); the operator's thirty decisions (ADR-174): sharing needs the authenticator code and single-entry shares expire within 90 days, rotating the root key re-keys every project, machine-lock rules (backups open anywhere, no Time Machine, no synced folders, Touch ID or code to lock), agents see tags in lists, read-only notes for agents, project logins bound to their folder. |
+| 2026-11-20 | `2.7.0` (was `2.0.0-rc.2`; never published) | Forgot your passphrase? Open the vault with the recovery code, from the Lock screen or `credmgr recover` (ADR-163); the machine lock, which ties the passphrase to this Mac (ADR-165); node-scoped agent tokens for AI assistants, the secret shown once (ADR-164); the Mac App Store edition behind a build feature, not submitted (ADR-162); restore from a backup in the app (ADR-166) and the rc.2 app controls. |
+| 2026-11-20 | `2.6.0` (was `2.0.0-rc.2`; never published) | Tags on entries (ADR-167) and merging duplicates inside one project, with suggestions, dismissals and undo (ADR-168). Broker operations 93 → 102, commands +2 (`tag`, `merge`); MCP tools 21 and error codes 27 unchanged. |
+| 2026-11-14 | `2.5.0` (was `2.0.0-rc.2`; never published) | Move an entry to another project, sealed again with that project's key in one crash-safe step, from the entry detail or `credmgr move` (ADR-158); Tidy up, the doctor's scan of your entries (shared values, near-identical names, misfiled, weak, mistyped, expired, expiring and stale), never showing a value, its "Move to <project>" applied one entry at a time through Move (ADR-161); a diagnostic log with no names or values, off unless you turn it on (ADR-159); reading an authenticator QR-code image in Add entry (ADR-160). Broker operations 91 → 93, commands 45 → 46; MCP tools 21 and error codes 27 unchanged. |
+| 2026-11-12 | `2.4.0` (was `2.0.0-rc.2`; never published) | The quick wins left for the app: the expiry chip and Set expiry dialog on an entry, the entry's History tab, and the broker carried inside `CredMgr.app` so Start at login starts it (ADR-157). Notes as MCP tools still waits on a decision. |
+| 2026-11-09 | `2.3.0` (was `2.0.0-rc.2`; never published) | The switchboard: every setting readable and changeable by you and by AI assistants, weakening changes waiting for your approval (ADR-155). The post-launch quick wins: change the passphrase, expiry dates, entry history, search within a project, lookup by reference, the anomaly notice, start at login, the airlock check in CI, the I-10 isolation test and five hardening items (ADR-156; 84 → 91 broker operations). |
+| 2026-11-08 | `2.2.0` (was `2.0.0-rc.2`; never published) | The 2.x plan (ADR-153) and the licence core, not wired (ADR-154); F01 recorded as known risk K-25. Confirm before showing secrets, a vault setting off by default, with the new `session.confirm` operation (75 → 76) and `confirmation_required` error (ADR-150); a Touch ID prompt no longer makes the app drop the seed it asked for (ADR-149); About shows the build commit; the design drop of 2026-11-08 merged (Settings › Security grouped, "hide seed"; ADR-151). |
+| 2026-11-07 | `2.1.0` (was `2.0.0-rc.2`; never published) | Touch ID on the Mac: a Secure Enclave key proves presence for the gated operations, sealed entries open in the app, and the vault can be unlocked with Touch ID (ADR-098); agent security levels and client wiring (ADR-140 to ADR-143); twelve broker operations (63 → 75); `credmgr restore` and the rc.1 backend batch (ADR-110 to ADR-115); pre-stable security fixes (ADR-148); scope (ADR-147). |
+| 2026-11-01 | `2.0.0-beta.1` (public repository; the `2.0.0` feature set) | The repository is public as a single neutral commit; first release built from it. Source-available licence (ADR-096). First hosted CI and CodeQL runs: the workspace on macOS 15 and Ubuntu 22.04, the desktop app also on Windows. |
 | 2026-10-31 | `2.0.0-beta.1` | Screen-capture protection switch in Settings; searchable in-app Help; `HELP.md`; the LLM capabilities manifest; V1 copy tool and the hygiene design. |
 | 2026-10 | `2.0.0-beta.1` | The desktop app wired to the real broker (zero mock screens); multi-field entries; sealing and restore; agent approvals, including while locked; two-factor with recovery; concealed clipboard; names and second factor per node; the final adversarial audit (one P0 and two P1 fixed). |
 | 2026-09-24 | `2.0.0-alpha.6` | The first packaged release: the daemon opens its own vault; command line, broker and MCP server in one tarball. |
@@ -41,11 +44,366 @@ The table is newest first (the version sections below run oldest first, with `[U
 | 2026-08-16 | `2.0.0-alpha.2` | Phase 8 adversarial audit. |
 | 2026-08-05 to 08-10 | `2.0.0-alpha.1` | The Rust backend: core, keystore, store, broker, CLI, MCP (Phases 0 to 5 and 7). |
 
-**Coming next, in order and without dates.** `2.0.0-rc.2` is built locally and unsigned (2026-11-20); publishing it waits on Developer ID signing and notarisation (Touch ID and presence checks are already built and wait in the tree, ADR-098). `2.0.0`: the first stable release, macOS on Apple Silicon only. `2.1`: the rest of the doctor, wallet bundling, merging duplicates and applying a whole plan (`docs/25_VAULT_HYGIENE.md`; its first scan, Tidy up, is built, ADR-161), the V1 copy folded into the app, the machine lock (ADR-144), the Windows and Linux keystores and the named pipe, the org vault, sync and licensing (the operator's scope decision of 2026-11-07, ADR-147); `2.1.0` also brings cross-device sync as ciphertext, and agents that use a credential without its value reaching the model. `2.2`: a signed, machine-bound, expiring licence (a failed licence never locks your vault). `2.3`: the first paid tier. **Future versions, platforms and devices may not be free; releases already published keep the licence they came with.** If CredMgr is useful to you, please keep using it, tell us what breaks, and consider a donation (`DONATE.md`): it is what lets us keep building it.
+**Coming next, in order and without dates.** `2.9.1` is this tree (unsigned, not notarised; `2.9.0` is published): a signed and notarised build waits on the Apple Developer ID (Touch ID and presence checks are already built and wait in the tree, ADR-098). Every feature batch that lands is the next minor version and a fix-only release the next patch (ADR-189, ADR-190), so the plans below are milestones, not version numbers. Next, in this order: what ADR-177 planned for the first stable release and is not built yet (use without reveal, `credmgr run`: a credential reaches a program without reaching the model; import from other password managers; a signed, opt-in updater in the app; vault format 3 with agent tokens that survive a restart), macOS on Apple Silicon only (no Windows or Linux support is promised yet). Already built: the machine lock in its file-key form (ADR-165), merging duplicates (ADR-168) and applying a whole Tidy up plan in one step (ADR-169). `2.1`: the rest of the doctor (wallet bundling, and an inverse undo plan for an applied plan; `docs/25_VAULT_HYGIENE.md`), the machine-lock key sealed in the Secure Enclave, the V1 copy folded into the app, the Windows and Linux ports (keystores and the named pipe), the org vault, sync and licensing (the operator's scope decision of 2026-11-07, ADR-147); `2.1.0` also brings cross-device sync as ciphertext. `2.2`: a signed, machine-bound, expiring licence (a failed licence never locks your vault). `2.3`: the first paid tier. **Future versions, platforms and devices may not be free; releases already published keep the licence they came with.** If CredMgr is useful to you, please keep using it, tell us what breaks, and consider a donation (`DONATE.md`): it is what lets us keep building it.
 
 ---
 
 ## [Unreleased]
+
+Nothing yet since `2.9.1`.
+
+## [2.9.1] — 2026-12-15 (unsigned, not notarised)
+
+A fix-only release (ADR-190: a fix moves the patch version). Only third-party crates inside the desktop app change; the
+command line, the broker, the MCP server, the vault and every file and wire format are as in `2.9.0`.
+
+### Security
+
+- **cookie 0.18.2 → 0.18.4** in the desktop app (RUSTSEC-2026-0594: private cookie nonces could repeat in a process
+  that forks). The app does not use private cookies itself; the crate comes with the desktop framework.
+- **url 2.5.8 → 2.5.9** in the desktop app (RUSTSEC-2026-0592: a stack overflow in `Url::origin()` on nested `blob:`
+  URLs), with `form_urlencoded` 1.2.3 that ships alongside it.
+- **pin-project-lite 0.2.17 → 0.2.19** in the desktop app: 0.2.17 was yanked upstream.
+- The desktop app's own dependency check (`v2/apps/desktop/src-tauri/deny.toml`) now runs in CI next to the main
+  one, on the self-hosted runner and in the public repository's checks. It carries the same two documented
+  exceptions as the main workspace (RUSTSEC-2026-0620, curve25519-dalek's AVX-512 backend; RUSTSEC-2026-0387,
+  crypto-bigint timing), with the same end conditions, because the app links the same crypto crates.
+
+### Changed
+
+- Version `2.9.0` → `2.9.1` in the workspace, crates, desktop manifests and lockfiles (`v2/Cargo.lock` stays lockfile
+  version 3), the pinned app-version tests, and the documents that name the current tree.
+
+## [2.9.0] — 2026-12-14 (unsigned, not notarised)
+
+Everything below, built since `2.8.0` (the build that was `2.0.0-rc.3`), plus the fixes found while it was checked.
+
+**Version numbers (ADR-190, the owner's decision of 2026-12-14).** Every feature batch that landed since the public
+beta has its own minor version: `2.0.0` is the `2.0.0-beta.1` feature set, `2.1.0` to `2.7.0` are the seven batches the
+`2.0.0-rc.2` build carried, `2.8.0` is the build that was `2.0.0-rc.3`, and this release is `2.9.0`. Only `2.0.0-beta.1`
+and `2.9.0` are published releases; the numbers between them name builds that were never published. A fix-only release
+after this one is `2.9.1`; the next feature batch is `2.10.0`.
+
+### Fixed
+- **A race when the broker opens its socket** (found 2026-12-04 on the self-hosted CI runner). Opening the socket briefly
+  changed the file-creation mode of the whole broker process, so a folder another thread created at that moment could
+  not be opened. The socket is now made private under a temporary name and moved into place; the mode is never changed.
+- **The Touch ID helper build stopped under the bash 3.2 that macOS ships** (found 2026-12-14 by the first release build
+  on a hosted Mac), and so did the session-lock helper build. An empty option list tripped `set -u`; it now expands to
+  nothing in both.
+- **The fresh-install check could not mint a terminal login under a CI runner** (found the same day). `credmgr unlock
+  --export` binds to the session leader, which must be a shell; the check now runs as its own shell-led session, as a
+  person running it from Terminal would. The login rule itself is unchanged.
+- **`CREDMGR_LEGACY_UNLOCK=1` said it is removed in 2.1.0.** Under ADR-189 rule 4 it holds through every 2.x release;
+  the warning, `credmgr --help`, Help and docs 10 and 30 now say it is removed in 3.0.0.
+
+### Security
+- **`serde_json` 1.0.151 → 1.0.157 and `serde` 1.0.229 → 1.0.230** in both lockfiles, for RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650 and RUSTSEC-2026-0659 (published 2026-12-06) and the yanked `serde` release. No code changed.
+
+### Changed
+- **`credmgr unlock` no longer prints a login (X08, ADR-184).** It unlocks the vault and says how to go on. To run
+  owner commands, use `credmgr session -- <command>` (or `credmgr session` for a shell): the login lives only in that
+  command's environment and ends when it exits. To keep the old `eval "$(credmgr unlock)"` habit, use
+  `eval "$(credmgr unlock --export)"`: that login works only in this terminal, for at most 8 hours, and any program
+  other than a shell that tries to use it (an AI agent started in that terminal included) needs your Touch ID first.
+  `CREDMGR_LEGACY_UNLOCK=1` keeps the old output through 2.0.x, bound the same way, and is removed in 2.1.0. An older
+  `credmgr` on your `PATH` gets a login that works only for the command that asked for it: replace it with the one
+  the app bundles. `credmgr gate verify` and `credmgr recover` follow the same rule.
+- **The owner's login is bound to the process that asked for it (X08).** The broker honours a login only from that
+  process (the app, `credmgr` itself), or from below a `credmgr session` or a terminal's shell when every program on
+  the way is a shell from `/etc/shells` or `credmgr`. From anywhere else it answers `session_expired`
+  (`anomaly.login_outside_its_process`); through another program it answers `presence_required` until you approve
+  that program once with Touch ID (`anomaly.login_through_unapproved_program`, `session.program_allowed`).
+  `vault.unlock`, `vault.gate_verify` and `vault.recover` take `bind` and `login: false` and answer `binding`
+  (additive). Enforced on macOS and Linux; the broker does not run on Windows before 2.1.
+- **Agent tokens last 30 days by default and up to 180 (X07).** At most 256 are live. Before the first unlock after a
+  restart, an agent token answers `vault_locked` instead of `session_expired`, so a client keeps it. An agent token
+  used from a folder registered to another project is refused with `node_access_denied` (A-15).
+- **Until the next vault format, a broker restart revokes agent tokens** (X07): connect again after one. The CLI and
+  Settings → Agents say so in one sentence; agent token rows carry `durable: false`.
+- **The machine lock refuses at run time on Windows instead of failing to compile there** (X05 stage 1): the key-file owner and mode check reports the file as failing both checks, and the key directory and directory fsync refuse before anything is written, until the Windows port (register row X12). macOS and Linux are unchanged. With this, `cargo check --workspace --target x86_64-pc-windows-msvc` passes.
+
+### Fixed
+- **An entry's short ref could be reused after a restart.** Refs continued past the highest one still in use, so
+  after a broker restart a removed entry's ref went to the next new entry, and restoring the removed one left two
+  entries with the same ref. The vault now records the highest ref ever issued in its signed registry (P-12,
+  ADR-048 amended); a vault written before this reads its removed and sealed entries once to find it.
+
+### Added
+- **The broker locks the vault on sleep, screen lock and leaving the console, with or without the app (X09,
+  ADR-188).** `credmgrd` starts and supervises a small Swift helper, `credmgr-session-watch`, from its own folder
+  only (release builds ignore the environment override). A helper that stops answering for two heartbeats, or exits,
+  locks an unlocked vault (`session_watch_lost`) and is restarted with a back-off; a sleep the broker did not see
+  coming (the wall clock jumped past the monotonic one) locks on the next 30-second tick (`slept_unobserved`). Each
+  such lock writes one `vault.lock` audit record with its reason. `vault.status` gains `sessionLock` (whether the
+  broker can observe the session, and if not why) and `lastLock` (why the vault last locked); `credmgr status`
+  prints the last lock's reason, and `maintenance.doctor` / `credmgr doctor` name a broker that cannot observe the
+  session. On Linux and Windows the broker reports `source_unavailable` and the idle timer and the slept-through
+  check still lock. The helper is written but has not yet been compiled or pressed on a Mac; the Mac App Store
+  edition does not carry it yet.
+- **One agent token per project (X07, ADR-184).** `credmgr agent connect <client> --project <node>` issues a token
+  for that project (list, read and reveal, 30 days), keeps it in `<state>/agents/<public id>.token` (owner-only,
+  never inside the vault folder or a git working tree), and writes a client entry that names only the public id:
+  `.cursor/mcp.json` or `.vscode/mcp.json` in the project folder, a printed `claude mcp add --scope local` command
+  for Claude Code, a user-level `credmgr-<node>` entry for Claude Desktop and Windsurf. `credmgr mcp --agent <public
+  id>` reads that file. Settings → Agents has the same flow. Revoking a token removes its file.
+- **The folder-scope fallback warns (X07).** A token-less agent in a registered folder still gets that project; its
+  `whoami` carries `folder_scope_deprecated` with the way to connect the project with a token, and `credmgr mcp`
+  without a token says it once on stderr.
+- **`credmgr session [--touch-id] [--] [command …]` (X08).** Unlocks if needed, runs the command (default `$SHELL`)
+  with a login bound to itself, forwards SIGINT, SIGTERM and SIGHUP, and exits with the command's status.
+- **`keystore.status` says what protects the vault on this machine (X06, ADR-183).** New members, all additive:
+  `machineLock` (backend, tier, key id), `deviceWrap` (the device key the Touch ID unlock wraps to), `rollback` (no
+  counter anchor in 2.0.0; an older copy of the vault folder is refused, a restored whole-disk backup is not),
+  `probe` (the start-up probe's `ok`, `failed` or `unavailable` per kind of backend), `downgraded` and `words`, from
+  one table of plain words in `crates/core`. `credmgrd` probes its backends once before it listens, without a
+  prompt; a device key that answers but fails its self-test is reported and not used.
+- **Keystore conformance suite (X06, X13).** `crates/keystore/tests/conformance` runs one set of checks per trait
+  (`DeviceKey`, `MachineSeal`, `CounterAnchor`) against every backend through one entry, `conformance::run`, which
+  takes a harness for any backend and reports `PASS`, `FAIL` or `SKIPPED (<reason>)` per backend and per check, with
+  software test backends behind the `test-utils` feature that must run every check, and holds the broker's and the
+  desktop shell's helper clients to the same recorded replies. The X13 pass added an honest capability report for
+  the machine seal and the counter anchor, refusal by an absent device key (`dk_absent_backend_refuses`, with the
+  test backend's new `TestSoftwareDeviceKey::unavailable()`) and by a counter anchor asked for a handle it never
+  made; a check a backend cannot exercise is now listed as skipped instead of passing. The Secure Enclave run is
+  macOS-only and opt-in (`-- --ignored`, which `scripts/gates.sh` passes on a Mac after building the test helper);
+  elsewhere the test runner reports it ignored with `SKIPPED (no Secure Enclave: this is not macOS)`, never as a
+  pass (S26).
+- **The real-binary journey runs in Python (X13).** `scripts/e2e_journey.py` is the standard-library port of
+  `scripts/e2e-journey.sh`, with the same 74 checks in the same order under the same names, a count check (a run
+  that makes fewer or more checks fails) and exit 2 when the binaries are missing, so it can run where neither
+  bash nor a Rust toolchain exists. `e2e-journey.sh` is a one-line wrapper that runs it until X11. The self-hosted
+  workflow gains a `v2 — journey (cross-OS harness)` job, reported, not required.
+- **Upgrade fixtures from the released vault formats (T12).** `v2/fixtures/vaults/` holds four small vaults made by
+  the real `2.0.0-beta.1`, `2.0.0-rc.1` (commit `07fe3d0f9c2c`, never tagged), `2.0.0-rc.2` and `2.0.0-rc.3` brokers
+  with synthetic values, and `scripts/make-vault-fixture.py` regenerates them from those commits with their own
+  toolchain (1.78.0). `crates/brokerd/tests/upgrade_fixtures.rs` proves this build opens each one, reads every entry
+  and field back byte for byte, brings back the note, tags, aliases, a removed entry and a sealed node, verifies
+  every audit month and serves the vault over a real socket; and that a registry re-signed as format 3 is refused
+  without writing a byte and never as a wrong passphrase. `crates/core/tests/golden_formats.rs` pins a version-2
+  envelope sealed by the rc.3 code (`v2/fixtures/golden/rc3-v2-envelope.cmv2`) and checks every fixture's recovery
+  wrap and node key files byte for byte. No behaviour changes.
+- **Gate runner reports a locked Mac screen as NOT RUN (T23).** `scripts/gates.sh` checks the console session before the
+  backend gates; if it is locked the Secure Enclave gates are recorded `NOTRUN` with the reason (macOS refuses key
+  generation, -25308) and the run ends INCOMPLETE (exit 3), never green and never a false red. Test: `scripts/tests/gate-lib-test.sh`.
+- **Wire-level tests (T17):** `archive_expired`, `entry_removal_expired`, `vault_inside_git_working_tree`, the positive halves of
+  I-20, I-21 and I-23, and P-12 within a broker's life, over a real socket (`crates/brokerd/tests/t17_wire.rs`).
+- **Robustness harnesses for parsers of untrusted bytes (T01):** a seeded in-repo mutator (no new dependency) checks the bulk
+  parser, field document, `.env`, otpauth/base32/recovery-code readers, cold header, backup bundle reader, restore and restore
+  ticket for no panic and no hang, in about four seconds per target; `CREDMGR_ROBUST_LONG=1` runs them long.
+- **The MCP server speaks four revisions (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25).** `initialize` echoes a
+  revision it supports and otherwise answers the latest (2025-11-25); a client that names none gets 2024-11-05 as
+  before. From 2025-03-26 each tool carries `annotations` (read-only, destructive, idempotent hints; open-world is
+  always false; `credmgr_get` and `credmgr_totp_code` are never marked read-only, so a client that runs read-only
+  tools unasked still asks before a reveal); from 2025-06-18 also a `title`, and a successful call also returns `structuredContent` beside the
+  same JSON text. A 2024-11-05 client sees exactly the answers it saw before. `server/discover` and requests that
+  name a revision in `_meta` work without `initialize` (the 2026-07-28 stateless subset; its exact wire shape is
+  assumed, not read from the spec). `ping` is answered. Tools stay at 22.
+- **More clients for `credmgr agent detect|connect` and `credmgr mcp --print-config`:** Codex CLI (TOML), Gemini CLI,
+  Zed (print-only: its settings file allows comments), Cline, Continue and LM Studio, each with its macOS, Linux and
+  Windows location (`--os` on `--print-config` names another OS's path). VS Code and Claude Desktop now look in the
+  right place on Linux. ChatGPT desktop is recorded as unsupported: it has no documented file for a local server.
+- **`credmgr agent connect <client> --skill-pack [--dir <folder>]`** also writes a short Claude Code skill and a
+  CredMgr block in `AGENTS.md` (use the MCP tools, refer to secrets by name, never ask for a pasted secret). Diff first,
+  backup before any change, idempotent.
+- **Help: local language models** (Ollama through an MCP front end such as Open WebUI with mcpo; LM Studio's `mcp.json`).
+  CredMgr opens no port.
+- A scripted MCP host test drives the real `credmgr mcp` end to end (create, get, update, remove) at two revisions.
+- **Test runs use test-strength Argon2id.** `credmgr-keystore`'s new `test-fast-kdf` feature (m = 8 MiB, t = 1,
+  p = 1) is turned on only through dev-dependencies, so `cargo test --workspace` stops spending most of its time in the
+  KDF (5.2 min instead of 23.1 min on 4 cores). Shipped builds keep 16 §4.4's 256 MiB, t = 3, p = 4: the feature does
+  not compile without debug assertions, and a gate checks the default parameters with the feature off.
+- **Tag filter in the entry list.** Pick a tag to show only the entries on that node that carry exactly it; clear it to
+  see them all. It filters what the list already holds, so no value is read and no broker call is made.
+- **Command-comma (⌘,) opens Settings** from the signed-in app. It does nothing on the Lock screen or behind a dialog.
+- **The licence texts of the bundled fonts** (Inter, Inter Tight, JetBrains Mono; SIL OFL) ship inside the app bundle
+  and are readable offline in About › Licences.
+- **First run says what it is doing while the vault is created.** "Create vault" takes up to a minute (the passphrase
+  is turned into the vault key, slowly on purpose) and the screen used to stand still; it now shows "Creating your
+  vault…" with a progress bar and a line of explanation, and "Skip for now" is off until it finishes.
+
+### Changed
+- **`--copy` refuses off macOS, plainly, and the CLI's clipboard compiles for Windows (X14).** `credmgr generate`,
+  `get` and `totp --copy` keep `pbcopy` and `pbpaste` on macOS exactly as before. On Linux, BSD and Windows they now
+  stop with `platform_unsupported` before anything runs: the system clipboard tools there cannot keep a value
+  concealed or out of clipboard history and its sync, so nothing is copied, printed or started. A clipboard that
+  can is planned (doc 32 §6). The machine lock's Time Machine and extended-attribute calls stay macOS-only, now
+  stated and tested as no-ops that never fail on Linux and Windows.
+- **The keystore crate's backends sit behind three traits (X06, ADR-183, design 29 steps 1–5).** Presence and the
+  Touch ID wrap go through `DeviceKey`, the machine lock through `MachineSeal`, and rollback anchors will go through
+  `CounterAnchor`. The unused `PlatformKeystore` counters, `SecureEnclaveKeystore` and the empty-passphrase keystore
+  built at broker start are removed; helper requests and every on-disk format are unchanged.
+- **The security workspace's minimum Rust is now 1.89, and both workspaces build with one pinned toolchain, 1.94.1**
+  (ADR-178; it was 1.78 and 1.94.1). The lints the newer compiler raises are fixed in the code. No dependency changed;
+  `RUSTSEC-2026-0387` stays ignored because its fix needs the `p256` 0.14 generation, not a newer compiler.
+- **The broker's local transport now lives in one crate, `credmgr-ipc`** (ADR-182, X03 PR-1): the socket endpoint, the
+  request-line framing with its 128 MiB cap, the listener with its owner check, the "is a broker serving?" probe and
+  the identity of a connected process. The broker moved onto it with no change in behaviour; the CLI, the MCP server
+  and the desktop app move in later pull requests. The broker library's server no longer sits behind a Unix-only gate;
+  on Windows the new crate compiles and refuses every call (the named-pipe transport is planned for 2.1), and the
+  broker's Windows compile still stops at the fail-closed storage and key-file stubs of row X02.
+- **The broker now knows when a connected process started, and the Touch ID dialog names the real root process**
+  (X03 PR-2): `credmgr-ipc` gains the process table (`ProcessTable`, `SystemProcessTable`, `ProcStart`, `ProcRef`).
+  If the process now at a peer's pid started after the connection was accepted, the pid was reused, and its working
+  folder is no longer taken for the peer's (I-3a; such a peer is treated as outside any project folder). The "who
+  asked" line ends in pid 1's real program name (`launchd`, `systemd`, …), falling back to `launchd` or `init` only
+  when it cannot be read (T-1); every other name in the line is unchanged.
+- **The CLI checks that each reply from the broker answers its own request** (X03 PR-3): the CLI now talks to
+  the broker through `credmgr-ipc`'s client (`round_trip`). Each request carries an id that counts up from 1 in
+  each process, and a reply carrying another request's id is refused (`response id … does not match request id`);
+  the broker's `"?"` answer to a line it could not read is still accepted. `credmgr restore` asks the same client
+  whether a broker is serving the vault it would replace.
+- **The MCP server checks that each reply from the broker answers its own request** (X03 PR-4): `credmgr mcp`
+  talks to the broker through the same `credmgr-ipc` client as the CLI, with the same counting request ids and the
+  same refusal of a reply carrying another request's id. The agent-token check (`CREDMGR_AGENT_TOKEN` must hold a
+  `cma_` token) is unchanged.
+- **The desktop app talks to the broker through the shared client** (X03 PR-5): the shell sends its requests
+  through `credmgr-ipc` with its 30-second read timeout and request-id check unchanged, and has no socket code of its
+  own. A request that times out now says the broker may still have done what was asked. The unused `interprocess`
+  dependency is gone from the broker (and with it `recvmsg`, `widestring` and `doctest-file` from the lock), and a
+  test fails if any crate other than `credmgr-ipc`, or the desktop shell, names socket or peer-credential code.
+- **The broker's start-up, listener and clients follow X03 PR-6's rules** (ADR-182, `docs/36_IPC_CRATE.md §7.7`):
+  - `credmgrd` takes the new file `<vault>/run/broker.lock` before rotation recovery and holds it while it runs. A
+    second `credmgrd` for the same vault waits up to 2 s, then exits `another_broker_serving` ("another credmgrd is
+    already serving this vault — stop it first") without touching the vault, whichever of the two started first.
+    This holds for a vault that does not exist yet too: before, the second broker could instead exit `run_dir` ("could
+    not create the vault's run folder") when both created the vault folder at the same moment.
+  - `credmgrd` refuses to start (exit reason `run_dir_unsafe`) when the vault folder belongs to another account or
+    is writable by group or others, when `run/` is a symbolic link, not a folder or another account's, or when a
+    symbolic link sits at `run/broker.lock`. The message names the reason, not the path, and says to make both folders
+    yours and `chmod 700`. A missing `run/` is created `0700`; a looser one is set to `0700`.
+  - A socket path longer than the system allows (103 bytes on macOS) is refused with a message suggesting a shorter
+    vault folder (`CREDMGR_VAULT_DIR`), before the broker binds or a client connects.
+  - The socket is created owner-only (`0600`) from the start. A dead socket, a file or a link at its path is replaced;
+    a folder there refuses.
+  - `credmgr restore` also counts a broker that holds the lock but is not listening yet (or is in rotation recovery)
+    as serving the vault.
+  - The broker closes a connection that has not sent a whole request line within 10 minutes of the broker starting to
+    wait for it, however slowly bytes trickle in; it is not timed while it works on a request (a Touch ID prompt). A
+    reply not written within 60 s is dropped, wiped, and the connection closed (the operation itself has run and is
+    audited). At most 128 connections are served at once; more wait their turn instead of failing. Running out of file
+    descriptors or memory while accepting no longer ends the broker: it waits 100 ms and tries again.
+  - The CLI, the MCP server and the desktop app give the broker 30 s to take a request, refuse a reply larger than
+    256 MiB ("credmgrd sent a reply larger than 256 MiB"), and, before sending anything, check that the program
+    answering on the socket runs as you from a `credmgrd` they trust: the one beside them, the app bundle's on macOS,
+    and for the desktop app the one its login agent starts. Otherwise: "the program answering on the broker socket is
+    not a credmgrd this credmgr trusts; nothing was sent. If you have just upgraded, restart the broker." A debug build
+    also trusts the path in `CREDMGR_BROKER_PATH`; a release build ignores it.
+- **On Windows the workspace now compiles and refuses, instead of failing to compile** (X03 PR-7, X05; ADR-182,
+  `docs/36_IPC_CRATE.md §7.8`, `docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`). Windows is not supported before 2.1,
+  and nothing here makes it run: `credmgrd` and `credmgr` (`credmgr mcp` included) refuse to start on Windows as their
+  very first step ("credmgrd does not run on Windows before CredMgr 2.1 (…)", exit status 78). Behind that guard,
+  owner-only folders and files, directory fsync and the vault's rotation lock in the storage and broker crates, and
+  the CLI's owner-only files (agent config backups, `credmgr export`, the `credmgr edit` scratch folder) refuse at run
+  time on Windows instead of being compile errors; a move across volumes is recognised by Windows' own error code; a
+  key page that cannot be locked in memory is counted, as a refused `mlock` already is. Every other non-Unix target
+  still fails to compile. `credmgr-ipc`'s Windows side refuses every transport call, and a test fails if one of its
+  arms ever answers success (FC-3) or if either binary loses its start-up guard (FC-2). A new self-hosted CI job runs
+  `cargo check` for Windows (`x86_64-pc-windows-msvc`) and Linux arm64 (`aarch64-unknown-linux-gnu`); it is reported,
+  not required. The Windows check stays red until the keystore's machine-lock file and the CLI's clipboard clearer
+  gain their Windows arms (X14). macOS and Linux behaviour is unchanged.
+- **The Create grant dialog says what is still missing** (a reason of at least 8 characters, two different nodes, or
+  something ticked) instead of only dimming its button.
+- **Help no longer says the read-only notes tool for agents is "not registered".** `credmgr_notes_read` exists; a tool
+  that writes notes does not and will not (ADR-072, ADR-174).
+
+### Security
+- **A process of your own account can no longer pose as the broker unnoticed, unless it is a trusted `credmgrd`**
+  (X03 PR-6, IPC-9a): before this, anything that bound `run/broker.sock` while no broker ran received the next
+  request, passphrases included. A replaced `credmgrd` executable is still trusted until signature checks land
+  (IPC-9). On macOS this relies on the listener's pid being reported on the client's end, which is not yet measured
+  there.
+- **Two brokers can no longer serve one vault, and the socket folder can no longer be swapped through a symbolic link or
+  a folder another account can write** (X03 PR-6, P-1…P-3, `BrokerLock`).
+- **A release build of the broker no longer contains the hook that lets a test substitute a fake Touch ID helper**
+  (`set_presence_helper_for_test` is now behind the `test-utils` feature, like every other test hook).
+- **A build for a platform without Unix file permissions, directory fsync, exclusive vault locking or memory page
+  locking now fails to compile** instead of silently skipping those protections (store, keystore, broker, CLI).
+  macOS and Linux are unchanged. On Windows these became run-time refusals behind a start-up guard (X05; see
+  Changed), except in the keystore's machine-lock file, which still fails to compile there.
+
+### Fixed
+- **The Mac App Store edition's software keystore now keeps its counters inside the app-group container**, beside the
+  rest of the state folder. It used to resolve the state folder by its own copy of the rule, which had no App Store
+  branch, so that edition's keystore default pointed outside the container.
+- **The language-model knowledge base no longer says the broker socket is in the state folder.** It is
+  `<vault>/run/broker.sock`; `docs/LLM_KB.md` is regenerated and a test holds the line to the shared constants.
+
+### Internal
+- **New crate `credmgr-paths` (register X04): one implementation of the folder rules.** The default vault, state and log
+  folders, the Mac App Store flavour and a `StatePaths` type that names every file and folder in the state folder move
+  out of `credmgr-store` (still re-exported as `credmgr_store::paths`); the keystore copy and the test that tied it to the
+  store are deleted. A vault id is checked as 32 lower-case hex digits before it is joined into a path. No existing path
+  changes. The desktop shell's two copies move in a later change (step P-2).
+- The gate runner moved to `v2/scripts/gates.sh` and gained the checks no gate ran before (help coverage, the tools,
+  docgen and migrator tests, V1's tests and guard, the presence journey) plus a `release` group; with
+  `CREDMGR_STRICT_SKIPS=1` a test that needs a missing tool fails instead of passing. `corpus_check` has a fourth check,
+  `counts`. The self-hosted workflow runs once per commit. The unused licence module drops the Solo tier (ADR-174).
+- The Mac App Store flavour compiles again (`login_agent.rs`, a reference to a retained object) and the gate runner
+  checks it (`BRIDGE_MAS`). The release verifier refuses an app bundle, of either edition, that lacks any of the three
+  font licence texts or carries an empty one; the self-test proves both refusals.
+- A second correction pass over the specifications: stale operation, tool, command and test counts replaced by checked
+  count blocks or pointers; audit retention stated as decided (none in 2.x, ADR-174 item 13); the size of a private
+  vault no longer quoted; the Windows and Linux text aligned with ADR-176 and ADR-177; `PUBLISHING.md` names the
+  workflow that exists.
+- A third correction pass: the "813 tests" paragraphs, the 53-, 54- and 55-operation and 24-command figures, the
+  12-month audit retention, the per-binary test counts, the "zero runs" claim about `build.yml`, the "inert passphrase"
+  note in the shell README and `PUBLISHING.md` step 5(b) now say what the code and the recorded runs say, or point to the
+  register's counts block and `BUILD_LOG.md`; doc 09 §6 states that content search is built (ADR-132) and marks what
+  §1 and §13 to §15 were not verified against.
+- **An ADR index.** `v2/docs/14a_ADR_INDEX.md` lists every ADR with its title, status, date and what supersedes it, generated
+  from `14_DECISIONS.md` by `tools/gen_adr_index.py`; `corpus_check` has a fifth check, `adr_index`, that fails when the
+  index is stale.
+
+### Fixed
+- `doctor::is_otpauth_uri` could panic on a value with a multi-byte character at byte 10; `totp::parse_gate_recovery_code`
+  could panic on a non-ASCII code of the right length (found by the T01 harnesses). Both now answer "no" / `InvalidGateRecoveryCode`.
+- **An agent was told the vault was locked when it was not.** When a value waited for the operator's approval on an
+  unlocked vault, the `approval_pending` message still said "The vault is locked", so agents asked the operator to
+  unlock. The message now names the vault's real state, and on an unlocked vault tells the agent not to ask for an
+  unlock (L1).
+- **A long node id broke its node.** `node.create` took ids up to 64 characters, but an entry's envelope holds at most
+  16 bytes of node id, so the first entry written to such a node failed with "failed to seal the entry". New ids are now
+  capped at 16 characters; existing ids are untouched (S29).
+- **`maintenance.verify` answered agents.** Its help and the MCP already treated it as human-only, but the broker
+  served it to any caller holding `list`. It now refuses agent callers like `doctor` and `backup` do (S10, ADR-054
+  amended).
+- **"Save and add another" could put the next entry's text in the wrong box.** After it saves, the dialog returns the
+  keyboard to the entry name 30 ms later; if you (or a fast paste) had already started typing in another box, that late
+  move pulled the keyboard back and the next text landed in the name. The move is now skipped when a text box already
+  has the keyboard. The same guard is on the two other delayed focus moves, the first control of the second-factor,
+  recovery-code and machine-lock dialogs and the first item of a field's menu (register rows T25, T26).
+- **Typing could land in the wrong field of a dialog that had just opened.** A dialog moves the keyboard to its first
+  field a moment after it opens; if you had already clicked or tabbed to another field, that late move pulled the
+  keyboard back, so the next keys went to the first field (seen in Restore: the folder path appended to the archive
+  path). The move is now skipped when the keyboard is already inside the dialog.
+- **Audit records could be lost and the audit trail could stop verifying for good** (found in the rc.3 built-app press,
+  2026-11-27, ADR-175). The broker serves every connection on its own thread and an audit append read, rewrote and re-signed
+  the month's log with no lock, so two at once chained to the same line: one record was overwritten and the signed tip named
+  a line the log no longer held, so Settings › Audit report said "did not verify" from then on. Appends are now serialised
+  (`credmgr_store::audit::append`; test `concurrent_appends_keep_every_record_and_a_verifying_tip`, 8 threads × 25 appends).
+- **The audit trail was mostly status polls labelled `Agent`.** The app's approval notifier (ADR-173) and the Lock screen
+  (ADR-090) ask `vault.status` without a token every few seconds; on a fresh vault that was 278 of 426 records. An answered
+  token-less `vault.status` / `vault.approval_get` is no longer recorded; a refusal and anything asked with a token still is
+  (test `passive_status_audit.rs`).
+
+### Not in this release (2.9.0)
+- **Signing and notarisation.** This build is unsigned and only ad-hoc sealed; macOS asks you to allow it the first
+  time (`RELEASE.md`). A signed, notarised build, the in-app updater, the Keychain rollback counter and the Secure
+  Enclave machine-lock key wait on the Apple Developer ID.
+- **Agent tokens that survive a restart.** Until vault format 3 (register row X17), restarting the broker revokes agent
+  tokens; connect the project again after a restart. The `vault.folderScope` and `vault.loginBinding` settings come with it.
+- **Use without reveal (`credmgr run`), import from other password managers.** Planned next (ADR-177);
+  `credmgr run --agent` waits on them.
+- **Known limits of the new login binding (X08):** a double Ctrl-C in `credmgr session`, input typed ahead before
+  `credmgr session` starts its command, and approving a program from a project login (B-6) are not handled yet.
+- **Screen-lock locking off macOS.** Linux and Windows observers are not built; there the idle timer and the
+  slept-through check still lock. The app does not yet show the session-lock state.
+- **Windows and Linux versions, the Mac App Store edition** (built behind a feature, not submitted), and the macOS and
+  Windows legs of the cross-OS journey test.
+
+## [2.8.0] — 2026-11-27 (was `2.0.0-rc.3`; local unsigned build, never published)
 
 ### Three operator decisions on what agents see and where a login works (`ADR-174`, 2026-11-20)
 
@@ -76,7 +434,7 @@ The table is newest first (the version sections below run oldest first, with `[U
 
 ---
 
-## [2.0.0-rc.2] — 2026-11-20 (local unsigned build; not published)
+## [2.7.0] — 2026-11-20 (was `2.0.0-rc.2`, covering the batches `2.1.0` to `2.7.0` of the timeline; local unsigned build, never published)
 
 (This section was `2.0.0-rc.1` until 2026-11-20 and `2.0.0-beta.2` until 2026-11-07; neither number was ever published. Final pre-stable security fixes: ADR-148. Scope: ADR-147.)
 

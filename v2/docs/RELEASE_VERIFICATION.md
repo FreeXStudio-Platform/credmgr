@@ -52,7 +52,7 @@ handler sends, in order, after which the screen **re-reads what the change touch
 write): `—` means the control sends nothing. A command whose op is in parentheses is the shell's own and never
 reaches the broker. *Expected result* is what must be seen.
 
-**Size.** 428 control rows in 32 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
+**Size.** 430 control rows in 32 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
 §4 and §5 the gestures and system behaviours.
 
 ## 2. Screens and controls
@@ -119,7 +119,7 @@ No vault exists yet: passphrase, recovery code, optional second factor, first pr
 | field “project name 1 … 3” (first projects, optional)<br><sub>when `frIs4`</sub><br><sub>each row of `frNames`</sub> | change → `n.onChange` | — | Holds a first-project name (up to three). Nothing is sent until Finish. | pressed 2026-11-20 (rc.2 8a789b9, test vault): **pass** — "acme", "beta" held; both created, listed with Global and orphaned. |
 | button “Back”<br><sub>when `frCanBack`</sub> | click → `frBack` | — | From the recovery-code step back to the passphrase step; the passphrase is forgotten. Nothing is sent. | pressed 2026-11-20 (rc.2 8a789b9, test vault): **pass** — Back from the recovery-code step returns to the passphrase step with both fields cleared; a new recovery code was issued on the second pass. |
 | button “Enrol later”<br><sub>when `frSkipShow`</sub> | click → `frSkip` | — | Skips the second factor ("Enrol later") and goes to naming the first projects. A setup that was staged was never confirmed, so it gates nothing; the vault stays without a second factor. Nothing is sent. | **n/a** — Enrol later not pressed (enrolled instead) |
-| primary button (reads Create vault · Continue · Confirm · Finish by step)<br><sub>when `isFirstRun`</sub> | click → `frNext` | `vault_init_begin` → `vault.init_begin`<br>`vault_init_confirm` → `vault.init_confirm`<br>`vault_unlock` → `vault.unlock`<br>`vault_gate_enroll_begin` → `vault.gate_enroll_begin`<br>`vault_gate_enroll_confirm` → `vault.gate_enroll_confirm`<br>`node_create` → `node.create` | Step 1 sends the passphrase (the recovery code is shown once). Step 2 confirms the retyped code and writes the vault, then unlocks. Step 3 stages a second factor (QR + secret), then confirms a code and shows ten recovery codes. Step 4 creates the named projects and opens the app. | pressed 2026-11-20 (rc.2 8a789b9, test vault): **pass** — Create vault, Continue, Confirm code, Open the vault all pressed; app opens on the tree with Global, acme, beta, orphaned. |
+| primary button (reads Create vault · Continue · Confirm · Finish by step)<br><sub>when `isFirstRun`</sub> | click → `frNext` | `vault_init_begin` → `vault.init_begin`<br>`vault_init_confirm` → `vault.init_confirm`<br>`vault_unlock` → `vault.unlock`<br>`vault_gate_enroll_begin` → `vault.gate_enroll_begin`<br>`vault_gate_enroll_confirm` → `vault.gate_enroll_confirm`<br>`node_create` → `node.create` | Step 1 sends the passphrase (the recovery code is shown once). Step 2 confirms the retyped code and writes the vault, then unlocks; while it writes, the button reads “Working…” and is off, “Skip for now” is off, and a progress status (“Creating your vault…”) is shown. Step 3 stages a second factor (QR + secret), then confirms a code and shows ten recovery codes. Step 4 creates the named projects and opens the app. | pressed 2026-11-20 (rc.2 8a789b9, test vault): **pass** — Create vault, Continue, Confirm code, Open the vault all pressed; app opens on the tree with Global, acme, beta, orphaned. The progress status on step 2 was added 2026-11-27 and has **not** been pressed, in the real app or with VoiceOver. |
 
 ### Header — `S1-header`
 
@@ -217,6 +217,8 @@ The selected node (entries, note), an entry's detail with its fields, and the Or
 | button “Unlock node”<br><sub>when `entryLockedShow`</sub> | click → `lockedUnlock` | `vault_node_unlock` → `vault.node_unlock` | Unlocks this node (the login is unaffected). Notice "Node unlocked."; its entries become readable. | **n/a** — not pressed in this pass |
 | field “find in this node”<br><sub>when `nodeFindShow`</sub> | change → `onNodeFind` | `entry_search` → `entry.search` | Searches the names and other names on this node, a short pause after typing; an empty box sends nothing. Matches are listed below the box, or “No name or other name on this node contains that.” No value is searched or shown. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | button: a find result row<br><sub>when `nodeFindRowsShow` · each row of `nodeFindRows`</sub> | click → `h.open` | `entry_get` → `entry.get` | Closes the find box and opens that entry's detail, as an entry row in the node's list does. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
+| select “filter by tag”<br><sub>when `tagFilterShow`</sub> | change → `onTagFilter` | — | Shows only the entries on this node that carry exactly the chosen tag (“all tags” shows them all), with a line “Showing N of M entries tagged …”. It filters the list already loaded: nothing is sent and no value is read. Find-in-this-node results are narrowed by the same tag. | **not pressed** — new 2026-11-27 (register row R03); automated: `tests/e2e/map1-tag-filter.spec.ts`, `tests/unit/map1-batch.test.ts` |
+| button “clear”<br><sub>when `tagFilterShow` · `tagFilterOn`</sub> | click → `clearTagFilter` | — | Clears the tag filter; the whole list shows again. Nothing is sent. | **not pressed** — new 2026-11-27 (register row R03); automated: `tests/e2e/map1-tag-filter.spec.ts` |
 | button “Undo”<br><sub>when `removedBarShow`</sub> | click → `removedUndo` | `entry_restore` → `entry.restore` | Restores the entry removed a moment ago, as it was, and the bar goes. Undo is disabled while it works. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | button “Restore as a copy”<br><sub>when `removedBarShow` · `removedCopyShow`</sub> | click → `removedCopy` | `entry_restore` (keep both) → `entry.restore` | Restores the removed entry under a free name, next to the entry that took its name. | **not pressed** — new in rc.2 §1 (undo a removal, keep both); not yet pressed in a built app |
 | button “✕” (dismiss)<br><sub>when `removedBarShow`</sub> | click → `removedDismiss` | — | Hides the Undo bar. The entry stays removed and can still be restored for seven days from Settings › Audit. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
@@ -1083,6 +1085,10 @@ Merged without a built app. 2026-11-09: checked in the built rc.1 app through it
 | Rows not pressable here (operator needed) | Touch ID at the sensor, real sleep or screen lock, the macOS notification permission prompt, the App Store build; Settings, Start at login (would write a LaunchAgent for the real vault; covered by the login_agent tests) |
 | Rows still not pressed | the rest of the 285 |
 
+**Second attempt, 2026-11-21 (also not completed).** Same recipe (fresh temp root, vault created and second factor enrolled through the CLI, app started directly; `lsof` showed no file under `~/.credmgr` or `<local checkout>` in either process). The app reached the Lock screen, but every full-screen computer-use call (screenshot, wait, click) was refused with "user interrupt" on five tries spaced 90 s apart, and the background `app_*` tools refuse to type into the passphrase field ("a password field has secure input active"), so the vault could not be unlocked and **no row was pressed**. The counts above are unchanged. A session with working full-screen control is needed to finish.
+
+**Third attempt, 2026-11-21 (also not completed; verify/rc2-press-3).** Same recipe: temp root, vault created with `credmgr init`, second factor enrolled with a scripted RFC 6238 code, `credmgrd` and the app started directly; `lsof` showed no file under `~/.credmgr` or `<local checkout>` in either process (the only match for `.credmgr` was the app's own WebKit store `~/Library/WebKit/com.credmgr.desktop/`). Full-screen control was approved by the operator at the start, but every full-screen call (screenshot, wait, mouse_move) was refused with "user interrupt" on five tries (one at once, then spaced 90 s apart, once after `app_release`). The background `app_screenshot` works and showed the Lock screen; typing the passphrase is refused for the secure field, so the vault could not be unlocked and **no row was pressed**. The counts above are unchanged. The refusal looks tied to the session rather than to the app: it happens within seconds of the operator leaving the Mac, as in both earlier attempts.
+
 **Findings (none is a FAIL, all for the coordinator to judge).**
 
 1. *Create vault takes about 40 s with "Working…" and no progress.* First-run step 2, after the right retype and Enter: the button reads "Working…" for roughly 40 s on this Mac before step 3 appears. Not a hang (the vault files were written), but a user cannot tell.
@@ -1090,3 +1096,53 @@ Merged without a built app. 2026-11-09: checked in the built rc.1 app through it
 3. *Typing into password fields.* The accessibility-based `app_type` tool refuses secure fields; this is a tool limit, not an app defect.
 
 **To finish the press** a fresh session should start from this section's environment recipe, then work the remaining screens in the order of §2 (Settings, entries, Move, Tidy up, tags, find, audit report, backup, Restore from the broker-unreachable screen, agent tokens, approvals, switchboard, help, about).
+
+**Operator decision, 2026-11-24.** After three attempts in which macOS withdrew full-screen control within seconds of
+approval, the operator accepted the automated coverage for `2.0.0-rc.2`: 90 real-broker journeys, 840 e2e specs, 277 shell
+tests, the endpoint matrix (all 111 ops over the real socket) and the 2026-11-20 wiring and isolation audit. The 22 rows
+pressed by hand stand. The rows still marked "not pressed" are to be pressed by a person on the signed 2.0.0 build, before
+it is published.
+
+## 18. rc.3 built-app press, 2026-11-27 (source `80108c0`, unsigned local build)
+
+**Environment.** `/Applications/CredMgr.app` 2.0.0-rc.3 (About shows build `80108c0`), unsigned. A throwaway vault under
+`/tmp/cm-press.*` with `CREDMGR_VAULT_DIR`, `CREDMGR_STATE_DIR` and `CREDMGR_LOG_DIR` pointed into it; the operator typed the
+throwaway passphrase once at the Lock screen and every other control was pressed by the agent (full-screen control, operator
+away). Isolation: `lsof -U` showed only the test `credmgrd` on the test socket; no real vault file was opened.
+
+**Pressed, pass.** Create a project (with the Pro options visible); New entry with two fields, live masked preview and type
+detection; open, reveal (re-masks after 30 s), hide; copy, with the clipboard holding the value and **cleared after 30 s**
+(checked with `pbpaste`); tags; set expiry (90 days); aliases, and the global search finding the entry by alias; the global
+search **not** matching a secret value; Add field with Generate (24 chars, 149 bits), Move up, Undo; Rotate with Generate,
+then Undo rotate (the original value came back, checked by reveal); History lists every action; Remove and Undo (tags, alias
+and expiry survive); New note; the node's own find; graph view and its E key; games lobby; Help with search; Settings ›
+Agents (status only; **Connect was not pressed**: it writes to the real Claude Desktop / Cursor configs), Appearance (dark ⇄
+light), Backup › Verify ("OK · 2 nodes checked"), Mode, Nodes, Grants, Maintenance › Tidy up ("Nothing to tidy"), Audit,
+Audit report, Advanced; vault menu › Held for review, About (version, build, Donate tab), Operations › Verify (recorded
+`maintenance.verify allow`); Security › Confirm before showing secrets on: opening an entry then asks, and a wrong passphrase
+is refused with "Wrong passphrase." and the field cleared; Lock vault.
+
+**Refused as designed (pass).** Move to project without Touch ID: "Needs Touch ID … Nothing was changed. (entry.move)", and
+the denial is in the audit trail (`entry.move deny presence_required`).
+
+**Found and fixed (ADR-175, this branch).**
+- **FAIL → fixed: Audit report "hash chain did not verify", every time.** Cause: concurrent audit appends with no lock; one
+  record was overwritten and the signed tip named the lost line (tip `line_count` 111, `last_hash` matching no line; log 397
+  lines, chain intact). Fixed by serialising `audit::append`.
+- **FAIL → fixed: the trail was 65% `Agent vault.status`** (278 of 426), the app's own approval notifier and Lock screen
+  polling without a token. Answered token-less polls are no longer recorded.
+
+**Open, not fixed here.**
+- **Needs Verification: Create grant gave no visible answer** when pressed (no `grant.create` reached the broker). The
+  real-broker test `tests/real/presence.spec.ts` covers this path (fills the reason, clicks, sees the presence alert) and
+  passes, so the likely cause is the synthetic keystrokes not registering as input; to re-check by hand on the signed build.
+  *2026-11-27 follow-up (code reading, not a re-press):* every path that sends `grant.create` gives feedback; the
+  likely cause is that the button was dimmed (reason shorter than 8 characters, same node twice, or nothing ticked)
+  and the dialog did not say why. It now shows a caption naming what is missing. Still to be re-checked by hand.
+- **Gap: no tag filter in the app.** Tags are set and shown, but nothing in the app sends `entry.search`/`entry.list` with a
+  `tag` (ADR-167 allows it per node); only the CLI's `list --tag` filters.
+- **Gap: ⌘, does not open Settings.**
+- **Note: the lock-screen unlock is recorded with actor `Agent`** (a token-less caller resolves to the Agent origin). Not
+  changed: it is the origin the access rules use; the label is to be revisited with the audit-actor wording.
+- Backup with a passphrase, restore, root-key rotation, Touch ID setup, agent Connect, Import .env and the second factor
+  were not pressed (each needs a typed secret, Touch ID or a real config file); they stay with the person on the signed build.

@@ -98,17 +98,17 @@ which is the one thing a security tool must never do to its own users. Versionin
 
 A minimal stamp, since 2026-09-24 — less than §1.3 designs, and more than nothing:
 
-- `v2/Cargo.toml` sets `version = "2.0.0-alpha.6"` (and `license = "MIT"`) at the workspace
+- `v2/Cargo.toml` sets `version = "2.9.1"` (and `license-file = "LICENSE"`, source-available, ADR-096) at the workspace
   level, and every crate inherits it with `version.workspace = true`. Until 2026-09-24 it was
   `0.0.0`.
 - `credmgr --version` (also `-V`, `version`) and `credmgrd --version` (also `-V`) each print their
-  own line — `credmgr 2.0.0-alpha.6 (commit <12 hex>[, dirty], <arch>-<os>)`, or `(development
+  own line — `credmgr 2.9.1 (commit <12 hex>[, dirty], <arch>-<os>)`, or `(development
   build, no commit stamp, …)` when built outside the release script. The commit and dirty flag are
   compile-time constants read with `option_env!` from `CREDMGR_BUILD_COMMIT`/`CREDMGR_BUILD_DIRTY`,
   which `v2/scripts/release.sh` sets; nothing shells out to git at run time
   (`crates/cli/src/main.rs::version_line`, `crates/brokerd/src/main.rs::version_line`).
 - The MCP server's `serverInfo.version` is `env!("CARGO_PKG_VERSION")` in
-  `crates/mcp/src/server.rs`, so it now reports `2.0.0-alpha.6`.
+  `crates/mcp/src/server.rs`, so it reports `2.9.1`.
 - **Not built:** the `BuildStamp` struct below (no `built_at`, no `vault_fmt`), and the stamp in
   `vault.status`. There is still no build script in the workspace — the only `build.rs` in the
   tree is the stock `tauri-build` shim inside `apps/desktop/src-tauri`, which `Cargo.toml`
@@ -133,7 +133,7 @@ Each build **will** embed a stamp fixed at compile time. The shape:
 
 ```rust
 pub struct BuildStamp {
-    pub version:    &'static str,   // "2.0.0"                    from Cargo.toml
+    pub version:    &'static str,   // "2.9.1"                    from Cargo.toml
     pub commit:     &'static str,   // full 40-char SHA
     pub built_at:   &'static str,   // RFC 3339, from SOURCE_DATE_EPOCH
     pub target:     &'static str,   // e.g. "aarch64-apple-darwin"
@@ -223,8 +223,8 @@ workspace names a signature crate. `04_CRYPTO_AND_KEYS.md §1` is the authority 
 primitives actually are. Any claim that release signing "reuses machinery the vault already has"
 is false — the vault's asymmetric primitive encrypts *to* a node; it cannot sign *as* anyone.
 
-**The constraint that makes adding one real work.** The workspace is pinned to Rust 1.78
-(`rust-toolchain.toml`, `rust-version = "1.78"`), and the comment block at the top of
+**The constraint that makes adding one real work.** The workspace is pinned to Rust 1.94.1
+(`rust-toolchain.toml`) with `rust-version = "1.89"` (ADR-178; both were 1.78 until 2026-11-30), and the comment block at the top of
 `crates/core/Cargo.toml` records why several crypto crates are held below their current majors:
 those majors pull dependencies whose manifests require Cargo's `edition2024` feature, which is
 unavailable below Rust 1.85. A signature crate must resolve inside that pin, or the pin must
@@ -349,7 +349,7 @@ is no longer the scaffold's — `productName` is `CredMgr`, the version `2.0.0-b
 `com.credmgr.desktop`, the icons the KEEP mark — and `Cargo.toml` names its authors "CredMgr
 contributors"; what is still missing is signing: `apps/desktop/src-tauri/src/` holds the bridge
 (`commands.rs`, `error.rs`, `session.rs`, `transport.rs`, `vault_paths.rs`) and the shell's own
-modules (`autolock.rs`, `clipboard.rs`, `shell.rs`), registering a command for every one of the broker's 53 operations in
+modules (`autolock.rs`, `clipboard.rs`, `shell.rs`), registering a command for every one of the broker's operations (111 on 2026-11-30, measured from `crates/brokerd/src/ops.rs`; the register's counts block carries the current figure) in
 `tauri::generate_handler!` (`02_ARCHITECTURE.md §6.1`, `ADR-057`, `ADR-062`). None of that bridge touches updates or signing — it carries
 no updater code and no signature check — so this paragraph's "nothing" verdict about updates still
 holds; it was the *scaffold* characterisation of the shell overall, not the *updates* verdict, that
@@ -363,8 +363,8 @@ the name is protected even though the code is not (`TRADEMARKS.md`). The first t
 `planned` — §2 and §3 are what will deliver them. The third is in force today, because a
 trademark policy needs no code to take effect.
 
-**It does not mean the software is locked down against its owner.** The licence is MIT. You may
-fork it, patch it, and build your own. A self-built binary will simply report `self-built` rather
+**It does not mean the software is locked down against its owner.** The licence is the FreexStudio
+Source-Available Licence 1.0 (ADR-096): you may read and audit the source and build the unmodified current version yourself to check that it matches the official release (`LICENSE` §1); modifying, forking or redistributing it is not permitted. A self-built binary will simply report `self-built` rather
 than pretending to be a release. That is the honest position: **provenance is verified, obedience
 is not enforced.** A vendor claiming a local tool its users cannot modify is describing DRM, and
 DRM in a credential manager would be a way of preventing exactly the inspection that makes it
@@ -380,16 +380,16 @@ reason.
 ### 6.1 What is built
 
 - **The toolchain is pinned for contributors, and for one of two CI legs — not for every leg that
-  runs.** `rust-toolchain.toml` fixes channel `1.78.0` with `rustfmt` and `clippy`,
+  runs.** `rust-toolchain.toml` fixes channel `1.94.1` with `rustfmt` and `clippy`,
   `profile = "minimal"`, and every contributor who does not override it compiles with exactly that
-  version. But `build.yml`'s `core-workspace` matrix is `rust: ['1.78.0', stable]`, and the
+  version. But `build.yml`'s `core-workspace` matrix is `rust: ['1.94.1', stable]`, and the
   `desktop-app` job installs `dtolnay/rust-toolchain@stable` outright; all three jobs install a
   toolchain explicitly, which overrides the pin file regardless of what it says. The `stable` leg
   is deliberate — the pin file's own comment says it exists "to catch forward drift" — but it means
   the pin governs the contributor default and one CI leg, not every CI leg.
 - **The lockfile is committed** and CI builds against it: `build.yml` runs
   `cargo build --workspace --locked` and `cargo test --workspace --locked` across
-  `{macOS, Windows, Linux} × {1.78.0, stable}`.
+  `{macOS, Windows, Linux} × {1.94.1, stable}`.
 - **The release profile is fixed** in `Cargo.toml`: `opt-level = 3`, `lto = true`, `strip = true`.
 
 ### 6.2 What is planned
@@ -580,7 +580,7 @@ avoids a collision.
 | Direction | Document | What flows across |
 |---|---|---|
 | depends on | `16_CROSS_PLATFORM.md §8.3` | the per-platform artefact, signing mechanism and updater that §2.1's release manifest instantiates |
-| depends on | `04_CRYPTO_AND_KEYS.md §1` | the actual primitive set — X25519 and HMAC-SHA256, no signature primitive — which is why §2.3 is new work rather than reuse |
+| depends on | `04_CRYPTO_AND_KEYS.md §1` | the actual primitive set — X25519, HMAC-SHA256 and a verify-only P-256 presence check, no general signature primitive — which is why §2.3 is new work rather than reuse |
 | depends on | `22_ORG_VAULT_SYNC_AND_LICENSING.md §4.4` | the Ed25519 decision for the optional licence certificate (`ADR-074`); the same verifier §2.3 needs, chosen once for both |
 | depends on | `14_DECISIONS.md` | `ADR-035` (the desktop shell is a separate workspace, hence a separate artefact and a second reproducibility story), `ADR-054` (`maintenance.verify`, the vault check §3.4 distinguishes this one from), `ADR-059` (the status vocabulary this document uses) |
 | feeds | `RELEASE_VERIFICATION.md` | the built `CredMgr.app` (§8) is the artefact that checklist is walked against |
@@ -598,10 +598,10 @@ avoids a collision.
 certificate (`ADR-074`) that shares this document's missing primitive. `O-3` in `14_DECISIONS.md` and `K-4` in `PHASE8_AUDIT_REPORT.md` for
 the outstanding certificates.
 
-**Code.** `v2/Cargo.toml` (workspace `version = "2.0.0-alpha.6"`, `license = "MIT"`, release
+**Code.** `v2/Cargo.toml` (workspace `version = "2.9.1"`, `license-file = "LICENSE"`, release
 profile, workspace exclusion); `v2/scripts/release.sh`, `release-lib.sh`, `release-app.sh`, `release-selftest.sh`, `fresh-install-check.sh`, `v2/packaging/homebrew/` and `v2/RELEASE.md` (§8's unsigned path);
 `v2/packaging/com.credmgr.brokerd.plist` (the launchd unit it ships);
-`rust-toolchain.toml` (channel `1.78.0`); `crates/core/Cargo.toml` and `crates/keystore/Cargo.toml`
+`rust-toolchain.toml` (channel `1.94.1`); `crates/core/Cargo.toml` and `crates/keystore/Cargo.toml`
 (the MSRV pinning comments that constrain §2.3); `crates/core/src/envelope.rs` (`VERSION = 1`, the
 one built format version); `crates/mcp/src/server.rs` (`SERVER_VERSION`);
 `crates/cli/src/main.rs` and `crates/brokerd/src/main.rs` (`version_line`, the `--version` stamp

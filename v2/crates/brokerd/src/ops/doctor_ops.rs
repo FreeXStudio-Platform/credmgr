@@ -419,7 +419,7 @@ fn similar_name_findings(
                 break;
             }
             compared += 1;
-            if compared % 4096 == 0 && started.elapsed() > TIME_BUDGET {
+            if compared.is_multiple_of(4096) && started.elapsed() > TIME_BUDGET {
                 report.truncated = true;
                 return;
             }
@@ -473,7 +473,7 @@ fn misfiled_findings(seen: &[Seen], nodes: &HashMap<String, NodeInfo>, report: &
         }
         let hits: Vec<&String> = projects
             .iter()
-            .filter(|(_, keys)| keys.iter().any(|k| *k == first_word))
+            .filter(|(_, keys)| keys.contains(&first_word))
             .map(|(id, _)| *id)
             .collect();
         if let [to] = hits.as_slice() {

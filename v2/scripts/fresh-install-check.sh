@@ -26,6 +26,31 @@
 # sandbox off. Builds nothing and publishes nothing.
 set -uo pipefail
 
+# Step 4 mints a terminal login (`credmgr unlock --export`), which B-6 binds to the session leader, and the leader
+# must be a shell listed in /etc/shells. Under a CI runner the leader is the runner, not a shell, so every mint is
+# refused. A person runs this from Terminal; to stand for that, the check runs as its own session led by a listed
+# shell: `setsid -w` where it exists (Linux), otherwise a fork + setsid + exec in python3 (macOS has no setsid).
+if [ -z "${FRESH_INSTALL_OWN_SESSION:-}" ]; then
+  FI_SH=""
+  for cand in "${BASH:-}" /bin/bash; do
+    [ -n "$cand" ] && [ -x "$cand" ] && grep -qx "$cand" /etc/shells 2>/dev/null && { FI_SH=$cand; break; }
+  done
+  if [ -n "$FI_SH" ] && command -v setsid >/dev/null 2>&1; then
+    FRESH_INSTALL_OWN_SESSION=1 exec setsid -w "$FI_SH" "$0" "$@"
+  elif [ -n "$FI_SH" ] && command -v python3 >/dev/null 2>&1; then
+    FRESH_INSTALL_OWN_SESSION=1 exec python3 -c '
+import os, sys
+pid = os.fork()
+if pid == 0:
+    os.setsid()
+    os.execv(sys.argv[1], sys.argv[1:])
+_, status = os.waitpid(pid, 0)
+code = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+sys.exit(code)
+' "$FI_SH" "$0" "$@"
+  fi
+fi
+
 RL_NAME=fresh-install
 V2="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=release-lib.sh
@@ -141,7 +166,8 @@ print("CODE_SEEN=%s" % ("yes" if code_seen else "no")); print("RC=%d" % rc)
 PY
   )
   expect "credmgr init printed a recovery code and accepted its retyping" 'grep -q "CODE_SEEN=yes" <<<"$INIT_OUT" && grep -q "RC=0" <<<"$INIT_OUT"'
-  OUT=$(echo "$PW" | "${CLEAN[@]}" "$P/bin/credmgr" unlock 2>&1)
+  # Doc 30 §4.4: since 2.0.0 the login is printed only with --export (bound to this terminal).
+  OUT=$(echo "$PW" | "${CLEAN[@]}" "$P/bin/credmgr" unlock --export 2>&1)
   TOKEN=$(echo "$OUT" | sed -n 's/^export CREDMGR_TOKEN=//p')
   expect "credmgr unlock with the init passphrase returns a login" '[ -n "$TOKEN" ]'
   printf 'fresh-install-value' | "${CLEAN[@]}" CREDMGR_TOKEN="$TOKEN" "$P/bin/credmgr" set FRESH_CHECK --node global > /dev/null 2>&1

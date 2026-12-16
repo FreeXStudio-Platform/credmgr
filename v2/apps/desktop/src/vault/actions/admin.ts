@@ -233,6 +233,22 @@ export async function agentApply(client: string, action: "connect" | "disconnect
   if (!inShell()) throw new Error("writing needs the CredMgr app");
   return live.agentApply(client, action, token);
 }
+/** 30 A-8: what connecting one project would change, drawn before any token exists.  Issues and writes nothing. */
+export async function agentProjectPlan(client: string, node: string, folder?: string) {
+  return inShell() ? live.agentProjectPlan(client, node, folder) : null;
+}
+/** 30 A-6, A-8: issue the project's agent token (Touch ID), write its token file in the shell, then the entry.  From the dialog's button only. */
+export async function agentProjectConnect(
+  client: string,
+  node: string,
+  folder: string | undefined,
+  capabilities: live.AgentTokenCapability[],
+  expires: number | undefined,
+  token: string,
+) {
+  if (!inShell()) throw new Error("connecting a project needs the CredMgr app");
+  return live.agentProjectConnect(client, node, folder, capabilities, expires, token);
+}
 /** The Vault Protocol prompt, or the text of CREDMGR.md, for a node: names and structure only. */
 export async function agentPrompt(node: string, reachable: string[], level: live.SecurityLevel, format: "prompt" | "md") {
   return inShell() ? live.agentPrompt(node, reachable, level, format) : null;

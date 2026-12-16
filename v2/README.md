@@ -4,7 +4,7 @@
 
 **A local, offline, node-scoped credential vault for macOS, built to close the gap between giving an AI agent your credentials and keeping them secure: an agent is scoped to one project and a sensitive value is released only when you approve it.**
 
-> **Status (2026-11-08): `2.0.0-beta.1` was published on 2026-11-01 (a GitHub pre-release, unsigned); this tree is `2.0.0-rc.1`, unreleased** (`CHANGELOG.md`; beta.1 predates Touch ID, agent wiring, restore and node gates; the earlier `2.0.0-alpha.6` package was never published and held the CLI and
+> **Status (2026-12-15): `2.9.1` is the current release (a GitHub pre-release, unsigned): `2.9.0`, which numbers every feature batch since `2.0.0-beta.1` (2026-11-01; ADR-189, ADR-190), plus a dependency patch to the desktop app** (`CHANGELOG.md`; beta.1 predates Touch ID, agent wiring, restore and node gates; the earlier `2.0.0-alpha.6` package was never published and held the CLI and
 > broker only). Create a vault (`credmgr init`), unlock it, store and read secrets, split them into
 > projects that AI agents are automatically scoped to, turn on two-factor, and recover from a
 > lost authenticator — all through the real `credmgrd` daemon, with every change durable across a
@@ -72,7 +72,7 @@ and which it does not.
 - **Touch ID is optional, macOS-only and needs setting up (ADR-098):** with no presence key enrolled,
   presence-gated operations are still refused (K-1, below). Your passphrase is always the key; Touch ID unlock is an
   extra door that works on this Mac only. No Windows Hello, TPM or Linux keystore tier exists.
-- **No machine lock (ADR-144) and no duress code (ADR-145); the `llm.*` broker operations were dropped (ADR-146).** The coding-assistant wiring is built: `credmgr prompt`, `credmgr agent`, `credmgr mcp --print-config` and Settings → Agents (ADR-141 to ADR-143).
+- **The machine lock is built for the macOS file tier (ADR-165; the Secure-Enclave-sealed device key is not) and there is no duress code (ADR-145); the `llm.*` broker operations were dropped (ADR-146).** The coding-assistant wiring is built: `credmgr prompt`, `credmgr agent`, `credmgr mcp --print-config` and Settings → Agents (ADR-141 to ADR-143).
 - **macOS on Apple Silicon only.** No Windows or Linux build; both move to `2.1`, not `2.0.0` (`ADR-147`).
 - **No way back to an alpha:** a vault beta.1 has written to cannot be opened by an alpha build, and there is no
   downgrade. There is no migration from the V1 vault.
@@ -89,12 +89,12 @@ cd v2
 scripts/release.sh --dev                 # builds credmgr, credmgrd and the credmgr-presence Touch ID helper into dist/ (unsigned)
 dist/credmgr-*/bin/credmgrd &            # the broker; or install the launchd unit
 dist/credmgr-*/bin/credmgr init          # passphrase, then retype the printed recovery code
-eval "$(dist/credmgr-*/bin/credmgr unlock <<< 'your passphrase')"
+eval "$(dist/credmgr-*/bin/credmgr unlock --export <<< 'your passphrase')"   # a login for this terminal only
 dist/credmgr-*/bin/credmgr set API_KEY --node global <<< 'the-value'
 dist/credmgr-*/bin/credmgr get API_KEY --node global
 ```
 
-Needs Rust 1.78+ (`rust-toolchain.toml`) and the Xcode command-line tools (`swiftc`, for the Touch ID helper). Tests: `cargo test --workspace` (the Argon2id-backed suites take minutes, by design), plus `cargo test` inside
+Needs Rust 1.89+ (the minimum; `rust-toolchain.toml` pins 1.94.1) and the Xcode command-line tools (`swiftc`, for the Touch ID helper). Tests: `cargo test --workspace` (the Argon2id-backed suites take minutes, by design), plus `cargo test` inside
 `apps/desktop/src-tauri` for the desktop shell and bridge, which
 is its own workspace (ADR-035), and the front-end gates in `apps/desktop` (`npm test`; `npm run test:e2e`, `test:csp`, `test:design`, `test:real`). Counts change with every pull request; the dated counts are in `BUILD_LOG.md`.
 
@@ -168,8 +168,7 @@ Each is recorded with its bound, owner and resolution path in
   written to compile on Linux, but the workflow that tests it there (`build.yml`) is manual-dispatch only: it ran the
   workspace on Ubuntu 22.04 once, on the beta.1 tree (pull request #41), and has not run on this tree; Windows cannot compile the broker yet (Unix-socket transport only; the named pipe is planned for `2.1` (`ADR-147`),
   `docs/16_CROSS_PLATFORM.md` §5.3).
-- **Not built:** the machine lock (a device-sealed passphrase wrap; its smallest safe version, and why it waits for a
-  recovery-code unlock, is `ADR-144`; planned for `2.1`, `ADR-147`). **Dropped, not planned:** the duress code (`ADR-145`) and the `llm.*` broker
+- **Built:** the machine lock for the macOS file tier (a device-sealed passphrase wrap, `ADR-165`, the smallest safe version of `ADR-144`). **Not built:** its Secure-Enclave-sealed device key (`2.1`, `ADR-147`). **Dropped, not planned:** the duress code (`ADR-145`) and the `llm.*` broker
   operations (`ADR-146`; the coding-assistant wiring is built in the CLI and the app instead, `docs/17_AIRLOCK_AND_LLM.md`).
 - **Agents:** per-node security levels (Open, Guarded by default, Strict, stored as `sealed`), `credmgr mcp --print-config`, Settings → Agents,
   `credmgr prompt` and `credmgr agent init` (`CREDMGR.md`) are built (`ADR-140`…`ADR-143`). A Guarded node makes an agent
@@ -196,11 +195,12 @@ typed bridge client is `apps/desktop/src/lib/bridge.ts`.
 **Rust + Tauri 2, designed to be cross-platform; only macOS on Apple Silicon is built and tested**
 (`docs/16_CROSS_PLATFORM.md` — this supersedes the original
 Pass-1/Pass-2 plan of a Node.js broker with a Svelte + Swift/WKWebView shell; that plan was
-macOS-only and was replaced before any of it was built). Six crates —
+macOS-only and was replaced before any of it was built). Seven crates —
 `credmgr-core` (pure, I/O-free crypto: X25519 + HKDF-SHA-512 + ChaCha20-Poly1305, envelope
 sealing), `credmgr-keystore` (platform keystore trait), `credmgr-store` (manifests, registry,
 audit log, backup/rebuild), `credmgr-brokerd` (the daemon — every op, every access decision),
-`credmgr-cli`, `credmgr-mcp`. One local daemon (`credmgrd`), reached over a Unix domain socket
+`credmgr-paths` (the one implementation of the folder rules), `credmgr-cli`, `credmgr-mcp`, `credmgr-ipc`
+(the local transport: endpoint, framing, listener, peer identity; ADR-182). One local daemon (`credmgrd`), reached over a Unix domain socket
 (a Windows named pipe is planned, not built) — newline-delimited JSON, never HTTP. No network
 listener, no outbound network connection, ever (`docs/17_AIRLOCK_AND_LLM.md` A-1/A-2). The desktop app
 (`apps/desktop/`) is Tauri 2 hosting the KEEP design, precompiled to React at build time (ADR-075) —

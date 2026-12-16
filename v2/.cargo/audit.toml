@@ -2,6 +2,10 @@
 [advisories]
 ignore = [
     # crypto-bigint 0.5.5 timing on secret integers; pulled by p256, used only to VERIFY signatures over public
-    # values (ADR-098). The fix needs a Rust 1.85+ dependency generation (workspace MSRV is 1.78, ADR-036).
+    # values (ADR-098). The fix ships only with the p256 0.14 generation (new transitive crates and an RNG API
+    # change); the compiler is no longer the blocker (ADR-178: floor 1.89, pin 1.94.1).
     "RUSTSEC-2026-0387",
+    # curve25519-dalek 4.1.3 AVX-512 backend (published 2026-11-29); unreachable on our stable build with no backend or
+    # target-cpu cfg. Owner chose a documented ignore 2026-11-30; remove in the Rust 1.89 toolchain PR (X01).
+    "RUSTSEC-2026-0620",
 ]

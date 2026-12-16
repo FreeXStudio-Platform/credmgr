@@ -18,6 +18,7 @@
 
 import { errorCode, isSessionEnded, write } from "../../vault/index";
 import { fieldName } from "./inspector.js";
+import { focusUnlessReached } from "./focus.js";
 
 /** True only in a development or test build, which may run on the in-memory example vault with no broker (see settings.js DEMO_BUILD). Folds to `false` in a release build. */
 const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
@@ -39,7 +40,7 @@ export const fieldsMethods = {
   toggleFieldMenu(key){
     const opening = this.state.fieldMenu !== key;
     this.setState({ fieldMenu: opening ? key : null });
-    if(opening) setTimeout(() => { const el = document.querySelector('.cm-fieldmenu button:not([disabled])'); if(el){ el.focus(); el.setAttribute('data-focus-settled', 'true'); } }, 30); // the attribute says the move has landed (specs wait for it)
+    if(opening) setTimeout(() => focusUnlessReached(document.querySelector('.cm-fieldmenu button:not([disabled])')), 30); // the attribute says the move has landed (specs wait for it); T26: not over a text control the user already reached
   },
 
   /** A field moves one place.  The ids stay, so nothing held is dropped: only the order changes. */

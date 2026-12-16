@@ -372,6 +372,13 @@ backend session.
 > build it. No GitHub issue exists yet; until it does, the mitigation is the README line "Keep `CREDMGR_TOKEN`
 > out of any shell an AI agent runs in".
 
+> **Update 2026-12-04 (ADR-184, design 30 part (b), X08).** The resolution gains the binding: a login is bound to the
+> process that asked for it, so an exported login no longer works from an agent's process at all. `credmgr unlock`
+> prints no login since 2.0.0; `credmgr unlock --export` prints one bound to that terminal session, refused from
+> outside its session tree and, through a program other than a shell or `credmgr` (an agent started there), until the
+> owner gives Touch ID. ADR-174 item 4's folder rule is kept and checked after the binding (B-7); its four tests in
+> `adr174_k6.rs` are unchanged, and `isolation.rs` I-37d and I-39a/c/d/e prove it holds for every binding kind.
+
 ### K-7 · Some bookkeeping is still memory-only ▸ **closed in part by ADR-069, ADR-079, ADR-088 and ADR-089; a smaller remainder stands** · *added 2026-09-24, updated 2026-10-31*
 
 *The three bullets that follow are the finding as written on 2026-09-24. The current state is the
@@ -704,6 +711,10 @@ backend session.
 - **What:** `vault.unlock {method: "device"}` is refused before any prompt to an agent token and to a token-less call from inside a registered project folder. The broker cannot tell a person's terminal from an agent that left its project folder before running `credmgr unlock --touch-id`: both are the same binary, the same uid and the same socket. The Touch ID dialog names the requesting process, its ancestors up to `launchd` and its folder, but those names come from the process table, which the requester controls (a program can copy itself to a file named `zsh`, `cd` to the home folder, or double-fork).
 - **Bound:** a person still has to touch the sensor for that request; five dismissed or timed-out prompts in a row pause unlocking (the same back-off as a wrong passphrase); the passphrase unlock is unchanged; `SECURITY.md` tells the user to cancel any request they did not start.
 - **Owner:** backend session, and the user at the dialog. **Resolution:** none planned beyond the dialog for `2.0.0`; a trusted-UI path (the app asking, not the CLI) is the direction if it is revisited.
+
+> **Update 2026-12-04 (ADR-184).** Recognising an agent by its folder is a hint only where `vault.folderScope` is
+> `recognise`, which no vault reads until format 3 (X17); until then every vault reads `scope`, the behaviour above.
+> An agent connected with an agent token is recognised by the token, wherever its process runs.
 
 ### K-22 · One-time migration window for `presenceKeys` and `deviceWraps` ▸ **accepted, stated** · *added 2026-11-07 (ADR-148)*
 

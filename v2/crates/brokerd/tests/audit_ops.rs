@@ -20,13 +20,13 @@ use secrecy::SecretBox;
 use serde_json::json;
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
 use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, Node, NodeKind, NodePolicy, Registry, GLOBAL_ID};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
 
 struct Fixture {
@@ -73,12 +73,8 @@ fn build_fixture() -> Fixture {
     Fixture { state, _dir: dir }
 }
 
-fn peer() -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    }
+fn peer() -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), None)
 }
 
 fn request(op: &str, token: &str, params: serde_json::Value) -> Request {

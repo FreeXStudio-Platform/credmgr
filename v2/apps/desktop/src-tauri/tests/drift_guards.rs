@@ -34,6 +34,18 @@ fn v2_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The folder rules, as written down in the workspace: `crates/paths/src/lib.rs` (X04 moved the default
+/// directories and the Mac App Store flavour there) and `crates/store/src/paths.rs` (`VaultPaths`, which keeps
+/// `run_dir()` and `run_socket()`). Read together because these guards were written when both lived in one file;
+/// the shell itself moves onto `credmgr-paths` in P-2.
+fn paths_sources() -> String {
+    format!(
+        "{}\n{}",
+        read("crates/paths/src/lib.rs"),
+        read("crates/store/src/paths.rs")
+    )
+}
+
 fn read(relative: &str) -> String {
     let path = v2_root().join(relative);
     std::fs::read_to_string(&path).unwrap_or_else(|e| {
@@ -436,7 +448,7 @@ fn the_shell_commands_are_named_distinctly_from_every_broker_op_command() {
 
 #[test]
 fn the_socket_path_rule_still_matches_crates_store() {
-    let paths_rs = read("crates/store/src/paths.rs");
+    let paths_rs = paths_sources();
 
     assert!(
         paths_rs.contains(&format!("join(\"{RUN_DIR_NAME}\")")),
@@ -475,7 +487,7 @@ fn the_socket_path_rule_still_matches_crates_store() {
 
 #[test]
 fn the_per_platform_vault_defaults_still_match_crates_store() {
-    let paths_rs = read("crates/store/src/paths.rs");
+    let paths_rs = paths_sources();
     let default_dir = paths_rs
         .split("pub fn default_vault_dir")
         .nth(1)
@@ -501,7 +513,7 @@ fn the_per_platform_vault_defaults_still_match_crates_store() {
 /// ADR-159: the diagnostic log's directory rule is copied in `vault_paths::log_dir_from`.
 #[test]
 fn the_log_dir_rule_still_matches_crates_store() {
-    let paths_rs = read("crates/store/src/paths.rs");
+    let paths_rs = paths_sources();
     let body = paths_rs
         .split("pub fn default_log_dir")
         .nth(1)
@@ -534,7 +546,7 @@ fn the_mas_group_container_layout_still_matches_crates_store() {
     // ADR-162. The group id cannot drift (both workspaces `include_str!` packaging/mas/identity.conf); the
     // layout around it can, so it is read off disk like the rest of this file.
     use desktop_lib::vault_paths::{GROUP_CONTAINERS, MAS_IDENTITY, MAS_VAULT_SUBDIR};
-    let paths_rs = read("crates/store/src/paths.rs");
+    let paths_rs = paths_sources();
     assert!(
         paths_rs.contains("include_str!(\"../../../packaging/mas/identity.conf\")"),
         "crates/store no longer reads packaging/mas/identity.conf; vault_paths.rs still does"
@@ -589,4 +601,40 @@ fn the_mas_group_container_layout_still_matches_crates_store() {
         over < mas,
         "CREDMGR_VAULT_DIR must still win over the MAS default, as vault_paths.rs assumes"
     );
+}
+
+/// X03 PR-5 (`docs/36_IPC_CRATE.md §7.6`): the shell reaches the broker through `credmgr-ipc`, the client the CLI
+/// and the MCP server use, with no socket code of its own. It still resolves its own vault folder until X04, so the
+/// one rule it keeps — `<vault>/run/broker.sock` — must name the very endpoint `credmgr-ipc` builds for that folder.
+#[test]
+fn the_shell_uses_credmgr_ipc_for_its_endpoint() {
+    let transport = read("apps/desktop/src-tauri/src/transport.rs");
+    for needle in [
+        "Endpoint::for_vault_dir(",
+        "credmgr_ipc::round_trip(",
+        "credmgr_ipc::check_echo(",
+    ] {
+        assert!(
+            transport.contains(needle),
+            "src/transport.rs no longer calls {needle} — the shell must not grow a second client"
+        );
+    }
+    let manifest = read("apps/desktop/src-tauri/Cargo.toml");
+    assert!(
+        manifest.contains("credmgr-ipc = { path = \"../../../crates/ipc\""),
+        "the shell no longer takes credmgr-ipc as a path dependency"
+    );
+
+    let vault = Path::new("/tmp/credmgr-drift-vault");
+    match credmgr_ipc::Endpoint::for_vault_dir(vault) {
+        Ok(endpoint) => assert_eq!(
+            endpoint.to_string(),
+            desktop_lib::vault_paths::socket_in(vault)
+                .display()
+                .to_string(),
+            "the shell's socket rule and credmgr-ipc's endpoint disagree"
+        ),
+        // Windows (2.0.0): no transport yet, and the shell says so as `platform_unsupported`.
+        Err(e) => assert_eq!(e.code(), "unsupported", "{e}"),
+    }
 }

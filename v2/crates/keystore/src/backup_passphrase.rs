@@ -21,7 +21,7 @@
 //! duplicating Argon2id into `crates/store` for one caller would be the same
 //! mistake ADR-001 exists to prevent.
 
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::{Algorithm, Argon2, Version};
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use rand_core::{OsRng, RngCore};
@@ -33,14 +33,12 @@ use crate::error::{KeystoreError, Result};
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 
-/// `16 §4.4`'s parameters, identical to [`crate::software`]'s — one KDF
-/// policy for this crate, not a second one invented for backups.
-fn argon2_params() -> Params {
-    Params::new(256 * 1024, 3, 4, Some(32)).expect("static Argon2id parameters are valid")
-}
-
 fn derive_key(passphrase: &SecretBox<String>, salt: &[u8]) -> [u8; 32] {
-    let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, argon2_params());
+    let argon2 = Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        crate::kdf::argon2id_params(),
+    );
     let mut out = [0u8; 32];
     argon2
         .hash_password_into(passphrase.expose_secret().as_bytes(), salt, &mut out)

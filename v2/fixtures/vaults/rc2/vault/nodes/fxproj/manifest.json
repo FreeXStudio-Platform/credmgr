@@ -1,0 +1,54 @@
+{
+  "nodeId": "fxproj",
+  "entries": [
+    {
+      "id": "e_2e4aea7cc6e3",
+      "name": "FX_SINGLE",
+      "ref": 1000,
+      "type": "other",
+      "sensitivity": "low",
+      "fieldCount": 2,
+      "sha256": "aed886e4773c88c95cb0eeaf9fd1c2523f861c1ae2c9a333640b0e295c4a0ad7",
+      "modified": 1796357396,
+      "expiresAt": null,
+      "rotatedAt": null
+    },
+    {
+      "id": "e_59c94fd3a81a",
+      "name": "FX_MULTI",
+      "ref": 1001,
+      "type": "other",
+      "sensitivity": "high",
+      "fieldCount": 2,
+      "sha256": "a1702a3b399f20d8a54ebbfddb8230087fc942a8a825f5d7ebeb1b0ba04c9da4",
+      "modified": 1796357396,
+      "expiresAt": null,
+      "rotatedAt": null,
+      "aliases": [
+        "FX_MULTI_ALIAS"
+      ],
+      "tags": [
+        "fixture"
+      ]
+    },
+    {
+      "id": "e_aeb23388d63c",
+      "name": "FX_ROTATED",
+      "ref": 1002,
+      "type": "other",
+      "sensitivity": "low",
+      "fieldCount": 1,
+      "sha256": "b12b15992023494fbeece7f4b9579d217511be339d4b8feb65fefac24dc87e31",
+      "modified": 1796357396,
+      "expiresAt": null,
+      "rotatedAt": 1796357396
+    }
+  ],
+  "counts": {
+    "entries": 3,
+    "totp": 0
+  },
+  "notesSha256": "e23c8eb0e3520ae3322a8b30639c7e2a4cfef6104cdd2063fffaded617b49def",
+  "generation": 10,
+  "hmac": "c077b81c67a67fdde517b5691e270b2593e066b37b1a939202ce741378e09202"
+}

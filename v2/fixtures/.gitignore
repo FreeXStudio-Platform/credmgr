@@ -1,0 +1,7 @@
+# T12 test fixtures (design 31 §10.1): vaults written by older releases and golden vectors, every
+# value synthetic. They hold exactly the file shapes the secret-hygiene rules in v2/.gitignore and
+# the root .gitignore keep out of the tree everywhere else (`*.key`, `*.log`, `archive/`, ...), and a
+# fixture with a file missing is a broken fixture. So nothing under this folder is ignored. The
+# secret guards still scan every file committed here (CONTRIBUTING.md §1).
+!*
+!*/

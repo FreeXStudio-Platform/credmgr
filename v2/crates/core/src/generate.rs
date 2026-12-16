@@ -147,7 +147,11 @@ fn pronounceable<R: RngCore + ?Sized>(params: Params, rng: &mut R) -> Generated 
             out.push('-');
             continue;
         }
-        let set = if letters % 2 == 0 { CONSONANTS } else { VOWELS };
+        let set = if letters.is_multiple_of(2) {
+            CONSONANTS
+        } else {
+            VOWELS
+        };
         out.push(pick(rng, set) as char);
         bits += (set.len() as f64).log2();
         letters += 1;

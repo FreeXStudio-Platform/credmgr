@@ -1,8 +1,10 @@
 //! `BrokerState` — everything `credmgrd` holds in memory: the registry and
 //! per-node manifests (cached once loaded; they stay available across a
 //! lock, since only key material is lock-sensitive — the graph must render
-//! while locked, `02_ARCHITECTURE.md §7`), the hot node-key set, and the
-//! keystore that guards the root key.
+//! while locked, `02_ARCHITECTURE.md §7`) and the hot node-key set. The
+//! root key of a disk-backed vault is unwrapped per request from the
+//! passphrase (`credmgr_keystore::software`), the recovery code or the
+//! device key; nothing that guards it is held between requests (X06 step 2).
 //!
 //! **Locking zeroises the hot key set, not the broker's whole state**
 //! (`02 §2`). That is what makes "topology + counts visible while locked"
@@ -31,8 +33,9 @@ use credmgr_core::totp::{
     hash_gate_recovery_code, parse_gate_recovery_code, Totp,
 };
 
+#[cfg(feature = "test-utils")]
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreError, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreError, WrappedKey};
 use credmgr_store::atomic;
 use credmgr_store::error::StoreError;
 use credmgr_store::generation::{
@@ -418,12 +421,18 @@ pub struct BrokerState {
     /// lock, sleep, screen lock" (`07 §5`), and ADR-043 already funnels
     /// idle/sleep/screen-lock/explicit-lock through that one function.
     elevations: RwLock<HashMap<String, i64>>,
-    // `RwLock`, not a plain field: the isolation suite needs to simulate
-    // "the operator typed the wrong passphrase at unlock" without also
-    // faking a different wrapped-root blob, which means swapping the
-    // *decrypting* keystore instance while the wrapped material stays
-    // fixed. `replace_keystore_for_test` (below) is the only writer.
-    keystore: RwLock<Box<dyn PlatformKeystore>>,
+    /// The in-memory test fixture's passphrase (feature `test-utils` only):
+    /// what [`Self::unlock`] and [`Self::reauth_root_key`] unwrap a seeded,
+    /// non-durable root key with. The daemon has none (X06 step 2: its inert
+    /// placeholder went), so on a release build those paths refuse.
+    /// `RwLock`, not a plain field: the isolation suite needs to simulate
+    /// "the operator typed the wrong passphrase at unlock" without also
+    /// faking a different wrapped-root blob, which means swapping the
+    /// *decrypting* passphrase while the wrapped material stays fixed.
+    /// `replace_keystore_for_test` (below) is the only writer after
+    /// construction.
+    #[cfg(feature = "test-utils")]
+    fixture_keystore: RwLock<Option<Box<SoftwareKeystore>>>,
     pub paths: VaultPaths,
     pub tokens: TokenStore,
     pub rate_limiter: RateLimiter,
@@ -443,15 +452,12 @@ pub struct BrokerState {
     /// attempt.
     pending_init: Mutex<Option<PendingInit>>,
     /// Where `begin_init`/`confirm_init` (ADR-061) resolve a
-    /// [`credmgr_store::generation::FileGenerationCounter`] and the
-    /// throwaway `SoftwareKeystore`'s own (unused by a plain `wrap_root`
-    /// call, but constructed regardless) state directory — defaults to the
+    /// [`credmgr_store::generation::FileGenerationCounter`] — defaults to the
     /// real OS location, same as every other caller of
     /// `credmgr_store::paths::default_state_dir()` in this workspace, and
     /// overridable only by `set_state_dir_for_test` so a test never touches
-    /// a real machine's state directory. `RwLock`, matching `keystore`
-    /// above's own reasoning for why this needs to be swappable after
-    /// construction, not just at it.
+    /// a real machine's state directory. `RwLock` because a test swaps it
+    /// after construction, not just at it.
     state_dir: RwLock<std::path::PathBuf>,
     /// ADR-063: `true` once this vault is backed by disk — set by
     /// `confirm_init`, or by the first passphrase unlock that loads an
@@ -480,9 +486,11 @@ pub struct BrokerState {
     device_wraps: RwLock<Option<Vec<String>>>,
     /// ADR-098: broker-issued, single-use, short-lived nonces awaiting a signed answer.
     presence_challenges: Mutex<HashMap<[u8; 32], presence::PresenceChallenge>>,
-    /// ADR-098: the Secure Enclave helper to use instead of searching for one — a test seam, never set by
-    /// the daemon.
-    presence_helper: RwLock<Option<credmgr_keystore::secure_enclave::Helper>>,
+    /// ADR-098, 29 §3.2: the device key to use instead of locating the Secure Enclave helper — a test seam,
+    /// never set by the daemon.
+    device_key: RwLock<Option<std::sync::Arc<dyn credmgr_keystore::device::DeviceKey>>>,
+    /// Design 29 R18: what the start-up probe found (backend names and outcomes only). `None` until it runs.
+    probe_report: RwLock<Option<credmgr_keystore::probe::ProbeReport>>,
     /// One authentication transition at a time: unlock (either path),
     /// `gate_verify`, `gate_recover` and `lock()` take this, so a lock can
     /// never interleave with an unlock that is half-installed.
@@ -557,6 +565,8 @@ pub struct BrokerState {
     /// ADR-163: recovery attempts made while the vault was locked, waiting for a root key to be audited.
     /// Memory only; no secret in it.
     unaudited_recoveries: Mutex<recover::UnauditedRecoveries>,
+    /// X09 (`32 §4`, ADR-188): the session-lock observer, the last lock's reason and SL-3's clocks.
+    pub(crate) session: crate::session_watch::SessionLock,
 }
 
 /// `(files staged before the pause, hook to run there)` — see
@@ -570,6 +580,7 @@ mod machine_lock;
 mod move_entry;
 mod node_gate;
 pub mod presence;
+mod probe;
 mod recover;
 mod rekey;
 mod reveal_confirm;
@@ -657,7 +668,30 @@ impl BrokerState {
             .expect("doctor scan cap poisoned") = cap;
     }
 
-    pub fn new(keystore: Box<dyn PlatformKeystore>, paths: VaultPaths) -> Self {
+    /// The daemon's state for the vault folder at `paths` (X06 step 2, design
+    /// 29 §8): no keystore is held. A vault on disk is opened only by
+    /// `vault.unlock` with the passphrase, the recovery code or the device
+    /// key, each request-scoped; the in-memory unlock path has nothing to
+    /// unwrap with and refuses.
+    pub fn daemon(paths: VaultPaths) -> Self {
+        Self::build(paths)
+    }
+
+    /// An in-memory test fixture whose seeded root key (`seed_root_key`)
+    /// `keystore`'s passphrase wraps and unwraps (feature `test-utils` only).
+    /// A disk-backed vault opened through it behaves exactly as under
+    /// [`Self::daemon`]: the keystore is never a way into it.
+    #[cfg(feature = "test-utils")]
+    pub fn new(keystore: Box<SoftwareKeystore>, paths: VaultPaths) -> Self {
+        let state = Self::build(paths);
+        *state
+            .fixture_keystore
+            .write()
+            .expect("keystore lock poisoned") = Some(keystore);
+        state
+    }
+
+    fn build(paths: VaultPaths) -> Self {
         BrokerState {
             registry: RwLock::new(Registry::new()),
             manifests: RwLock::new(HashMap::new()),
@@ -681,7 +715,8 @@ impl BrokerState {
             gate_replay: RwLock::new(HashSet::new()),
             pending_gate_unlock: Mutex::new(HashMap::new()),
             elevations: RwLock::new(HashMap::new()),
-            keystore: RwLock::new(keystore),
+            #[cfg(feature = "test-utils")]
+            fixture_keystore: RwLock::new(None),
             paths,
             tokens: TokenStore::new(),
             rate_limiter: RateLimiter::new(),
@@ -695,7 +730,8 @@ impl BrokerState {
             presence_keys: RwLock::new(Vec::new()),
             device_wraps: RwLock::new(None),
             presence_challenges: Mutex::new(HashMap::new()),
-            presence_helper: RwLock::new(None),
+            device_key: RwLock::new(None),
+            probe_report: RwLock::new(None),
             auth_lock: Mutex::new(()),
             gate_replay_floor: RwLock::new(HashMap::new()),
             session_last_used: RwLock::new(HashMap::new()),
@@ -726,6 +762,7 @@ impl BrokerState {
             stable: crate::stable::StableState::default(),
             reveal_confirmations: RwLock::new(HashMap::new()),
             unaudited_recoveries: Mutex::new(recover::UnauditedRecoveries::default()),
+            session: crate::session_watch::SessionLock::default(),
         }
     }
 
@@ -856,9 +893,34 @@ impl BrokerState {
         }
     }
 
+    /// Doc 30 B-3: revoke every login whose anchor is gone or changed (and every `terminal` login past its eight
+    /// hours), as if its idle clock had run out.
+    fn expire_unanchored_sessions(&self, now: i64) {
+        let ended = self.tokens.unanchored_logins(now);
+        if ended.is_empty() {
+            return;
+        }
+        let mut tokens = self
+            .session_tokens
+            .write()
+            .expect("session tokens poisoned");
+        let mut last_used = self
+            .session_last_used
+            .write()
+            .expect("session last used poisoned");
+        for id in ended {
+            tokens.remove(&id);
+            last_used.remove(&id);
+            self.tokens.revoke(&id);
+        }
+    }
+
     #[cfg(feature = "test-utils")]
-    pub fn replace_keystore_for_test(&self, keystore: Box<dyn PlatformKeystore>) {
-        *self.keystore.write().expect("keystore lock poisoned") = keystore;
+    pub fn replace_keystore_for_test(&self, keystore: Box<SoftwareKeystore>) {
+        *self
+            .fixture_keystore
+            .write()
+            .expect("keystore lock poisoned") = Some(keystore);
     }
 
     /// ADR-061's own test seam, same shape as `replace_keystore_for_test`
@@ -908,16 +970,44 @@ impl BrokerState {
             .insert(node_id.into(), body);
     }
 
-    /// Seal `root_key` under the broker's keystore and record the wrapped
-    /// blob — the "vault creation" moment, before any `unlock` call exists.
+    /// Seal `root_key` under the fixture's keystore and record the wrapped
+    /// blob — the "vault creation" moment of an in-memory test fixture,
+    /// before any `unlock` call exists (feature `test-utils` only).
+    #[cfg(feature = "test-utils")]
     pub fn seed_root_key(&self, root_key: &secrecy::SecretBox<[u8; 32]>) {
         let wrapped = self
-            .keystore
+            .fixture_keystore
             .read()
             .expect("keystore lock poisoned")
-            .wrap_root(root_key)
-            .expect("wrapping the root key under a freshly-constructed keystore cannot fail");
+            .as_ref()
+            .expect("seed_root_key needs a fixture built with BrokerState::new")
+            .wrap_root(root_key);
         *self.wrapped_root.write().expect("wrapped root poisoned") = Some(wrapped);
+    }
+
+    /// The in-memory fixture's unwrap of its seeded root key. Without a
+    /// fixture keystore (the daemon) there is nothing to unwrap with:
+    /// `AuthenticationFailed`, the answer a disk-backed vault already gives.
+    fn fixture_unwrap(&self, reason: &str) -> Result<SecretBox<[u8; 32]>, KeystoreError> {
+        let wrapped_root = self
+            .wrapped_root
+            .read()
+            .expect("wrapped root poisoned")
+            .clone();
+        let Some(wrapped_root) = wrapped_root else {
+            return Err(KeystoreError::Truncated);
+        };
+        #[cfg(feature = "test-utils")]
+        if let Some(keystore) = self
+            .fixture_keystore
+            .read()
+            .expect("keystore lock poisoned")
+            .as_ref()
+        {
+            return keystore.unwrap_root(&wrapped_root, reason);
+        }
+        let _ = (wrapped_root, reason);
+        Err(KeystoreError::AuthenticationFailed)
     }
 
     /// Generate a node keypair, register its public id → wrapped-private-key
@@ -1005,10 +1095,9 @@ impl BrokerState {
     pub const VAULT_INIT_CONFIRM_TTL_SECONDS: i64 = GATE_UNLOCK_TTL_SECONDS;
 
     /// Step 1 of `credmgr init` (ADR-061). Generates the root key and the
-    /// `global` node's keypair, wraps the root key two ways — a **throwaway**
-    /// `SoftwareKeystore` built from `passphrase` (never `self.keystore`,
-    /// never stored; ADR-061's whole reason for a request-scoped keystore
-    /// here) and a freshly generated recovery code — and wraps the node's
+    /// `global` node's keypair, wraps the root key two ways — under the
+    /// request-scoped `passphrase` (`credmgr_keystore::software::wrap_root`,
+    /// never stored; ADR-061) and a freshly generated recovery code — and wraps the node's
     /// private key under the root key. Nothing touches disk yet. Returns the
     /// plaintext recovery code exactly once; the caller must show it to the
     /// operator and pass it back to `confirm_init` before anything is
@@ -1033,13 +1122,10 @@ impl BrokerState {
 
         let node_pair = generate_node_keypair();
 
-        // Request-scoped, discarded at the end of this function — never
-        // becomes `self.keystore`, never read by anything else (ADR-061).
-        let state_dir = self.state_dir.read().expect("state dir poisoned").clone();
-        let throwaway_keystore = SoftwareKeystore::new(passphrase, state_dir);
-        let wrapped_root_pass = throwaway_keystore
-            .wrap_root(&root_key)
-            .expect("wrapping the root key under a freshly-constructed keystore cannot fail");
+        // Request-scoped: the passphrase is dropped at the end of this
+        // function and never read by anything else (ADR-061).
+        let wrapped_root_pass = credmgr_keystore::software::wrap_root(&passphrase, &root_key);
+        drop(passphrase);
 
         let mut recovery_code = generate_recovery_code();
         let wrapped_root_recovery =
@@ -1308,25 +1394,13 @@ impl BrokerState {
     pub fn unlock(&self, now: i64) -> Result<bool, KeystoreError> {
         let _auth = self.auth_lock.lock().expect("auth lock poisoned");
         // ADR-063, review C1: on a disk-backed vault the only unlock is the
-        // passphrase one. This path unwraps with whatever keystore the
-        // process holds — a test fixture's own, or the daemon's inert
-        // placeholder — and must never be a way into a live vault.
+        // passphrase one. This path unwraps with a test fixture's keystore
+        // (the daemon holds none, X06 step 2) and must never be a way into a
+        // live vault.
         if self.is_durable() {
             return Err(KeystoreError::AuthenticationFailed);
         }
-        let wrapped_root = self
-            .wrapped_root
-            .read()
-            .expect("wrapped root poisoned")
-            .clone();
-        let Some(wrapped_root) = wrapped_root else {
-            return Err(KeystoreError::Truncated);
-        };
-        let root_key = self
-            .keystore
-            .read()
-            .expect("keystore lock poisoned")
-            .unwrap_root(&wrapped_root, "vault unlock")?;
+        let root_key = self.fixture_unwrap("vault unlock")?;
 
         if self.is_gate_confirmed(GATE_SCOPE_VAULT) {
             self.pending_gate_unlock
@@ -2205,13 +2279,15 @@ impl BrokerState {
     /// want to log or test what happened.
     pub fn tick_autolock(&self, now: i64) -> Vec<String> {
         self.expire_idle_sessions(now);
+        // Doc 30 B-3: a login whose anchor process exited or changed what it runs ends here too.
+        self.expire_unanchored_sessions(now);
         // ADR-079 (4a): a value staged for an approval nobody retried is plaintext
         // sitting in memory — drop it when its TTL ends, on this timer, not only
         // when somebody next asks about it.
         self.expire_staged_approvals(now);
         let last = *self.last_activity.read().expect("last activity poisoned");
         if last != 0 && now.saturating_sub(last) >= self.vault_idle_seconds() as i64 {
-            self.lock();
+            self.session_lock(crate::session_watch::LockReason::Idle, now);
         }
 
         let mut newly_locked = Vec::new();
@@ -2244,10 +2320,16 @@ impl BrokerState {
 
     /// The one entry point sleep, screen-lock and session-end all reduce to
     /// (ADR-043) — an unconditional, immediate vault lock, regardless of any
-    /// idle timer's state. Phase 5's native shell calls this from each of
-    /// the three OS notifications it subscribes to.
-    pub fn external_lock_signal(&self, _reason: &str) {
-        self.lock();
+    /// idle timer's state. X09 (`32 §4`, ADR-188): the broker's own session
+    /// observer reaches it through [`crate::session_watch::sink_for`], with a
+    /// fixed word per event (`sleep`, `screen_locked`, `left_console`); the
+    /// lock is audited and recorded as `lastLock`. A word outside
+    /// `lastLock`'s list still locks, but is recorded as no reason.
+    pub fn external_lock_signal(&self, reason: &str) {
+        match crate::session_watch::LockReason::from_word(reason) {
+            Some(reason) => self.session_lock(reason, crate::session_watch::epoch_now()),
+            None => self.lock(),
+        }
     }
 
     #[cfg(feature = "test-utils")]
@@ -2330,6 +2412,11 @@ impl BrokerState {
     /// has no persisted `deletedRefs` ledger yet (there is no `entry.remove`
     /// op built this session) — a real one is Phase 4/CLI-adjacent work,
     /// once entries can be removed.
+    /// P-12: the highest ref handed out so far (the counter starts at 1000, so a fresh vault reports 999).
+    pub fn ref_high_water(&self) -> u32 {
+        self.next_ref.load(Ordering::SeqCst).saturating_sub(1)
+    }
+
     pub fn next_ref(&self) -> u32 {
         self.next_ref.fetch_add(1, Ordering::SeqCst)
     }
@@ -2450,18 +2537,7 @@ impl BrokerState {
         if self.is_durable() {
             return Err(KeystoreError::AuthenticationFailed);
         }
-        let wrapped_root = self
-            .wrapped_root
-            .read()
-            .expect("wrapped root poisoned")
-            .clone();
-        let Some(wrapped_root) = wrapped_root else {
-            return Err(KeystoreError::Truncated);
-        };
-        self.keystore
-            .read()
-            .expect("keystore lock poisoned")
-            .unwrap_root(&wrapped_root, reason)
+        self.fixture_unwrap(reason)
     }
 
     pub fn remove_node(&self, node_id: &str) -> Option<Node> {

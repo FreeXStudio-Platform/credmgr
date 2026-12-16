@@ -21,10 +21,16 @@ pub const ORPHAN_ID: &str = "orphan";
 /// `remove_dir_all` them (ADR-079, F-e).
 pub const RESERVED_NODE_IDS: &[&str] = &[GLOBAL_ID, ORPHAN_ID, "removed-entries", "entry-history"];
 
-/// The longest node id `node.create` accepts.
-pub const NODE_ID_MAX_LEN: usize = 64;
+/// The longest node id `node.create` accepts: the width of the node-id field in
+/// every entry envelope's header (`envelope::NODE_ID_FIELD_LEN`). It was 64, and a
+/// node with a 17–64 character id could be created but never hold an entry (S29).
+pub const NODE_ID_MAX_LEN: usize = 16;
+const _: () = assert!(
+    NODE_ID_MAX_LEN == crate::envelope::NODE_ID_FIELD_LEN,
+    "a new node id must fit the envelope header"
+);
 
-/// ADR-079 (F-e): the grammar of a node id that is **new**, `[a-z0-9][a-z0-9_-]{0,63}`,
+/// ADR-079 (F-e): the grammar of a node id that is **new**, `[a-z0-9][a-z0-9_-]{0,15}` (S29),
 /// and not one of [`RESERVED_NODE_IDS`]. A node id is joined into filesystem
 /// paths (`keys/nodes/<id>.key`, `nodes/<id>/`, `archive/<id>/`) with no further
 /// escaping, so an unvalidated id such as `../x` left the vault. Enforced where
@@ -64,7 +70,7 @@ pub fn is_path_safe_node_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 255
         && !id.starts_with('.')
-        && !id.contains(|c: char| matches!(c, '/' | '\\' | '\0'))
+        && !id.contains(['/', '\\', '\0'])
         && id != "removed-entries"
         && id != "entry-history"
 }
@@ -626,7 +632,7 @@ mod tests {
             "n_aaaaaaaa",
             "0day",
             "a-b_c",
-            &"x".repeat(64),
+            &"x".repeat(16),
         ] {
             assert_eq!(validate_node_id(good), Ok(()), "{good}");
         }
@@ -643,6 +649,7 @@ mod tests {
             ".hidden",
             "ünï",
             "nul\0",
+            &"x".repeat(17),
             &"x".repeat(65),
         ] {
             assert!(validate_node_id(bad).is_err(), "{bad:?} must be refused");

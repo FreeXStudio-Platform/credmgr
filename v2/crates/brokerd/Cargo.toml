@@ -16,13 +16,13 @@ path = "src/main.rs"
 
 [lints.rust]
 # The workspace default is `forbid` — but `forbid` cannot be locally relaxed
-# by a module `#[allow(unsafe_code)]` (unlike `deny`, which can), and this
-# crate's `peer.rs` genuinely needs raw platform syscalls for peer-credential
-# lookup (`LOCAL_PEERCRED`/`LOCAL_PEERPID`/`proc_pidinfo`, no safe crate
-# covers them). `deny` + `peer.rs`'s scoped, justified `#[allow]` is the
-# correct mechanism `BUILD_PROMPT.md §3.5` describes; `forbid` (this crate's
-# original setting, copied from crates with no unsafe code at all) is not
-# achievable with that mechanism — see this session's `BUILD_LOG.md`.
+# by a module `#[allow(unsafe_code)]` (unlike `deny`, which can), and two of
+# this crate's modules genuinely need raw platform syscalls: `locked_key.rs`
+# (`mlock` for hot key pages, ADR-156) and, until X02, `state/rotate/vault_lock.rs`
+# (`flock`, ADR-076). `deny` + each module's scoped, justified `#[allow]` is the
+# mechanism `BUILD_PROMPT.md §3.5` describes. The peer-credential syscalls
+# (`LOCAL_PEERCRED`/`LOCAL_PEERPID`/`proc_pidinfo`, `SO_PEERCRED`) that first
+# needed it moved to `credmgr-ipc` in X03 PR-1 (ADR-182).
 unsafe_code = "deny"
 
 [features]
@@ -32,11 +32,18 @@ unsafe_code = "deny"
 # integration-test binary. Enabled automatically for `cargo test` via the
 # self-dependency in `[dev-dependencies]` below; never enabled in a release
 # build of `credmgrd` itself.
+# Also exposes `server::run_as` (I-33) and turns on `credmgr-ipc`'s `test-utils`
+# (`OwnerId::for_test`, `PeerIdentity::for_test`) for the broker's tests.
 #
 # ADR-076: also turns on `credmgr-store`'s own `test-utils`, which carries the
 # roll-forward that stops after N files — the crash-injection suite's way of
 # cutting a root-key rotation off in the middle.
-test-utils = ["credmgr-store/test-utils"]
+#
+# X06 (design 29 §8 step 2): also turns on `credmgr-keystore`'s `test-utils`, which carries the in-memory
+# fixture's passphrase holder (`SoftwareKeystore`) and the test backends; a release `credmgrd` has neither.
+# Also turns on `credmgr-keystore`'s `test-fast-kdf` (test-strength Argon2id, refused in any
+# release build; see crates/keystore/src/kdf.rs), which takes most of the time out of the suite.
+test-utils = ["credmgr-store/test-utils", "credmgr-ipc/test-utils", "credmgr-keystore/test-utils", "credmgr-keystore/test-fast-kdf"]
 # ADR-162: the Mac App Store flavour of `credmgrd` - the vault, socket and state directory in the app-group
 # container (credmgr-store's `mas`). Nothing else changes: no network entitlement, the same peer gate.
 # Built only by `release-app.sh --mas`.
@@ -44,15 +51,11 @@ mas = ["credmgr-store/mas"]
 
 [dependencies]
 base64 = "0.22"
-credmgr-core = { path = "../core", version = "2.0.0-rc.2" }
-credmgr-keystore = { path = "../keystore", version = "2.0.0-rc.2" }
-credmgr-store = { version = "2.0.0-rc.2", path = "../store" }
-# UDS + named pipes behind one API (16 §2). This session wires the Unix
-# transport directly over `std::os::unix::net` instead (see peer.rs's module
-# doc) so raw-fd peer-credential syscalls are unambiguous; `interprocess`
-# stays a declared dependency for the Windows named-pipe transport, not yet
-# built.
-interprocess = "2"
+credmgr-core = { path = "../core", version = "2.9.1" }
+# The socket, the framing, the listener and peer identity (X03, docs/36_IPC_CRATE.md).
+credmgr-ipc = { path = "../ipc", version = "2.9.1" }
+credmgr-keystore = { path = "../keystore", version = "2.9.1" }
+credmgr-store = { version = "2.9.1", path = "../store" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 secrecy = "0.10.3"
 serde = { version = "1", features = ["derive"] }
@@ -62,8 +65,8 @@ x25519-dalek = { version = "2", default-features = false, features = ["static_se
 zeroize = "1.7"
 
 [target.'cfg(unix)'.dependencies]
-# Peer credential + cwd resolution (LOCAL_PEERCRED/LOCAL_PEERPID on macOS,
-# SO_PEERCRED on Linux) — raw syscalls, no cross-platform crate covers them.
+# `mlock` (locked_key.rs) and `flock` (state/rotate/vault_lock.rs) — raw
+# syscalls. Peer credentials moved to `credmgr-ipc` (X03 PR-1).
 libc = "0.2"
 
 [dev-dependencies]

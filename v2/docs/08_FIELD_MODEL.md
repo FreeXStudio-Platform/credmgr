@@ -562,9 +562,7 @@ through a test naming that rule directly. `crates/brokerd/tests/field_model.rs` 
 `scripts/e2e-fields.sh` (the real binaries, including the segment that opens an alpha.6 vault).
 
 **Verification.** `python3 -m tools.corpus_check crossrefs` — every `NN_NAME.md §S` reference
-above resolves. `cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03), includes every
-test named above; the last full run recorded: 571 passing, 0 failing, 41 test binaries (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406
-passing, 35 test binaries on 2026-09-13 — run `34743281942`; 397 passing, verified 2026-08-18).
+above resolves. `cargo test --workspace` runs every test named above. Test counts are not stated here: `v2/scripts/gates.sh` runs the suites, and the latest entry of `v2/BUILD_LOG.md` records the last full run (the desktop bridge is a separate workspace with its own count).
 
 **Figure.** `paste-to-sealed-document` (§3) — `docgen`, `kind: "flowchart"`, spec at
 `v2/docs/08_FIELD_MODEL_spec.json` (the spec beside the document is the figure's single source, `ADR-060`),

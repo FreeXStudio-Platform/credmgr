@@ -424,7 +424,7 @@ pub(super) fn search_in_node(
     // ADR-167: `tag` narrows the search to the entries carrying it, on this one node.
     for e in visible
         .into_iter()
-        .filter(|e| tag.map_or(true, |t| e.tags.iter().any(|x| x == t)))
+        .filter(|e| tag.is_none_or(|t| e.tags.iter().any(|x| x == t)))
     {
         if e.name.to_lowercase().contains(&term_lower) {
             results.push(json!({ "id": e.id, "name": e.name }));

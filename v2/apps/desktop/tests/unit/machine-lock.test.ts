@@ -465,6 +465,30 @@ describe("a rotation that removed the machine lock is shown (review P1-4)", () =
   });
 });
 
+describe("keystore.status's backend members (design 29 R27, X06)", () => {
+  // One table of words (crates/core/src/keystore_words.rs) for the broker, the CLI and the app: the fixture must say the same.
+  const rustWords = () => {
+    const src = read("../../crates/core/src/keystore_words.rs").replace(/\\\n\s*/g, "");
+    return new Set([...src.matchAll(/"([^"\n]{12,})"/g)].map((m) => m[1]));
+  };
+
+  it("answers the probe, the rollback row and the words the core table has", async () => {
+    await security({ touchId: true });
+    const s = await g.window.__brokerFixture.invoke("keystore_status", {});
+    expect(s.probe).toEqual({ device: "ok", seal: "ok", anchor: "unavailable" });
+    expect(s.deviceWrap).toEqual({ backend: "macos-secure-enclave", tier: "hardware", available: true });
+    expect(s.rollback).toEqual({ anchor: null, counter: "file", resists: { folderCopy: true, stateFolderRestore: false, diskSnapshot: false } });
+    expect(s.downgraded).toEqual([]);
+    const words = rustWords();
+    for (const w of [s.words.machineLock, s.words.deviceWrap, s.words.rollback]) expect(words.has(w), `"${w}" is not in keystore_words.rs`).toBe(true);
+  });
+
+  it("can fail: a sentence the table does not have is found", () => {
+    expect(rustWords().has("a key somewhere")).toBe(false);
+    expect(rustWords().has("a key file in CredMgr's state folder on this Mac")).toBe(true);
+  });
+});
+
 describe("the error table for machine_lock_refused", () => {
   const err = (reason: string) => ({ source: "broker", code: "machine_lock_refused", message: "refused", detail: { reason } });
 

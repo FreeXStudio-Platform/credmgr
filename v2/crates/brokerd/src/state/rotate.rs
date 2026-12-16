@@ -70,8 +70,6 @@ use credmgr_core::recovery::{
     format_recovery_code, generate_recovery_code, wrap_root_with_recovery_code,
 };
 use credmgr_core::registry::ORPHAN_ID;
-use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::PlatformKeystore;
 use credmgr_store::error::StoreError;
 use credmgr_store::generation::{signed_counter_bytes, FileGenerationCounter, VAULT_GENERATION};
 use credmgr_store::manifest::ManifestDoc;
@@ -700,14 +698,7 @@ impl BrokerState {
         let pass_wrap = match &intent {
             MachineLockIntent::Bind(prepared) => prepared.pass_wrap.clone(),
             MachineLockIntent::Keep { wrap_passphrase } => {
-                SoftwareKeystore::new(clone_passphrase(wrap_passphrase), state_dir.clone())
-                    .wrap_root(&new_root)
-                    .map_err(|_| {
-                        RotateRootError::Store(corrupt(
-                            self.paths.root_wrap_pass(),
-                            "could not wrap the new root key under the passphrase",
-                        ))
-                    })?
+                credmgr_keystore::software::wrap_root(wrap_passphrase, &new_root)
             }
         };
         // ADR-165: a bound vault stays bound. The new passphrase wrap is sealed under this Mac's device key

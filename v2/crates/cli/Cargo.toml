@@ -22,16 +22,21 @@ mas = ["credmgr-store/mas"]
 
 [dependencies]
 base64 = "0.22"
-credmgr-core = { path = "../core", version = "2.0.0-rc.2" }
-credmgr-keystore = { path = "../keystore", version = "2.0.0-rc.2" }
-credmgr-mcp = { path = "../mcp", version = "2.0.0-rc.2" }
-credmgr-store = { path = "../store", version = "2.0.0-rc.2" }
+credmgr-core = { path = "../core", version = "2.9.1" }
+# The broker's endpoint, the round trip and the "is a broker serving?" probe (X03 PR-3, docs/36_IPC_CRATE.md §7.4).
+credmgr-ipc = { path = "../ipc", version = "2.9.1" }
+credmgr-keystore = { path = "../keystore", version = "2.9.1" }
+credmgr-mcp = { path = "../mcp", version = "2.9.1" }
+credmgr-store = { path = "../store", version = "2.9.1" }
 # `credmgr restore` opens a backup archive with its own passphrase (issue #36). That is
 # the archive's wrap only: no vault data is opened here and no running vault is read.
 secrecy = "0.10.3"
 serde_json = "1"
 # `--copy`: the clipboard clearer is handed the SHA-256 of the copied value, never the value (clip.rs).
 sha2 = "0.10"
+# The request line is built in, and the reply read into, buffers that are wiped when dropped (F-5). Already in the
+# lock through credmgr-ipc and brokerd.
+zeroize = "1.7"
 
 # ADR-148 addendum: `O_NOFOLLOW` / `O_NONBLOCK` for reading `CREDMGR.md` without following a link (the constants
 # only; no unsafe code — `main.rs` keeps `#![forbid(unsafe_code)]`). Already in the lock through brokerd.
@@ -42,5 +47,5 @@ libc = "0.2"
 # ADR-061's `crates/cli/tests/vault_init.rs` needs `set_state_dir_for_test`
 # to keep its fixture broker off the real machine's state directory — same
 # `test-utils` feature `crates/brokerd`'s own tests already build with.
-credmgr-brokerd = { path = "../brokerd", version = "2.0.0-rc.2", features = ["test-utils"] }
+credmgr-brokerd = { path = "../brokerd", version = "2.9.1", features = ["test-utils"] }
 tempfile = "=3.15.0"

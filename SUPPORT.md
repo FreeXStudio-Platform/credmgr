@@ -15,7 +15,7 @@ what to expect.
 
 ## What is and is not supported
 
-- Pre-release versions, including the current `2.0.0-beta.1`, are best-effort. There is no service
+- Every 2.x release so far, including the current `2.9.1` (unsigned), `2.9.0` (unsigned) and `2.0.0-beta.1`, is best-effort. There is no service
   level, no response-time promise and no phone or chat support.
 - Only the current stable version, as published unchanged by FreexStudio, is approved for use under
   the [`LICENSE`](LICENSE). Modified, forked or unofficial builds are not supported.

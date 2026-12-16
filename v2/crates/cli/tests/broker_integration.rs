@@ -2,7 +2,7 @@
 //! decrypts directly." This drives the *real* compiled `credmgr` binary
 //! (via `CARGO_BIN_EXE_credmgr`) as a subprocess against a *real*
 //! `credmgrd` — an actual `BrokerState` seeded with a fixture vault and
-//! served on a real, temporary UDS socket by `server::run` — never a mock,
+//! served on a real, temporary UDS socket by `server::bind_and_run` — never a mock,
 //! never an in-process function call standing in for the wire protocol.
 //!
 //! Also the top-level build prompt's own named demonstration: "`credmgr
@@ -11,9 +11,10 @@
 //! demonstration, driven through real `LOCAL_PEERCRED`/cwd resolution
 //! (`peer.rs`), not a stub.
 
+mod common;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -152,9 +153,10 @@ fn start_fixture_broker() -> Fixture {
         .expect("fixture keystore's own passphrase must unlock its own wrap");
 
     let state_handle = Arc::clone(&state);
-    let socket_path = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket_path).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     // No fixed sleep: poll until the socket is connectable, bounded so a
     // genuine startup failure fails the test instead of hanging it.
@@ -188,7 +190,7 @@ fn credmgr_with_token(
     args: &[&str],
     token: Option<&str>,
 ) -> (bool, String, String) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut command = common::credmgr();
     command
         .args(args)
         .current_dir(cwd)
@@ -254,7 +256,7 @@ fn status_log_names_the_log_file_without_a_broker() {
     let tmp = tempfile::tempdir().unwrap();
     let logs = tmp.path().join("logs");
     let run = |dir: &Path| {
-        let out = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+        let out = common::credmgr()
             .args(["status", "--log"])
             .env("CREDMGR_VAULT_DIR", tmp.path().join("no-vault-here"))
             .env("CREDMGR_LOG_DIR", dir)
@@ -276,7 +278,7 @@ fn status_log_names_the_log_file_without_a_broker() {
     let some = run(&logs);
     assert!(some.contains("(3 KiB; no names or values in it)"), "{some}");
 
-    let both = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let both = common::credmgr()
         .args(["status", "--log", "--ack"])
         .env("CREDMGR_LOG_DIR", &logs)
         .output()
@@ -321,7 +323,7 @@ fn list_and_search_and_get_round_trip_a_real_value() {
 fn set_creates_then_updates_the_same_name() {
     let fixture = start_fixture_broker();
 
-    let created = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let created = common::credmgr()
         .args(["set", "NEW_SECRET", "--node", "acme"])
         .current_dir(&fixture.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -336,7 +338,7 @@ fn set_creates_then_updates_the_same_name() {
     assert!(ok, "{stderr}");
     assert_eq!(stdout.trim(), "first-value");
 
-    let updated = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let updated = common::credmgr()
         .args(["set", "NEW_SECRET", "--node", "acme"])
         .current_dir(&fixture.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -413,7 +415,7 @@ fn node_seal_then_restore_round_trips() {
 fn rotate_replaces_the_value_and_keeps_the_name_reachable() {
     let fixture = start_fixture_broker();
 
-    let rotated = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let rotated = common::credmgr()
         .args(["rotate", "DEPLOY_TOKEN", "--node", "acme"])
         .current_dir(&fixture.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
@@ -623,90 +625,93 @@ fn an_entry_grant_from_the_cli_gets_an_expiry_and_the_broker_caps_it_at_90_days(
     assert!(stderr.contains("--expires-in-days"), "{stderr}");
 }
 
-/// ADR-056: `credmgr unlock`, through the real compiled binary against a
-/// real broker, is the "real, non-fixture client" the mechanism's own exit
-/// criteria name — proving the whole chain end to end: passphrase in over
-/// stdin, `export CREDMGR_TOKEN=` out over stdout, that same token back in
-/// via the env var on a second, independent invocation, unredacted audit out.
+/// ADR-056, as doc 30 §4.4 (X08) changes it: `credmgr unlock`, through the real compiled binary against a real
+/// broker, opens the vault and prints **no** login; `credmgr session -- <command>` is the way to one. The whole chain
+/// end to end: passphrase in over stdin, the vault open, no `CREDMGR_TOKEN` on stdout, then a second, independent
+/// `credmgr session` that hands a `wrapper` login to the command it starts, which reads the unredacted audit.
 #[test]
-fn unlock_through_the_real_binary_prints_a_token_that_reads_unredacted_audit() {
+fn unlock_prints_no_login_and_credmgr_session_hands_one_to_its_command() {
     let fixture = start_fixture_broker();
-    // `start_fixture_broker` pre-unlocks for every *other* test's
-    // convenience — re-lock so this test starts genuinely locked, exactly
-    // what a freshly-started `credmgrd` would be.
+    // `start_fixture_broker` pre-unlocks for every *other* test's convenience: re-lock so this test starts
+    // genuinely locked, exactly what a freshly-started `credmgrd` would be.
     fixture.state.lock();
 
-    // Unlocked from an *unregistered* directory, deliberately — not
-    // `acme_workdir`. `vault.unlock`'s own audit record is stamped with the
-    // *caller's pre-unlock* scope's node (no `params.node` of its own), and
-    // a cwd match would stamp it against "acme", not "global" — invisible
-    // to the very session token this unlock is about to mint (the named
-    // limitation ADR-056 documents: a `global`-scoped token cannot read
-    // "acme"'s audit trail). An unregistered cwd resolves to `global`
-    // (`06 §4` case 3), so the unlock's own record lands where this test's
-    // token can actually see it.
-    let unlock = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    // Run from an *unregistered* directory, deliberately (not `acme_workdir`): `vault.unlock`'s own audit record
+    // is stamped with the caller's pre-unlock scope's node, and an unregistered cwd resolves to `global`
+    // (`06 §4` case 3), so the record lands where a global login can see it.
+    let unlock = common::credmgr()
         .args(["unlock"])
         .current_dir(fixture._tmp.path())
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
+        .env_remove("CREDMGR_LEGACY_UNLOCK")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("failed to launch the credmgr binary");
-    let stdout = write_stdin_and_capture_stdout(unlock, PASSPHRASE);
-
+    let (stdout, stderr) = write_stdin_and_capture_output(unlock, PASSPHRASE);
     assert!(stdout.contains("locked: false"), "{stdout}");
-    let token = stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("export CREDMGR_TOKEN="))
-        .unwrap_or_else(|| panic!("expected an `export CREDMGR_TOKEN=` line in: {stdout}"))
-        .to_string();
     assert!(
-        token.starts_with("cmt_"),
-        "expected a real token id, got: {token}"
+        !stdout.contains("CREDMGR_TOKEN"),
+        "no login is printed: {stdout}"
+    );
+    assert!(
+        stderr.contains("No login was printed") && stderr.contains("credmgr session -- <command>"),
+        "{stderr}"
     );
 
-    let (ok, stdout, stderr) = credmgr_with_token(
-        &fixture,
-        &fixture.acme_workdir,
-        &["audit", "--json"],
-        Some(&token),
-    );
-    assert!(ok, "audit failed: {stderr}");
-    let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("valid JSON");
+    let session = common::credmgr()
+        .args([
+            "session",
+            "--",
+            env!("CARGO_BIN_EXE_credmgr"),
+            "audit",
+            "--json",
+        ])
+        .current_dir(fixture._tmp.path())
+        .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
+        .env_remove("CREDMGR_TOKEN")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("failed to launch the credmgr binary");
+    let (stdout, stderr) = write_stdin_and_capture_output(session, &format!("{PASSPHRASE}\n"));
+    let value: serde_json::Value = serde_json::from_str(stdout.trim())
+        .unwrap_or_else(|e| panic!("valid JSON from the command ({e}): {stdout} / {stderr}"));
     let records = value["records"].as_array().cloned().unwrap_or_default();
     assert!(
         !records.is_empty(),
-        "the unlock that minted this very token must itself be audited: {stdout}"
+        "the unlocks before this command are audited: {stdout}"
     );
     assert!(
         records.iter().any(|r| r.get("decision").is_some()),
-        "a real login token is Origin::HumanUi — unredacted, got: {stdout}"
+        "a real login is Origin::HumanUi, unredacted, got: {stdout}"
     );
+    // The login was the command's alone: nothing of it reached this test's output.
+    assert!(!stderr.contains("cmt_"), "{stderr}");
 }
 
-fn write_stdin_and_capture_stdout(mut child: std::process::Child, value: &str) -> String {
-    use std::io::{Read, Write};
+fn write_stdin_and_capture_stdout(child: std::process::Child, value: &str) -> String {
+    write_stdin_and_capture_output(child, value).0
+}
+
+fn write_stdin_and_capture_output(mut child: std::process::Child, value: &str) -> (String, String) {
+    use std::io::Write;
     child
         .stdin
         .take()
         .unwrap()
         .write_all(value.as_bytes())
         .unwrap();
-    let mut stdout = String::new();
-    child
-        .stdout
-        .take()
-        .unwrap()
-        .read_to_string(&mut stdout)
-        .unwrap();
-    let status = child.wait().unwrap();
+    let output = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(
-        status.success(),
-        "credmgr unlock exited non-zero; stdout so far: {stdout}"
+        output.status.success(),
+        "credmgr exited non-zero; stdout: {stdout}; stderr: {stderr}"
     );
-    stdout
+    (stdout, stderr)
 }
 
 /// ADR-069: `credmgr set` against a locked vault says the write is waiting in
@@ -718,7 +723,7 @@ fn a_locked_write_is_reviewed_and_accepted_through_credmgr_pending() {
     let fixture = start_fixture_broker();
     fixture.state.lock();
 
-    let deposited = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let deposited = common::credmgr()
         .args(["set", "LOCKED_WRITE", "--node", "acme"])
         .current_dir(&fixture.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)

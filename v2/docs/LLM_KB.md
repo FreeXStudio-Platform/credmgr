@@ -9,7 +9,7 @@ This file tells a model everything it needs to drive CredMgr without the app win
 ## 1. Connect
 
 - **Local agents (Claude Code, Cursor, Codex, Gemini CLI, Claude Desktop):** the MCP server runs over stdio. Print the config to paste with `credmgr mcp --print-config`, or let CredMgr add itself with `credmgr agent connect <client>`.
-- **Your scope:** an agent is scoped by its working folder. Start it inside a folder bound to a project; `credmgr_whoami` tells you the node you reach.
+- **Your scope:** an agent is scoped by its agent token: the owner connects a project with `credmgr agent connect <client> --project <node>`, and the client runs `credmgr mcp --agent <id>`. Without a token, an agent started inside a folder bound to a project gets that project (a fallback that warns `folder_scope_deprecated`). `credmgr_whoami` tells you the node you reach.
 - **The vault must be unlocked by the owner** (the app, Touch ID, or `credmgr unlock`). An agent never unlocks it.
 - **Cloud assistants (claude.ai, ChatGPT):** not connected in this version. The planned design keeps values on the Mac and lets a remote assistant use credentials without receiving them (`docs/26` Phase 5).
 
@@ -18,7 +18,8 @@ This file tells a model everything it needs to drive CredMgr without the app win
 | What | macOS | Linux | Windows |
 |---|---|---|---|
 | Vault (encrypted entries, signed registry, audit log) | `~/Library/Application Support/credmgr` | `$XDG_DATA_HOME/credmgr` (`~/.local/share/credmgr`) | `%APPDATA%\credmgr` |
-| State (broker socket, counters) | `~/Library/Application Support/credmgr-state` | `$XDG_STATE_HOME/credmgr` | `%LOCALAPPDATA%\credmgr\state` |
+| State (counters, device key, bind records) | `~/Library/Application Support/credmgr-state` | `$XDG_STATE_HOME/credmgr` | `%LOCALAPPDATA%\credmgr\state` |
+| Broker socket | `<vault>/run/broker.sock` | `<vault>/run/broker.sock` | not built (named pipe, planned) |
 | Settings | inside the signed registry: `global.policy.appPrefs`, `global.policy.revealConfirm`, `<node>.policy` | same | same |
 
 `CREDMGR_VAULT_DIR` and `CREDMGR_STATE_DIR` override both. Values are encrypted per project; names and settings are signed so a changed file is refused.

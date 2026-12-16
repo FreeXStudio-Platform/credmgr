@@ -727,8 +727,8 @@ def build_manifest(features: list[dict], ops_meta: dict, facts: Facts) -> dict:
             "network": "No network listener and no outbound connection.",
         },
         "version": facts.version,
-        "status": f"{facts.version} pre-release",
-        "release_state": "2.0.0-beta.1 is published as an unsigned GitHub pre-release (2026-11-01); this tree is 2.0.0-rc.2, built locally and unsigned, not published. Unsigned and not notarised until a Developer ID is applied. On a Mac with a Secure Enclave, Touch ID and device unlock are available; the passphrase stays the root of trust everywhere else.",
+        "status": f"{facts.version} release",
+        "release_state": "2.9.0 (2026-12-15, a GitHub pre-release) is the last published release; this tree is " + facts.version + ", unsigned, for a GitHub release. Every batch of features moves the minor version and every fix-only release the patch version (ADR-189, ADR-190). Unsigned and not notarised until a Developer ID is applied. On a Mac with a Secure Enclave, Touch ID and device unlock are available; the passphrase stays the root of trust everywhere else.",
         "licence": {
             "name": "FreexStudio Source-Available Licence",
             "pointer": "v2/LICENSE",
@@ -819,7 +819,7 @@ def build_manifest(features: list[dict], ops_meta: dict, facts: Facts) -> dict:
             "notes": [
                 "A secret value is read from stdin and never travels as an argument.",
                 "credmgr mcp starts the MCP server; credmgr help lists every flag.",
-                "`credmgr unlock` prints a login token for a human's shell. It is not for agents.",
+                "`credmgr unlock` prints no login since 2.0.0; `credmgr session -- <command>` and `credmgr unlock --export` give a human one, bound to their own processes. It is not for agents.",
             ],
         },
         "area_titles": AREA_TITLE,

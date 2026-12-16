@@ -19,6 +19,18 @@
 //!
 //! Only the passphrase wrap is sealed. `root.wrap.recovery` is not, by design: the recovery code must open the
 //! vault on a new Mac, after a reinstall, or when the device key is lost (ADR-163, ADR-165).
+//!
+//! **Per-OS behaviour (X14).** Everything this module asks of the system's `/usr/bin/xattr` (Time Machine's
+//! sticky exclusion of the device key, ADR-174 O-2, the value `tmutil addexclusion` writes; and the File Provider
+//! and iCloud attributes that mark a synced folder, ADR-174 O-3) is compiled on macOS only, under
+//! `cfg(target_os = "macos")`, and is byte for byte what it was. On Linux and Windows those calls are documented
+//! no-ops and never errors: [`exclude_from_backups`] answers `Ok(false)`, "nothing to do" (there is no Time
+//! Machine, and no backup tool there has a per-file sticky exclusion this module could set); [`backup_excluded`]
+//! answers `None`, "cannot be told", so `keystore.status` reports no exclusion and no Time Machine warning, and an
+//! older key is never retired for Time Machine's sake; [`xattr_names`] answers no names, so a synced folder is
+//! found there by its path or a `.dropbox` marker only. Nothing is logged for a no-op: this crate has no logger,
+//! and the broker's diagnostic log records a failed exclusion, which a no-op is not. The key file, the seal and
+//! the provenance file (which then says the key was not born excluded) are the same on every OS.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -26,6 +38,7 @@ use std::path::{Path, PathBuf};
 
 use chacha20poly1305::aead::{AeadInPlace, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce, Tag};
+use credmgr_paths::StatePaths;
 use rand_core::{OsRng, RngCore};
 use secrecy::{ExposeSecret, SecretBox};
 use sha2::{Digest, Sha256};
@@ -329,10 +342,17 @@ pub fn key_file_health(path: &Path) -> Option<KeyFileHealth> {
             mode_open: meta.permissions().mode() & 0o077 != 0,
         })
     }
-    #[cfg(not(unix))]
+    // Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): owner and ACL checks are the port's
+    // (register row X12), so the file is reported as failing both checks (fail closed), never as healthy.
+    #[cfg(windows)]
     {
-        Some(KeyFileHealth::default())
+        Some(KeyFileHealth {
+            foreign_owner: true,
+            mode_open: true,
+        })
     }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!("key-file owner and mode checks (key_file_health) is not implemented for this platform (register row X12)");
 }
 
 /// True for a `root.wrap.pass` that has the plain wrap's length and begins with [`MAGIC`]: either a plain wrap
@@ -391,6 +411,21 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// directory, narrowed to `0700` if it is wider (review P2-3: `create_dir_all` and `set_permissions` follow a
 /// symlinked directory and would put the key, and the chmod, wherever it points).
 fn create_private_dir(dir: &Path) -> Result<(), MachineLockError> {
+    // Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): refused before anything is created,
+    // so no key directory ever exists without owner-only access. The ACL implementation is the port's (X12).
+    #[cfg(windows)]
+    {
+        Err(MachineLockError::Io(format!(
+            "{}: owner-only key directory: not implemented on Windows before CredMgr 2.1 (register row X12)",
+            dir.display()
+        )))
+    }
+    #[cfg(not(windows))]
+    create_private_dir_unix(dir)
+}
+
+#[cfg(not(windows))]
+fn create_private_dir_unix(dir: &Path) -> Result<(), MachineLockError> {
     let io = |e: std::io::Error| MachineLockError::Io(e.to_string());
     if let Some(parent) = dir.parent() {
         if !parent.as_os_str().is_empty() {
@@ -430,25 +465,45 @@ fn sync_dir(dir: &Path) -> std::io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-#[cfg(not(unix))]
-fn sync_dir(_dir: &Path) -> std::io::Result<()> {
-    Ok(())
+// Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): refused at run time, so no rename is
+// reported durable when it is not (register row X12).
+#[cfg(windows)]
+fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!(
+            "{}: directory fsync: not implemented on Windows before CredMgr 2.1 (register row X12)",
+            dir.display()
+        ),
+    ))
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!(
+    "directory fsync (sync_dir) is not implemented for this platform (register row X12)"
+);
 
 /// Seal a plain passphrase wrap under `key`. The header is authenticated as associated data, so a key id
 /// swapped in the file fails the tag rather than being believed.
 pub fn seal(key: &DeviceKey, plain: &[u8]) -> Vec<u8> {
+    seal_with_aad(key, plain, &[])
+}
+
+/// [`seal`] with caller data authenticated after the header (`MAGIC ‖ key id ‖ aad`), the file tier of
+/// [`crate::machine_seal::MachineSeal`]. With an empty `aad` the bytes are exactly [`seal`]'s.
+pub fn seal_with_aad(key: &DeviceKey, plain: &[u8], aad: &[u8]) -> Vec<u8> {
     let mut nonce = [0u8; NONCE_LEN];
     OsRng.fill_bytes(&mut nonce);
     let mut out = Vec::with_capacity(HEADER_LEN + plain.len() + TAG_LEN);
     out.extend_from_slice(&MAGIC);
     out.extend_from_slice(&key.id);
     out.extend_from_slice(&nonce);
-    let aad = out[..MAGIC.len() + KEY_ID_LEN].to_vec();
+    let mut ad = out[..MAGIC.len() + KEY_ID_LEN].to_vec();
+    ad.extend_from_slice(aad);
     let mut buffer = plain.to_vec();
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key.key.expose_secret()));
     let tag = cipher
-        .encrypt_in_place_detached(Nonce::from_slice(&nonce), &aad, &mut buffer)
+        .encrypt_in_place_detached(Nonce::from_slice(&nonce), &ad, &mut buffer)
         .expect("ChaCha20Poly1305 encryption of a small payload cannot fail");
     out.extend_from_slice(&buffer);
     out.extend_from_slice(&tag);
@@ -458,6 +513,15 @@ pub fn seal(key: &DeviceKey, plain: &[u8]) -> Vec<u8> {
 
 /// Open a sealed passphrase wrap with `key`, giving back the plain Argon2id wrap.
 pub fn open(key: &DeviceKey, sealed: &[u8]) -> Result<Vec<u8>, MachineLockError> {
+    open_with_aad(key, sealed, &[])
+}
+
+/// [`open`] for bytes sealed by [`seal_with_aad`] with the same `aad`.
+pub fn open_with_aad(
+    key: &DeviceKey,
+    sealed: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, MachineLockError> {
     let key_id = match classify(sealed) {
         WrapForm::Plain => return Err(MachineLockError::NotSealed),
         WrapForm::Damaged => return Err(MachineLockError::Damaged),
@@ -466,7 +530,8 @@ pub fn open(key: &DeviceKey, sealed: &[u8]) -> Result<Vec<u8>, MachineLockError>
     if key_id != key.id {
         return Err(MachineLockError::WrongDeviceKey);
     }
-    let aad = &sealed[..MAGIC.len() + KEY_ID_LEN];
+    let mut ad = sealed[..MAGIC.len() + KEY_ID_LEN].to_vec();
+    ad.extend_from_slice(aad);
     let nonce = &sealed[MAGIC.len() + KEY_ID_LEN..HEADER_LEN];
     let body = &sealed[HEADER_LEN..];
     let (ct, tag) = body.split_at(body.len() - TAG_LEN);
@@ -474,7 +539,7 @@ pub fn open(key: &DeviceKey, sealed: &[u8]) -> Result<Vec<u8>, MachineLockError>
     let cipher = ChaCha20Poly1305::new(Key::from_slice(key.key.expose_secret()));
     match cipher.decrypt_in_place_detached(
         Nonce::from_slice(nonce),
-        aad,
+        &ad,
         &mut buffer,
         Tag::from_slice(tag),
     ) {
@@ -586,6 +651,8 @@ fn decode_hex_loose(text: &str) -> Option<Vec<u8>> {
 
 /// Whether `path` carries Time Machine's sticky exclusion with exactly [`BACKUP_EXCLUDE_VALUE`]. `None` where it
 /// cannot be told: not macOS, or the tool could not be started. The link itself is read, never its target.
+///
+/// Linux and Windows (X14): always `None`, without running anything; there is no Time Machine to ask.
 pub fn backup_excluded(path: &Path) -> Option<bool> {
     #[cfg(target_os = "macos")]
     {
@@ -612,6 +679,10 @@ pub fn backup_excluded(path: &Path) -> Option<bool> {
 /// addexclusion` writes), and check that it reads back. `Ok(true)` when it is excluded now (written by this call
 /// or already there), `Ok(false)` where there is nothing to do (not macOS). Never fatal for a caller: a refusal is
 /// a [`BackupExcludeError`] to log and show, and the key is still the key.
+///
+/// Linux and Windows (X14): always `Ok(false)`, a no-op that runs nothing and is never an error. Time Machine has
+/// no analogue there that a per-file attribute could reach; keeping the device key out of a backup on those
+/// systems is the backup tool's own exclude list, which this module does not edit.
 pub fn exclude_from_backups(path: &Path) -> Result<bool, BackupExcludeError> {
     #[cfg(target_os = "macos")]
     {
@@ -651,12 +722,7 @@ pub fn exclude_from_backups(path: &Path) -> Result<bool, BackupExcludeError> {
 /// `<dir>/lock.key.provenance.json`: when the device key beside it was made, whether it was already excluded from
 /// Time Machine (ADR-174 O-2). Holds the key's id (not secret) and a flag; never the key.
 pub fn key_provenance_path(key_path: &Path) -> PathBuf {
-    let mut name = key_path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".provenance.json");
-    key_path.with_file_name(name)
+    credmgr_paths::provenance_path_for(key_path)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -725,10 +791,11 @@ pub fn retire_device_key(key_path: &Path, key: &DeviceKey) -> Result<PathBuf, Ma
     let dir = key_path
         .parent()
         .ok_or_else(|| MachineLockError::Io("the device key path has no parent".into()))?;
-    let retired = dir.join("retired");
+    let retired = StatePaths::retired_dir_under(dir);
     create_private_dir(&retired)?;
     let _ = exclude_from_backups(key_path);
-    let target = retired.join(format!("{}.key", key_id_hex(&key.id)));
+    let target = StatePaths::retired_key_under(dir, &key_id_hex(&key.id))
+        .map_err(|e| MachineLockError::Io(e.to_string()))?;
     fs::rename(key_path, &target).map_err(io)?;
     let _ = fs::remove_file(key_provenance_path(key_path));
     sync_dir(&retired).map_err(io)?;
@@ -801,6 +868,9 @@ fn is_sync_xattr(name: &str) -> bool {
 }
 
 /// The extended-attribute names on `path` itself (not a link's target). Empty where they cannot be read.
+///
+/// Linux and Windows (X14): always empty, without running anything; the File Provider and iCloud attributes it
+/// looks for are macOS's own.
 pub fn xattr_names(path: &Path) -> Vec<String> {
     #[cfg(target_os = "macos")]
     {
@@ -1156,6 +1226,40 @@ mod tests {
         fs::write(&key, [7u8; DEVICE_KEY_LEN]).unwrap();
         assert_eq!(backup_excluded(&key), None);
         assert_eq!(exclude_from_backups(&key), Ok(false));
+    }
+
+    /// X14: off macOS a device key's whole life (made, sealed under, opened with, retired) runs with the Time
+    /// Machine and extended-attribute calls as no-ops, and none of them fails or claims an exclusion.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn off_macos_the_key_lifecycle_never_fails_on_the_backup_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("machine").join("lock.key");
+        let (key, created) = DeviceKey::load_or_create(&path).unwrap();
+        assert!(created);
+        assert_eq!(backup_excluded(&path), None);
+        assert_eq!(exclude_from_backups(&path), Ok(false));
+        assert!(
+            key_provenance_path(&path).exists(),
+            "the provenance is still written"
+        );
+        assert!(
+            !key_born_excluded(&path, &key.id()),
+            "never claimed excluded off macOS"
+        );
+        let sealed = seal(&key, &plain());
+        assert_eq!(open(&key, &sealed).unwrap(), plain());
+        let retired = retire_device_key(&path, &key).unwrap();
+        assert!(retired.exists() && !path.exists());
+        assert_eq!(backup_excluded(&retired), None);
+        assert!(xattr_names(dir.path()).is_empty());
+        assert!(xattr_names(&retired).is_empty());
+        assert_eq!(
+            exclude_from_backups(&dir.path().join("missing")),
+            Ok(false),
+            "not even a missing file is an error"
+        );
+        assert_eq!(synced_folder(dir.path(), Some(dir.path())), None);
     }
 
     /// ADR-174 O-3: iCloud Drive, a CloudStorage provider (named without the account), and a `.dropbox` marker in

@@ -1,13 +1,16 @@
 # gitleaks configuration for this repository.
 #
-# It extends the default rule set and adds exactly one allowance: the bare OpenSSH key header that the
+# It extends the default rule set and adds two narrow allowances. The first is the bare OpenSSH key header that the
 # field-parser tests use as a worked example. That header declares cipher "none", KDF "none" and one
 # key, and carries no key material.
 #
-# The allowance is the secret itself, not a file: the base64 header must be followed DIRECTLY by the END
+# That allowance is the secret itself, not a file: the base64 header must be followed DIRECTLY by the END
 # marker. A real key has its key material between the two, so it does not match - in any file, including
 # the two that carry the example. (Do not add a `paths` list here: combined with `condition = "AND"` that
 # collapses to "everything in these files" in gitleaks 8.30 and would hide a real key placed in them.)
+#
+# The second is four exact digests (nodeKeySha256) in the throw-away vaults under v2/fixtures/vaults, whose
+# passphrase is published beside them. Each value is spelled out in full; no pattern and no path is allowed.
 title = "CredMgr gitleaks configuration"
 
 [extend]
@@ -17,4 +20,13 @@ useDefault = true
 description = "synthetic OpenSSH header used as a parser test fixture (no key material)"
 regexes = [
   '''b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAAB(?:\\n\\)?\s*-----END OPENSSH PRIVATE KEY-----''',
+]
+
+[[allowlists]]
+description = "node-key digests in the synthetic upgrade-fixture vaults"
+regexes = [
+  '''^b08d6cbd54161d4dce21c619caaf7fdc5a9be1e0b934f470408eeed989747e64$''',
+  '''^eadf27fe961096647486776d97b000d1885f46ebcef8c8ed75a76696a593dffa$''',
+  '''^aaac84896624055d4f5b0ea012fb14d374886b51817fbaa392148dbec3298d68$''',
+  '''^c155b86781ab22ddb0f6e43af6d95d370a89090cf6ce821749318a0f1aa678f3$''',
 ]

@@ -26,6 +26,7 @@
 
 mod f1_support;
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -406,11 +407,10 @@ fn an_agent_in_a_registered_project_folder_is_refused_through_the_server() {
     let before = wraps(&v);
     let (answer, _) = server::handle_request_at(
         &state,
-        &credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: Some(workdir.to_string_lossy().into_owned()),
-        },
+        &PeerIdentity::for_test_this_process(
+            OwnerId::for_test(501),
+            Some(&workdir.to_string_lossy()),
+        ),
         &Request {
             id: "r".into(),
             op: "vault.recover".into(),
@@ -459,11 +459,10 @@ fn an_agent_in_a_registered_project_folder_is_refused_by_a_freshly_started_broke
     let before = wraps(&v);
     let (answer, _) = server::handle_request_at(
         &fresh,
-        &credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: Some(workdir.to_string_lossy().into_owned()),
-        },
+        &PeerIdentity::for_test_this_process(
+            OwnerId::for_test(501),
+            Some(&workdir.to_string_lossy()),
+        ),
         &Request {
             id: "r".into(),
             op: "vault.recover".into(),
@@ -768,7 +767,12 @@ fn through_the_server_it_shares_the_unlock_backoff_both_ways_round() {
     )
     .expect("the right code after the lockout");
     assert_eq!(answer["locked"], json!(false));
-    assert_eq!(state.auth_backoff.remaining_lockout(501, after), None);
+    assert_eq!(
+        state
+            .auth_backoff
+            .remaining_lockout(&OwnerId::for_test(501), after),
+        None
+    );
 }
 
 /// After a crash before the commit, a fresh broker opens the vault with the old passphrase and the old code,
@@ -1338,11 +1342,10 @@ fn gate_recover_from(
 ) -> Result<Value, OpError> {
     server::handle_request_at(
         state,
-        &credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: cwd.map(|c| c.to_string_lossy().into_owned()),
-        },
+        &PeerIdentity::for_test_this_process(
+            OwnerId::for_test(501),
+            cwd.map(|c| c.to_string_lossy().into_owned()).as_deref(),
+        ),
         &Request {
             id: "r".into(),
             op: "vault.gate_recover".into(),

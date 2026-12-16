@@ -5,7 +5,8 @@
 #
 # What it does, in order, on the artefacts `release.sh` and `release-app.sh` left in dist/:
 #   1. signs every executable with the hardened runtime and a secure timestamp: bin/credmgr, bin/credmgrd,
-#      bin/credmgr-presence in the tarball staging tree, then the Touch ID helper and the bundled broker
+#      bin/credmgr-presence and bin/credmgr-session-watch in the tarball staging tree, then the Touch ID helper,
+#      the session-lock helper and the bundled broker
 #      (credmgrd, ADR-157) inside CredMgr.app, then the app itself (inside-out, never --deep for signing);
 #   2. verifies the signatures (codesign --verify --strict, spctl);
 #   3. submits the app (zipped) and the tarball's binaries (zipped) to Apple's notary service and waits;
@@ -97,7 +98,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/credmgr-sign.XXXXXX"); trap 'rm -rf "$WORK"' E
 SIGN=(codesign --force --options runtime --timestamp --sign "$IDENTITY")
 
 echo "== 1. sign the app, inside-out"
-for exe in "$APP/Contents/MacOS/credmgr-presence" "$APP/Contents/MacOS/credmgrd"; do
+for exe in "$APP/Contents/MacOS/credmgr-presence" "$APP/Contents/MacOS/credmgr-session-watch" "$APP/Contents/MacOS/credmgrd"; do
   [[ -f "$exe" ]] && run "${SIGN[@]}" "$exe"
 done
 MAIN="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
@@ -107,7 +108,7 @@ run "${SIGN[@]}" --entitlements "$ENT" "$APP"
 echo "== 1b. sign the CLI tarball's binaries"
 tar -xzf "$TAR" -C "$WORK"
 TREE=$(find "$WORK" -maxdepth 1 -mindepth 1 -type d | head -1)
-for b in credmgr credmgrd credmgr-presence; do
+for b in credmgr credmgrd credmgr-presence credmgr-session-watch; do
   [[ -f "$TREE/bin/$b" ]] && run "${SIGN[@]}" "$TREE/bin/$b"
 done
 # ADR-148 (P3): signing changed the binaries' bytes, so the tarball's own SHA256SUMS is rewritten (same rule

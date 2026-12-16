@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-10-31
 ---
 
-<!-- artifact-hardened: Approved With Known Risks @ 3d8545f on 2026-10-31 via three-pass-v1. Evidence: every gate green on the code at 34542f8 (workspace 910 tests in 59 binaries, desktop bridge 202, endpoint matrix 55/55 operations and 243 rows, clippy, fmt, cargo deny, cargo audit, desktop unit, e2e and real-daemon suites, strict public export PASS); final adversarial audit v2/docs/release-verification/AUDIT_2026-10-31.md (the P0 and both P1 fixed, re-verified twice); known risks K-1 to K-19 in v2/docs/PHASE8_AUDIT_REPORT.md sections 4 and 7, each with bound, owner and resolution. Known risks that bear on this document: K-12 GitHub CI has not run on this release (billing); K-14 the idle lock and a real sleep or screen lock were not exercised by hand on this build; K-19 a seed in an unrecognised shape is not protected until its owner types it. Not a claim about anything after 3d8545f. -->
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-30 (register row D25: the broker-op, bridge and CLI figures and the audit-retention statement brought into line with the code, no decision changed; this document is expected to retire to history, register D16). Earlier stamp, now void because the body changed: Approved With Known Risks @ 3d8545f on 2026-10-31 via three-pass-v1. Evidence: every gate green on the code at 34542f8 (workspace 910 tests in 59 binaries, desktop bridge 202, endpoint matrix 55/55 operations and 243 rows, clippy, fmt, cargo deny, cargo audit, desktop unit, e2e and real-daemon suites, strict public export PASS); final adversarial audit v2/docs/release-verification/AUDIT_2026-10-31.md (the P0 and both P1 fixed, re-verified twice); known risks K-1 to K-19 in v2/docs/PHASE8_AUDIT_REPORT.md sections 4 and 7, each with bound, owner and resolution. Known risks that bear on this document: K-12 GitHub CI has not run on this release (billing); K-14 the idle lock and a real sleep or screen lock were not exercised by hand on this build; K-19 a seed in an unrecognised shape is not protected until its owner types it. Not a claim about anything after 3d8545f. -->
 # Build plan — empty repo to shipped organisation product
 
 `CredMgr V2` · every phase, what closed, what only partly closed, and what remains after the UI lands · `2026-10-31`
@@ -23,7 +23,7 @@ last_reviewed: 2026-10-31
 > 2026-08-18 pass — a gate re-enrolment path no test exercised — and was met on 2026-09-24 by the last door,
 > `ADR-064`.) `ADR-046` required exactly this reporting. Phase 6 (the UI) was not built by this chain;
 > `v2/apps/desktop/` hosts the finished design, precompiled under the strict CSP (`ADR-075`), with every screen
-> wired to the broker — reads and writes — over a **built** command bridge reaching all 55 broker ops
+> wired to the broker — reads and writes — over a **built** command bridge reaching every broker op (111 on 2026-11-30, measured from `ops.rs`)
 > (`ADR-062`, `ADR-078`, `ADR-087`, `ADR-090`). Its exit gate is **partly met**: the real-app pass was walked by a
 > person on 2026-10-18 (190 rows pass, 7 fail, 85 not pressed; no P0) and its B20 merge re-walked in the built
 > `.app` on 2026-10-31 (`RELEASE_VERIFICATION.md` §8, §13), the real-daemon journey suite exists and its drift
@@ -66,7 +66,7 @@ exist in any form.
 | 4 · CLI | `built` | `crates/cli/`; `tests/broker_integration.rs`, `tests/no_secret_in_argv.rs`, `tests/emergency_decrypt.rs` |
 | 5 · 2FA and the native shell | **`partial`** | built: `tests/phase5_gate.rs`, `tests/phase5_totp_items.rs`, `tests/durable_vault.rs`, `crates/mcp/tests/i13_tool_registry.rs`. **2 of 7 gate lines fully met** (gate re-enrolment after device loss met 2026-09-24, `ADR-064`) — unbuilt: the three hardware keystore tiers, the per-platform tier report (`ADR-046`, and §2.6). The second factor is one vault-wide gate; a per-node secret is deferred to `2.0.0` (`ADR-093`, issue #16) |
 | 6 · UI | **`partial`** | `v2/apps/desktop/` hosts the precompiled design (`ADR-075`) and every screen is wired to the broker; 703 front-end unit tests, 664 Playwright tests listed, 80 real-daemon journeys, a design audit probe (87 states); the human checklist was walked 2026-10-18 (190 pass, 7 fail, 85 not pressed) and the B20 merge re-walked 2026-10-31 (`RELEASE_VERIFICATION.md` §8, §13); gate lines not evidenced remain (§4); open P2/P3 findings are issues #23–#27 (`2.0.0-rc.1`) |
-| — · Tauri↔broker bridge | `built` | `apps/desktop/src-tauri/src/commands.rs`, 55 of 55 ops (`ADR-057`, `ADR-062`, `ADR-078`, `ADR-087`, `ADR-090`) plus four shell commands; 202 tests listed (2026-10-31), in CI as `security.yml` → `v2-desktop-bridge` |
+| — · Tauri↔broker bridge | `built` | `apps/desktop/src-tauri/src/commands.rs`, 111 of 111 ops plus 18 shell commands (129 in `generate_handler!`, measured 2026-11-30 from `src-tauri/src/lib.rs`; `ADR-057`, `ADR-062`, `ADR-078`, `ADR-087`, `ADR-090`); the bridge's test count is in `BUILD_LOG.md`'s latest entry, in CI as `security.yml` → `v2-desktop-bridge` |
 | 7 · Hardening and closeout | `built` | `crates/cli/tests/success_criteria.rs`; `BUILD_LOG.md` Session 15; `v2/.phase7-gate-green` |
 | 8 · Final adversarial audit | `built` | `docs/PHASE8_AUDIT_REPORT.md`, **Approved With Known Risks**; `v2/.build-complete` |
 | 9 · Integration | `partial` | the bridge is built (`ADR-062`) and the screens are wired to it; the end-to-end flows against a real vault (80 journeys) and the human checklist (2026-10-18, 2026-10-31) now exist; still missing: the performance budget measured, and the rows the checklist marks fail or not pressed (§5.1) |
@@ -218,8 +218,9 @@ directory (`crates/store/tests/` holds one golden test, `alpha6_golden.rs`).
 - [x] File modes are asserted, not assumed: `0700` directories, `0600` files.
 
 **One retention number, to stop a recurring conflation.** The 7-day window above is the
-soft-delete and seal recovery window. It is **not** the audit-log retention period, which is
-**12 months** (`03_DATA_MODEL.md §9`). The two have been read as one figure before; they are
+soft-delete and seal recovery window. It is **not** an audit-log retention period: there is
+none in 2.x (ADR-174 item 13: no `audit.purge`, the full chain is kept; `03_DATA_MODEL.md §9`), and the
+12 months this plan once named were declined. The two have been read as one figure before; they are
 different mechanisms with different owners.
 
 ### 2.4 Phase 3 · Broker — **`built`**
@@ -444,10 +445,10 @@ second factor" step-up, and the Lock screen's list of waiting agent requests wit
 (`ADR-088`, `ADR-090`, `ADR-091`). A control with no operation behind it was removed rather than left mocked, and no
 screen carries a "mock" or "not built" marker (`tests/e2e/no-mock-badges.spec.ts`; an in-memory demo vault exists only
 for development and test builds and is dropped from release bundles). Beneath it, the Tauri↔broker command bridge
-(`src-tauri/src/commands.rs`), exposing **all 55 broker ops** — eight hand-written by `ADR-057`
+(`src-tauri/src/commands.rs`), exposing **every broker op** (111 on 2026-11-30, measured from `ops.rs`) — eight hand-written by `ADR-057`
 (`vault.status`, `vault.unlock`, `vault.gate_verify`, `vault.lock`, `whoami`, `graph.snapshot`,
-`entry.list`, `entry.reveal`) and the other 47 generated from one `bridge_ops!` table — plus four shell
-commands of its own (`entry_copy` and `copy_text` for the concealed clipboard, `fields_preview`, which runs the bulk
+`entry.list`, `entry.reveal`) and the rest generated from one `bridge_ops!` table — plus shell
+commands of its own (18 on 2026-11-30; the first four were `entry_copy` and `copy_text` for the concealed clipboard, `fields_preview`, which runs the bulk
 grammar locally so the broker never parses it, and `app_icon_set`) and lock-on-sleep, with a typed TypeScript client and a real Content
 Security Policy in `tauri.conf.json`. The bridge holds the session token in Rust and never returns it to the webview;
 tests hold that invariant (`tests/bridge_wire.rs::the_session_token_is_captured_attached_and_never_returned`,
@@ -560,7 +561,7 @@ second was built ahead of the first:
 
 **Exit gate.**
 - [ ] Phase 6's exit gate passes in full, against the real application rather than a fixture — partly (§4).
-- [x] All 55 broker ops are reachable from `invoke()` —
+- [x] Every broker op is reachable from `invoke()` (111 of 111 on 2026-11-30) —
       `drift_guards.rs::the_bridge_covers_every_op_the_broker_dispatches_and_nothing_else` proves
       it in both directions: every op has a command, and no command names an op the broker does
       not dispatch (`ADR-062`).
@@ -706,7 +707,7 @@ document is a resolved specification, not a proposal set.
   uses rather than as a second parallel permission system.
 - **Vault-to-vault sync over a pairing code** (`22 §4.2`) — gated on the §3 decision.
 - **Retention, deletion and purge scope** (`22 §4.3`), which must not be conflated with either
-  the 7-day soft-delete window or the 12-month audit retention (§2.3).
+  the 7-day soft-delete window; the audit log has no retention period in 2.x, the full chain is kept (§2.3).
 - **Licensing** (`22 §4.4`, `ADR-074`) — CredMgr is **MIT for everyone and nothing is gated by a
   licence or a payment**. The only licensing work left is an *optional* commercial-licence
   certificate: if it is a signed file it is **Ed25519, one keypair, no machine binding**, and it
@@ -867,8 +868,8 @@ gate and the last door).
 exclusion; `crates/keystore/src/` for what Phase 5 did and did not build (`lib.rs`, `error.rs`,
 `backup_passphrase.rs`, `software.rs` — no platform module of any kind); `crates/core/Cargo.toml`
 for the absence of a signature primitive; `apps/desktop/src-tauri/src/commands.rs` for the
-bridge's 55 of 55 ops; `crates/brokerd/src/ops.rs` for the 55 (counted with
-`tools.corpus_check.broker_ops()`); `crates/cli/src/main.rs` for the 27 top-level subcommands;
+bridge's ops (111 of 111 on 2026-11-30); `crates/brokerd/src/ops.rs` for the 111 (counted with
+`tools.corpus_check.broker_ops()`); `crates/cli/src/main.rs` for the 52 top-level subcommands (its dispatch table, 2026-11-30);
 `scripts/release.sh`, `release-app.sh`, `release-lib.sh`, `fresh-install-check.sh` and `v2/Cargo.toml` for §5.3's built slice.
 
 **Tests.** `crates/brokerd/tests/isolation.rs` — I-1…I-25 and I-27…I-29 (there is no I-26) with I-10 implemented nowhere, stated

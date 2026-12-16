@@ -155,7 +155,9 @@ pub(crate) fn cmd_recover(mut args: Vec<String>) -> Result<(), String> {
             return Err("the two new passphrases differ - nothing was changed".to_string());
         }
     }
-    let mut params = json!({ "recoveryCode": code.as_str(), "newPassphrase": new.as_str() });
+    // Doc 30 §4.4: a recovery opens the vault and mints no login, like `credmgr unlock`.
+    let mut params =
+        json!({ "recoveryCode": code.as_str(), "newPassphrase": new.as_str(), "login": false });
     let mut answer = call("vault.recover", params.clone());
     if matches!(&answer, Err(e) if e.starts_with("two_factor_required")) {
         let factor = ask_secret("Authenticator code (or one of its printed backup codes)")?;
@@ -203,12 +205,10 @@ pub(crate) fn cmd_recover(mut args: Vec<String>) -> Result<(), String> {
         println!(
             "note: the change is committed and the vault locked itself; unlock with the NEW passphrase to finish it"
         );
-    } else if let Some(token) = value["token"].as_str() {
-        println!("export CREDMGR_TOKEN={token}");
-        println!(
-            "# CREDMGR_TOKEN opens every project in this vault until it locks - \
-             keep it out of any shell an AI agent runs in. (Unlocked from inside a project's folder it \
-             reaches that project only, and only from that folder.)"
+    } else {
+        eprintln!(
+            "# For owner commands run them in a session:  credmgr session -- <command>   \
+             (or `credmgr session` for a shell)"
         );
     }
     wipe_strings(&mut value);

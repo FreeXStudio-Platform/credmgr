@@ -9,6 +9,8 @@
        prompt).  It is dropped whenever the vault locks.  A passphrase is NOT in it: the prompt's inputs are uncontrolled and
        their text is read at the moment of the call (this._adminPass), so a passphrase never sits in React state. */
 
+import { FONT_LICENCES } from "./font-licences.js";
+import { focusUnlessReached } from "./focus.js";
 import { admin, AUTO_LOCK_CHOICES, classifyError, errorCode, PREF_KEYS, RETAIN_CHOICES, REVEAL_CHOICES, savePrefs, session as sessionActions, storedPrefs } from "../../vault/index";
 
 /** The five donation addresses.  They are copied from v2/DONATE.md; tests/unit/wp-d.test.ts holds the two in step. */
@@ -49,6 +51,13 @@ const PROMPTS = {
     body:'Rebuilds the registry from the most recent backup. Enter the passphrase that backup was made with. It asks for Touch ID. If Touch ID is not set up the broker refuses and nothing changes.' }
 };
 
+/** What the grant dialog is still missing, in the order the form asks for it; '' when Create grant can be pressed.  Pure. */
+export function grantMissing(g, scope){
+  if(!g.reason || g.reason.trim().length < 8) return 'Create grant needs a reason of at least 8 characters.';
+  if(g.from === g.to) return 'Create grant needs two different nodes.';
+  if(!scope || !scope.length) return 'Create grant needs at least one of read, reveal values or notes ticked.';
+  return '';
+}
 const pad = (n) => String(n).padStart(2, '0');
 /** `MM-DD HH:MM:SS`, local time. */
 const fmtTime = (ts) => { const d = new Date(ts * 1000); return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
@@ -346,7 +355,7 @@ export const settingsMethods = {
   wipeAdminPass(){ this._adminPass=''; this._adminRepeat=''; this._adminNew=''; this._adminNewRepeat=''; try{ document.querySelectorAll('input[data-admin-pass]').forEach((el)=>{ el.value=''; }); }catch(e){} },
   /** Move the keyboard into a dialog that opened over an overlay (core.js only focuses a dialog when nothing was open before it). */
   /** The scheduled focus move.  `data-focus-settled` marks the element the move has landed on, so a test (and anything assistive) can wait for the move instead of racing it. */
-  focusLater(selector){ setTimeout(()=>{ try{ const el=document.querySelector(selector); if(el){ el.focus(); el.setAttribute('data-focus-settled','true'); } }catch(e){} },40); },
+  focusLater(selector){ setTimeout(()=>{ try{ focusUnlessReached(document.querySelector(selector)); }catch(e){} },40); }, // T26: not over a text control the user already reached
   labelOf(id){ const n=this.node(id); return n?n.label:String(id); },
   entryNameOf(node,id){ const e=(this.vault.entries[node]||[]).find((x)=>x.id===id); return e?e.name:String(id); },
 
@@ -603,6 +612,7 @@ export const settingsMethods = {
     const g=s.grant;
     const grantScope=['read','reveal','notes'].filter((k)=>g.caps[k]);
     const grantSaveDisabled=isLite||busy||g.reason.trim().length<8||g.from===g.to||!grantScope.length;
+    const grantNeeds=isLite||busy?'':grantMissing(g,grantScope); // why Create grant is dimmed: a dimmed button that does not say why looks like a button that does nothing
     // the second factor: what this session can honestly say
     const gate=this.model.gateConfirmed;
     const gf=s.gateFlow, gfs=gf&&s.dialog==='gateEnrol'?gf.step:'';
@@ -657,6 +667,8 @@ export const settingsMethods = {
       grantReason:g.reason,
       onGrantReason:(ev)=>this.setState({grant:{...g,reason:ev.target.value}}),
       grantSaveDisabled,
+      grantNeeds,
+      grantNeedsShow:!!grantNeeds,
       confirmGrant:()=>this.doCreateGrant(),
       // the presence notice dialog: a refusal explained, not a Touch ID prompt
       dlgTouch:s.dialog==='touch',
@@ -669,6 +681,7 @@ export const settingsMethods = {
       aboutIsDonate:s.aboutTab==='donate',
       aboutIsPrivacy:s.aboutTab==='privacy',
       aboutIsLicenses:s.aboutTab==='licenses',
+      aboutFontLicences:FONT_LICENCES.map((f)=>({name:f.name,text:f.text})),
       aboutBuild:typeof __CREDMGR_BUILD_COMMIT__==='string'&&__CREDMGR_BUILD_COMMIT__?__CREDMGR_BUILD_COMMIT__:'unknown', // the commit this bundle was built from (vite.config.ts `define`)
       aboutVersion:s.appVersion||(DEMO_BUILD&&this.model.kind==='demo'?'browser preview':(s.versionFailed?'unknown':'…')),
       goDonate:(ev)=>{ev.stopPropagation();this.setState({aboutTab:'donate'});},

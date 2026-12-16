@@ -1,58 +1,53 @@
-//! One request, one response, over the broker's Unix domain socket.
+//! One request, one response, over the broker's local socket.
 //!
-//! Mirrors `crates/cli/src/transport.rs` — deliberately, because that file is
-//! the reference implementation of `10_API_AND_MCP.md §1` and reinventing the
-//! framing would be the one place a second client could disagree with the
-//! first about what the protocol is. Same shape: connect, write one
-//! newline-terminated JSON object, read exactly one line back, close.
+//! X03 PR-5 (ADR-182, `docs/36_IPC_CRATE.md §7.6`): the socket itself is
+//! `credmgr-ipc`'s ([`credmgr_ipc::round_trip`]), the same client the CLI and
+//! the MCP server use, so no second client can disagree with the first about
+//! the framing of `10_API_AND_MCP.md §1`: connect, write one newline-terminated
+//! JSON object, read exactly one line back, close. This module builds the
+//! request, checks that the reply answers it and adjudicates it.
 //!
-//! Three things this adds over the CLI's copy, each because a GUI has a
-//! constraint a one-shot CLI process does not:
+//! Two things a GUI needs that a one-shot CLI process does not:
 //!
 //! 1. **A read timeout.** A CLI that hangs is a terminal the user can Ctrl-C.
 //!    A desktop app that hangs is a frozen window. If the deadline passes the
 //!    call fails — note that the broker may still have *performed* the
 //!    operation; a timeout is "I did not learn the answer", never "it did not
 //!    happen".
-//! 2. **The response `id` is checked against the request's.** The CLI sends a
-//!    constant `"1"` and does not verify the echo. Reading a reply that
-//!    belongs to a different request would be a serious bug, and on a
-//!    one-round-trip-per-connection protocol it costs one comparison to make
-//!    it impossible to miss.
-//! 3. **Unix-only, explicitly.** `credmgrd` itself is Unix-only today —
-//!    `server.rs` binds `std::os::unix::net::UnixListener`, so there is no
-//!    Windows named pipe on the other end to talk to yet
-//!    (`16_CROSS_PLATFORM.md` plans one). Rather than fail to compile on
-//!    Windows, this returns an honest "unsupported on this platform" error,
-//!    so the desktop shell still builds everywhere and says why.
+//! 2. **The response `id` is checked against the request's** (F-3, now shared
+//!    with the CLI and the MCP server through [`credmgr_ipc::check_echo`]).
+//!    Reading a reply that belongs to a different request would be a serious
+//!    bug, and it costs one comparison to make it impossible to miss.
+//!
+//! The broker runs only on Unix today; there is no Windows named pipe on the
+//! other end to talk to yet (`16_CROSS_PLATFORM.md` plans one for 2.1). On
+//! Windows `credmgr-ipc` answers `Unsupported`, which this module reports as
+//! `platform_unsupported`, so the desktop shell still builds everywhere and
+//! says why.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
+
+use credmgr_ipc::{ClientOptions, Endpoint, IpcError};
 
 use crate::error::BridgeError;
+
+use credmgr_ipc::next_request_id;
 
 /// Generous enough for `vault.unlock`, which does Argon2id key derivation
 /// before it answers; short enough that a wedged broker does not leave the
 /// window spinning indefinitely.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Monotonic per-process request id. Not a clock and not random — the
-/// engine's determinism convention — and only ever used to prove a response
-/// belongs to the request that produced it.
-static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
-
-fn next_request_id() -> String {
-    NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed).to_string()
-}
-
 /// Send one op and return its `value` on success, or the typed denial.
 ///
 /// `token` is attached here, Rust-side. Nothing above this function in the
 /// call graph hands a token to the webview — see [`crate::session`].
 pub fn call(
-    socket: &std::path::Path,
+    socket: &Path,
     op: &str,
     token: Option<&str>,
     params: Value,
@@ -64,9 +59,8 @@ pub fn call(
 /// `value` (ADR-077: "every decision appends one audit record"). `None` when the
 /// envelope has none (the record is best-effort on a locked vault). The shell
 /// hands it to the page for the changing ops only (`commands::AUDIT_PASSTHROUGH`).
-#[cfg(unix)]
 pub fn call_audited(
-    socket: &std::path::Path,
+    socket: &Path,
     op: &str,
     token: Option<&str>,
     params: Value,
@@ -78,63 +72,90 @@ pub fn call_audited(
     result
 }
 
-#[cfg(unix)]
+/// The broker's endpoint for the vault whose socket the shell resolved
+/// ([`crate::vault_paths::socket_in`]). The shell still resolves its own vault
+/// folder until X04 (`docs/36_IPC_CRATE.md §7.6`); the endpoint is built by
+/// `credmgr-ipc` from that folder, as the CLI and the MCP server build theirs.
+fn endpoint_for(socket: &Path) -> Result<Endpoint, BridgeError> {
+    let vault = socket
+        .parent()
+        .and_then(Path::parent)
+        .filter(|vault| crate::vault_paths::socket_in(vault) == socket)
+        .ok_or_else(|| {
+            BridgeError::transport(format!(
+                "could not connect to credmgrd at {}: not a vault's broker socket (<vault>/run/broker.sock)",
+                socket.display()
+            ))
+        })?;
+    Endpoint::for_vault_dir(vault).map_err(|e| from_ipc(socket, e))
+}
+
+/// The bridge error for each way `credmgr-ipc`'s round trip can fail, worded as the shell's own client worded them
+/// before X03.
+fn from_ipc(socket: &Path, e: IpcError) -> BridgeError {
+    match e {
+        IpcError::NotRunning(e) | IpcError::Connect(e) => BridgeError::transport(format!(
+            "could not connect to credmgrd at {}: {e} (is it running?)",
+            socket.display()
+        )),
+        IpcError::TimedOut(limit) => BridgeError::transport(format!(
+            "no response from credmgrd within {limit:?}; it may still have done what was asked"
+        )),
+        IpcError::Closed => {
+            BridgeError::transport("credmgrd closed the connection without answering")
+        }
+        // X03 PR-6: refused before anything was sent — a socket path over the system's limit (E-2), or a
+        // listener that is not a trusted credmgrd (IPC-9a). Doc 28 §8.3: `broker_unreachable`, with the crate's text.
+        e @ (IpcError::PathTooLong { .. } | IpcError::ForeignServer(_)) => {
+            BridgeError::transport(e.to_string())
+        }
+        // F-4, and a request line holding a newline (a caller's bug): `malformed_response` (doc 28 §8.3, doc 36 §4.6).
+        e @ (IpcError::TooLarge { .. } | IpcError::NewlineInRequest) => {
+            BridgeError::protocol(e.to_string())
+        }
+        IpcError::Unsupported(_) => BridgeError::bridge(
+            "platform_unsupported",
+            "credmgrd speaks a Unix domain socket; this platform has no transport to it yet \
+             (16_CROSS_PLATFORM.md plans a Windows named pipe)",
+        ),
+        other => BridgeError::transport(format!("i/o error talking to credmgrd: {other}")),
+    }
+}
+
 fn call_audited_inner(
-    socket: &std::path::Path,
+    socket: &Path,
     op: &str,
     token: Option<&str>,
     params: Value,
 ) -> Result<(Value, Option<String>), BridgeError> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::os::unix::net::UnixStream;
-
-    let stream = UnixStream::connect(socket).map_err(|e| {
-        BridgeError::transport(format!(
-            "could not connect to credmgrd at {}: {e} (is it running?)",
-            socket.display()
-        ))
-    })?;
-    stream
-        .set_read_timeout(Some(READ_TIMEOUT))
-        .map_err(|e| BridgeError::transport(format!("could not set a read timeout: {e}")))?;
-
-    let mut writer = stream
-        .try_clone()
-        .map_err(|e| BridgeError::transport(format!("could not clone the socket: {e}")))?;
-    let mut reader = BufReader::new(stream);
+    let endpoint = endpoint_for(socket)?;
 
     let id = next_request_id();
     let request = json!({ "id": id, "op": op, "token": token, "params": params });
-    writeln!(writer, "{request}")
+    let mut line = Zeroizing::new(Vec::new());
+    serde_json::to_writer(&mut *line, &request)
         .map_err(|e| BridgeError::transport(format!("could not send the request: {e}")))?;
+    drop(request);
 
     // The reply line may be a revealed secret (`entry.reveal`, and `entry_copy`
-    // above it), so the buffer that holds it is wiped when this function returns.
-    // `BufReader`'s own 8 KiB buffer and the kernel's socket buffer are not
-    // reachable from here: this narrows the number of plaintext copies, it does
-    // not claim to remove them (see `crate::clipboard`, "Memory").
-    let mut line = zeroize::Zeroizing::new(String::new());
-    reader.read_line(&mut line).map_err(|e| {
-        BridgeError::transport(format!(
-            "no response from credmgrd within {READ_TIMEOUT:?}: {e}"
-        ))
-    })?;
+    // above it), so `credmgr-ipc` reads it into a buffer that is wiped when it
+    // is dropped (F-5), and it is parsed from there without a copy. The
+    // kernel's socket buffer is not reachable from here: this narrows the
+    // number of plaintext copies, it does not claim to remove them (see
+    // `crate::clipboard`, "Memory").
+    // X03 PR-6 (`docs/36_IPC_CRATE.md §4.5.1`, §9 Q-8): besides its own sibling and the app bundle's, the shell
+    // trusts the `credmgrd` its launch agent starts, and no other `daemon_candidates` entry.
+    let options = ClientOptions {
+        read_timeout: Some(READ_TIMEOUT),
+        also_trust: crate::login_agent::locate_daemon().into_iter().collect(),
+        ..ClientOptions::default()
+    };
+    let reply =
+        credmgr_ipc::round_trip(&endpoint, &line, &options).map_err(|e| from_ipc(socket, e))?;
+    let reply = std::str::from_utf8(&reply)
+        .map_err(|e| BridgeError::protocol(format!("response was not UTF-8: {e}")))?;
 
-    interpret_audited(&id, &line)
-}
-
-#[cfg(not(unix))]
-pub fn call_audited(
-    _socket: &std::path::Path,
-    _op: &str,
-    _token: Option<&str>,
-    _params: Value,
-) -> Result<(Value, Option<String>), BridgeError> {
-    Err(BridgeError::bridge(
-        "platform_unsupported",
-        "credmgrd speaks a Unix domain socket; this platform has no transport to it yet \
-         (16_CROSS_PLATFORM.md plans a Windows named pipe)",
-    ))
+    interpret_audited(&id, reply)
 }
 
 /// The pure half — parse and adjudicate one response line. Split out so the
@@ -161,7 +182,7 @@ pub fn interpret_audited(
     // response to a real failure, not a desynchronised stream, so it is
     // adjudicated below like any other denial rather than rejected here.
     let echoed = body.get("id").and_then(Value::as_str).unwrap_or_default();
-    if echoed != request_id && echoed != "?" {
+    if !credmgr_ipc::check_echo(request_id, echoed) {
         return Err(BridgeError::protocol(format!(
             "response id {echoed:?} does not match request id {request_id:?}"
         )));
@@ -267,6 +288,19 @@ mod tests {
     fn a_frame_without_ok_is_a_protocol_error() {
         let err = interpret("1", r#"{"id":"1","value":3}"#).unwrap_err();
         assert_eq!(err.code, "malformed_response");
+    }
+
+    #[test]
+    fn the_endpoint_is_the_vaults_and_any_other_path_is_refused() {
+        let socket = crate::vault_paths::socket_in(Path::new("/tmp/credmgr-vault"));
+        let endpoint = endpoint_for(&socket);
+        if cfg!(unix) {
+            assert_eq!(endpoint.unwrap().to_string(), socket.display().to_string());
+        } else {
+            assert_eq!(endpoint.unwrap_err().code, "platform_unsupported");
+        }
+        let elsewhere = endpoint_for(Path::new("/tmp/credmgr-vault/b.sock")).unwrap_err();
+        assert_eq!(elsewhere.code, "broker_unreachable");
     }
 
     #[test]

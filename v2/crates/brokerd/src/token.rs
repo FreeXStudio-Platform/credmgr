@@ -40,6 +40,9 @@ pub struct Token {
     /// invalidate the token (the token is the authority) but is an anomaly
     /// signal (`05_THREAT_MODEL.md §7`).
     pub bound_workdir: Option<String>,
+    /// Doc 30 B-2: the process this login is bound to, in memory only. `None` for a login minted outside the
+    /// server (a test that dispatches directly) and for none other: the server computes one for every mint.
+    pub binding: Option<crate::binding::Binding>,
 }
 
 /// `Debug` must never print the bearer: a `{token:?}` in a test failure, a panic
@@ -54,6 +57,7 @@ impl std::fmt::Debug for Token {
             .field("capabilities", &self.capabilities)
             .field("origin", &self.origin)
             .field("bound_workdir", &self.bound_workdir)
+            .field("binding", &self.binding.as_ref().map(|b| b.kind.as_str()))
             .finish()
     }
 }
@@ -143,21 +147,26 @@ pub fn redact_bearer_tokens(text: &str) -> std::borrow::Cow<'_, str> {
 // `Zeroizing`; the server wipes the answer after writing it and the request
 // after handling it; `BrokerScope` wipes its copy on drop), but buffers the
 // standard library or the kernel made on the way out are not (K-10). Records
-// are memory-only: no hash, label or id is ever written to disk, and a broker
-// restart revokes every agent token.
+// are memory-only until vault format 3: no hash, label or id is written to
+// disk, and a broker restart revokes every agent token. X17 makes them durable
+// through `crate::format3_seams` (doc 30 A-2, doc 31 §6.6 step 7).
 
 /// The prefix of every agent bearer token (`cma_` plus 64 hex digits, 256 bits).
 /// Distinct from a login's `cmt_`, so a client can refuse to present a login
 /// where only an agent token belongs (the MCP server does, ADR-164).
 pub const AGENT_BEARER_PREFIX: &str = "cma_";
-/// The expiry an issue or rotation gets when none is asked for: one day.
-pub const AGENT_TOKEN_TTL_DEFAULT: i64 = 24 * 3600;
-/// The longest expiry accepted: seven days. There is no "never".
-pub const AGENT_TOKEN_TTL_MAX: i64 = 7 * 24 * 3600;
+/// The expiry an issue or rotation gets when none is asked for: thirty days (doc 30 A-3).
+pub const AGENT_TOKEN_TTL_DEFAULT: i64 = 30 * 24 * 3600;
+/// The longest expiry accepted: 180 days (doc 30 A-3). There is no "never".
+pub const AGENT_TOKEN_TTL_MAX: i64 = 180 * 24 * 3600;
 /// The shortest expiry accepted: one minute.
 pub const AGENT_TOKEN_TTL_MIN: i64 = 60;
-/// At most this many live agent tokens at once.
-pub const AGENT_TOKENS_MAX: usize = 32;
+/// At most this many live agent tokens at once: one per project and client is the expected use (doc 30 A-3).
+pub const AGENT_TOKENS_MAX: usize = 256;
+/// Doc 30 A-3: a token is also dead when the wall clock reads more than this before its creation (a clock moved
+/// back by more than a day). Within one broker run the monotonic deadline already covers it; durable tokens
+/// (X17) outlive the run, and then only the wall clock exists.
+const AGENT_TOKEN_CLOCK_SKEW: i64 = 86_400;
 /// How many dead (revoked, rotated-out, expired) bearers are remembered, so a
 /// replay is still audited under the token's public id.
 const AGENT_TOMBSTONES_MAX: usize = 256;
@@ -305,12 +314,16 @@ impl AgentTokens {
         self.dead.push((hash, public_id, why));
     }
 
-    /// Moves every token whose expiry has passed, on the wall clock or the monotonic one, to the dead list.
+    /// Moves every token whose expiry has passed, on the wall clock or the monotonic one, to the dead list, and one
+    /// whose creation the wall clock now reads as more than a day in the future (doc 30 A-3).
     fn prune(&mut self, now: i64) {
         let mono = Instant::now();
-        let (keep, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.live)
-            .into_iter()
-            .partition(|t| t.expires_at > now && t.deadline > mono);
+        let (keep, gone): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.live).into_iter().partition(|t| {
+                t.expires_at > now
+                    && t.deadline > mono
+                    && now >= t.created_at - AGENT_TOKEN_CLOCK_SKEW
+            });
         self.live = keep;
         for t in gone {
             self.bury(t.hash, t.public_id, AgentTokenDeath::Expired);
@@ -345,6 +358,10 @@ pub struct TokenStore {
     tokens: Mutex<HashMap<String, Token>>,
     /// ADR-164: agent tokens, by hash only.
     agents: Mutex<AgentTokens>,
+    /// Doc 30 §4.3: what the binding rules read. Built from the system on first use; a test supplies its own.
+    binding_env: std::sync::RwLock<Option<std::sync::Arc<crate::binding::BindingEnv>>>,
+    /// Doc 30 B-6: the programs the owner approved for each login (by public id), until they exit.
+    approvals: Mutex<HashMap<String, Vec<credmgr_ipc::ProcRef>>>,
 }
 
 /// Never prints a bearer or a hash: only how many of each kind are held.
@@ -373,6 +390,18 @@ impl TokenStore {
         origin: Origin,
         bound_workdir: Option<String>,
     ) -> Token {
+        self.issue_bound(node_id, capabilities, origin, bound_workdir, None)
+    }
+
+    /// [`TokenStore::issue`] with doc 30's binding (B-2).
+    pub fn issue_bound(
+        &self,
+        node_id: impl Into<String>,
+        capabilities: Vec<Capability>,
+        origin: Origin,
+        bound_workdir: Option<String>,
+        binding: Option<crate::binding::Binding>,
+    ) -> Token {
         let token = Token {
             id: new_token_id(),
             public_id: new_public_id(),
@@ -380,6 +409,7 @@ impl TokenStore {
             capabilities,
             origin,
             bound_workdir,
+            binding,
         };
         self.tokens
             .lock()
@@ -414,10 +444,120 @@ impl TokenStore {
     }
 
     pub fn revoke(&self, id: &str) {
-        self.tokens
+        let gone = self
+            .tokens
             .lock()
             .expect("token store mutex poisoned")
             .remove(id);
+        // B-6: an approval lasts no longer than the login it was given to.
+        if let Some(token) = gone {
+            self.approvals
+                .lock()
+                .expect("token store mutex poisoned")
+                .remove(&token.public_id);
+        }
+    }
+
+    // ---- doc 30 §4.3: the login bound to its process ---------------------------------------
+
+    /// What the binding rules read: the one a test set, else the operating system's (built once).
+    pub fn binding_env(&self) -> std::sync::Arc<crate::binding::BindingEnv> {
+        if let Some(env) = self
+            .binding_env
+            .read()
+            .expect("token store lock poisoned")
+            .as_ref()
+        {
+            return std::sync::Arc::clone(env);
+        }
+        let mut slot = self.binding_env.write().expect("token store lock poisoned");
+        std::sync::Arc::clone(
+            slot.get_or_insert_with(|| std::sync::Arc::new(crate::binding::BindingEnv::system())),
+        )
+    }
+
+    /// Tests: read the process table, `/etc/shells` and the trusted `credmgr` from `env` instead.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub fn set_binding_env_for_test(&self, env: crate::binding::BindingEnv) {
+        *self.binding_env.write().expect("token store lock poisoned") =
+            Some(std::sync::Arc::new(env));
+    }
+
+    /// B-3…B-6 for `token` presented by `peer`. A login with no binding is honoured as before.
+    pub fn binding_verdict(
+        &self,
+        token: &Token,
+        peer: &credmgr_ipc::PeerIdentity,
+        now: i64,
+    ) -> crate::binding::Verdict {
+        let Some(binding) = &token.binding else {
+            return crate::binding::Verdict::Honoured;
+        };
+        let env = self.binding_env();
+        let approved = self.live_approvals(&token.public_id, &env);
+        crate::binding::check(&env, binding, peer, &approved, now)
+    }
+
+    /// The approvals of login `public_id` whose process still runs (the others are forgotten here).
+    fn live_approvals(
+        &self,
+        public_id: &str,
+        env: &crate::binding::BindingEnv,
+    ) -> Vec<credmgr_ipc::ProcRef> {
+        let mut approvals = self.approvals.lock().expect("token store mutex poisoned");
+        let Some(list) = approvals.get_mut(public_id) else {
+            return Vec::new();
+        };
+        list.retain(|p| env.table.start_of(p.pid) == Some(p.start));
+        list.clone()
+    }
+
+    /// B-6: record that the owner approved `program` for login `public_id`, until it exits, the login ends or the
+    /// vault locks. At most [`crate::binding::MAX_APPROVALS`] per login: `false` when the login already holds that
+    /// many live approvals, or is not held.
+    pub fn approve_program(&self, public_id: &str, program: credmgr_ipc::ProcRef) -> bool {
+        let held = self
+            .tokens
+            .lock()
+            .expect("token store mutex poisoned")
+            .values()
+            .any(|t| t.public_id == public_id);
+        if !held {
+            return false;
+        }
+        let env = self.binding_env();
+        let _ = self.live_approvals(public_id, &env);
+        let mut approvals = self.approvals.lock().expect("token store mutex poisoned");
+        let list = approvals.entry(public_id.to_string()).or_default();
+        if list.contains(&program) {
+            return true;
+        }
+        if list.len() >= crate::binding::MAX_APPROVALS {
+            return false;
+        }
+        list.push(program);
+        true
+    }
+
+    /// B-3: the logins whose anchor has exited or changed what it runs (or a `terminal` login past its 8 hours).
+    /// The auto-lock tick revokes them.
+    pub fn unanchored_logins(&self, now: i64) -> Vec<String> {
+        let bound: Vec<(String, crate::binding::Binding)> = self
+            .tokens
+            .lock()
+            .expect("token store mutex poisoned")
+            .values()
+            .filter_map(|t| t.binding.clone().map(|b| (t.id.clone(), b)))
+            .collect();
+        if bound.is_empty() {
+            return Vec::new();
+        }
+        let env = self.binding_env();
+        bound
+            .into_iter()
+            .filter(|(_, b)| !crate::binding::anchor_holds(&env, b, now))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     // ---- ADR-164: agent tokens ------------------------------------------------
@@ -757,6 +897,33 @@ mod tests {
             store.lookup_agent(&login.id, 0),
             AgentLookup::Unknown
         ));
+    }
+
+    #[test]
+    fn a_clock_moved_back_by_more_than_a_day_ends_an_agent_token() {
+        // Doc 30 A-3: within one broker run the monotonic deadline already holds; durable tokens (X17) need the
+        // wall-clock rule as well, and it is the same rule now.
+        let store = TokenStore::new();
+        let created = 1_000_000;
+        let (bearer, t) = store
+            .issue_agent("acme", vec![Capability::List], "x", created, 3600)
+            .unwrap();
+        assert!(matches!(
+            store.lookup_agent(&bearer, created - 86_400),
+            AgentLookup::Live(_)
+        ));
+        assert!(matches!(
+            store.lookup_agent(&bearer, created - 86_401),
+            AgentLookup::Dead { why: AgentTokenDeath::Expired, ref public_id } if *public_id == t.public_id
+        ));
+    }
+
+    #[test]
+    fn the_agent_token_limits_are_doc_30s() {
+        assert_eq!(AGENT_TOKEN_TTL_DEFAULT, 30 * 86_400);
+        assert_eq!(AGENT_TOKEN_TTL_MAX, 180 * 86_400);
+        assert_eq!(AGENT_TOKEN_TTL_MIN, 60);
+        assert_eq!(AGENT_TOKENS_MAX, 256);
     }
 
     #[test]

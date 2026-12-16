@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-08-19 (Session 21, round 2, closing
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected again 2026-11-30 (register row D25, third pass) and 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: corrected 2026-08-19 (Session 21, round 2, closing
      this document's entry in VERIFICATION_BACKLOG_S21_ROUND2.md). The previous stamp (rewritten
      2026-08-18, pre-round-2-verification) attested to a body an independent skeptic pass then
      found three surviving defects in: the docgen row and the §13 Runs line both stated 48 tests
@@ -34,24 +34,21 @@ last_reviewed: 2026-08-19
 
 `CredMgr V2` · every layer of the suite — what runs today, what it proves, and what the finished suite will contain · `2026-08-18`
 
-> **Status.** The backend suite is **built**: `cargo test --workspace -- --list` lists **813 tests in 50 test
-> binaries** (counted 2026-10-03), and the last full pass/fail run recorded is **571 passed, 0 failed across 41
-> test binaries** (2026-10-02; 448 across 37 on 2026-09-24, re-measured 2026-10-01; 406 across 35 on
-> 2026-09-13). The gate run on this tree is the orchestrator's and is recorded in `BUILD_LOG.md`, not here. The
-> desktop shell is a **separate** Cargo workspace and is **not** in that number — its own `cargo test` lists
-> **186 tests in 12 test executables** (2026-10-03; 156 passed on 2026-10-02; 65 on 2026-09-24, ADR-062; 40 on
-> 2026-08-18), and it runs in CI. The **isolation suite is 29 of 29**: I-1…I-25 and I-27…I-30 are implemented
-> (there is no I-26, see §1; I-30 since ADR-164); I-10, accepted risk K-1 until then, was closed on 2026-11-09 (ADR-156, §4.4).
-> Above the broker the front end has its own runners in `apps/desktop/` (`ADR-075`): **550 unit tests in 21 files**
-> (Vitest, `npm test`, passing 2026-10-03), **552 Playwright tests in 22 files** (276 per browser project; listed,
-> not run, 2026-10-03), a design audit probe, and a real-broker suite that drives the built app against a real
-> `credmgrd` (`npm run test:real`; its drift guard, `npm run test:real:drift`, passes: 43/43, 2026-10-17). The product-rule assertions of
+> **Status.** The backend suite is **built**. Test counts change weekly and are not stated here: the gate runner
+> `v2/scripts/gates.sh` runs the suites and reports the numbers, and the latest entry of `BUILD_LOG.md` records the last run on
+> this tree. The desktop shell (`apps/desktop/src-tauri`) is a **separate** Cargo workspace and is not part of the workspace
+> run; it has its own `cargo test`, and it runs in CI. The **isolation suite** implements I-1…I-25 and I-27…I-39
+> (there is no I-26, see §1; I-30 since ADR-164, I-31 and I-32 since the 2026-11-20 wiring audit, I-33 since X03 PR-1,
+> I-34…I-39 since ADR-184 except the rows that wait for vault format 3, §4.3h); I-10, accepted risk K-1 until then, was closed on 2026-11-09 (ADR-156, §4.4).
+> Above the broker the front end has its own runners in `apps/desktop/` (`ADR-075`): Vitest unit tests (`npm test`),
+> Playwright end-to-end tests (`npm run test:e2e`), a design audit probe, and a real-broker suite that drives the built app
+> against a real `credmgrd` (`npm run test:real`, with its drift guard `npm run test:real:drift`). The product-rule assertions of
 > §7 are partly covered and the eight end-to-end flows of §8 only in part; performance measurement, coverage
 > measurement, fuzzing, and the cross-platform keystore conformance run are **`planned`**: none of those exists in
 > any form, and §2.2 gives each its full target design in the future tense. Three claims this document previously
-> made are false and are corrected here: RFC test vectors are not pinned (§5), no golden envelope is committed for
-> the file format as a whole (§5; the version-1 envelope and the alpha.6 manifest have one each, §5), and there is
-> no pre-push hook running tests (§10).
+> made are false and are corrected here: RFC test vectors are not pinned (§5), the golden envelopes are one version-1
+> hex literal and one version-2 file from rc.3 (§5; T12 added the file on 2026-12-04), not a vector for every on-disk
+> artefact, and there is no pre-push hook running tests (§10).
 
 ---
 
@@ -94,13 +91,14 @@ Two rules follow from that, and they are why several tests in this repository ar
 | Core unit | `cargo test -p credmgr-core` | envelopes, key wrapping, `resolve()`, the bulk parser, type inference, TOTP, recovery codes | **`built`** |
 | Core property | `proptest` (pinned `=1.4.0`, ADR-036) | invariants over generated inputs — §3: P-1…P-12 in `properties.rs` and P-13…P-18 in `field_doc.rs` (the field document, ADR-078) | **`partial`**, 17 of 18 |
 | Storage | `cargo test -p credmgr-store` | atomic writes, manifests, registry signature, generation counter, hash-chained audit log | **`built`** — but in-crate: `crates/store/tests/` is an empty directory, so every storage test is a `#[cfg(test)]` module inside `src/` |
-| Broker integration | `cargo test -p credmgr-brokerd` | 22 integration binaries under `crates/brokerd/tests/` over the real dispatch path with real fixtures — among them `durable_vault.rs` (2026-09-24), over a real on-disk vault that is created, unlocked by passphrase, restarted and reloaded (ADR-063…066); `field_model.rs` (27 tests, ADR-078); `seal_durable.rs` (37), `approval_locked.rs` (19), `seal_digest.rs` and `field_seal_joint.rs` (ADR-079); and `rotate_root.rs` (39, ADR-076) | **`built`** |
+| Broker integration | `cargo test -p credmgr-brokerd` | 63 integration binaries under `crates/brokerd/tests/` (measured 2026-12-04: `ls crates/brokerd/tests/*.rs`) over the real dispatch path with real fixtures — among them `durable_vault.rs` (2026-09-24), over a real on-disk vault that is created, unlocked by passphrase, restarted and reloaded (ADR-063…066); `field_model.rs` (ADR-078); `seal_durable.rs`, `approval_locked.rs`, `seal_digest.rs` and `field_seal_joint.rs` (ADR-079); and `rotate_root.rs` (ADR-076); per-binary test counts are not stated here, `v2/BUILD_LOG.md`'s latest entry records the last run | **`built`** |
+| Upgrade fixtures (T12) | `cargo test -p credmgr-brokerd --test upgrade_fixtures`; `cargo test -p credmgr-core --test golden_formats` | vaults written by the real `2.0.0-beta.1`, `rc.1` (commit `07fe3d0f9c2c`, never tagged), `rc.2` and `rc.3` builds (`v2/fixtures/vaults/`, made by `scripts/make-vault-fixture.py`, `31_FORMAT_VERSIONING_AND_UPGRADE.md §10.1`): each opens with its passphrase, every entry and field reads back byte for byte, the note, tags, aliases, a removed entry and a sealed node come back, every audit month verifies, and the vault is served over a real socket; every fixture's recovery wrap and node keys parse, re-encode byte for byte and open; a registry re-signed as format 3 is refused (today as `internal`, X17 makes it `vault_format_unsupported`) with no byte written. Not yet: alpha.6 (no tag or named commit), the upgrade itself (X17) | **`partial`** |
 | CLI / MCP end-to-end | `cargo test -p credmgr-cli` | spawns the **real compiled binaries** against a **real `credmgrd`** over a **real socket** — never a mock, never an in-process call standing in for the wire | **`built`** |
-| **Isolation suite** | `cargo test -p credmgr-brokerd --test isolation` (+ two tests elsewhere) | §4 — the security claims, including I-27…I-29 for the field ops and I-30 for agent tokens | **`built`**, 29 of 29 (I-10 since ADR-156, I-30 since ADR-164) |
+| **Isolation suite** | `cargo test -p credmgr-brokerd --test isolation` (+ two tests elsewhere) | §4 — the security claims, including I-27…I-29 for the field ops, I-30 for agent tokens, I-31 for the side doors, I-32 for the switchboard, I-33 for the listener's owner gate and I-34…I-39 for agent tokens and login binding | **`built`**: I-1…I-25 and I-27…I-39 (I-10 since ADR-156, I-30 since ADR-164, I-31 and I-32 since the 2026-11-20 wiring audit, I-33 since X03 PR-1, I-34…I-39 since ADR-184; I-34a/b, I-35 and I-39b with format 3, X17) |
 | Access matrix | `cargo test -p credmgr-core --test access_matrix` | all 8×8 cells of `06_ACCESS_GRAPH.md §2`'s worked example, table-driven | **`built`** |
 | Argv hygiene | `cargo test -p credmgr-cli --test no_secret_in_argv` | a structural grep over the one file that defines every flag the binary accepts | **`built`** |
-| Desktop bridge | `cargo test` inside `apps/desktop/src-tauri` | the Tauri↔broker command bridge (all 53 op commands, plus the shell's own three), its drift guards, the typed client's guard and the CSP guard — **a separate workspace** (ADR-035), excluded from `cargo test --workspace` and its count; runs in CI as `security.yml` → `v2-desktop-bridge` since 2026-09-24 | **`built`** |
-| Endpoint matrix | `python3 scripts/endpoint-matrix.py` (after `cargo build --workspace`) | every one of the 55 broker ops over the real socket against the real `credmgrd`, in a throwaway vault: 243 rows (2 probes) — 243 pass, 0 known-gap, 0 blocked, 0 failed (the three known-gap rows and two blocked rows that pinned K-7 are gone: ADR-079 closed it) — and five invariants (no plaintext under the vault directory across 38 generated secrets including four session tokens, socket and directory modes, the daemon survives, no unexpected panic, the real default locations untouched). `--check-coverage` fails if an op has no row. A known gap is pinned strictly: the run fails the day it stops holding. In CI as `security.yml` → `v2-endpoint-matrix` (PRs) and in `build.yml` (all legs) | **`built`** — re-measured 2026-10-24 |
+| Desktop bridge | `cargo test` inside `apps/desktop/src-tauri` | the Tauri↔broker command bridge (every broker op's command, 111 on 2026-11-30, plus the shell's own 18, measured from `src-tauri/src/lib.rs`), its drift guards, the typed client's guard and the CSP guard — **a separate workspace** (ADR-035), excluded from `cargo test --workspace` and its count; runs in CI as `security.yml` → `v2-desktop-bridge` since 2026-09-24 | **`built`** |
+| Endpoint matrix | `python3 scripts/endpoint-matrix.py` (after `cargo build --workspace`) | every one of the broker ops (111 on 2026-11-30, measured from `ops.rs`) over the real socket against the real `credmgrd`, in a throwaway vault; the run prints its row total and its pass, known-gap, blocked and failed counts, and none is stated here (the known-gap and blocked rows that pinned K-7 are gone: ADR-079 closed it) — and five invariants (no plaintext under the vault directory across the generated secrets, session tokens included, socket and directory modes, the daemon survives, no unexpected panic, the real default locations untouched). `--check-coverage` fails if an op has no row. A known gap is pinned strictly: the run fails the day it stops holding. In CI as `security.yml` → `v2-endpoint-matrix` (PRs) and in `build.yml` (all legs) | **`built`** — last re-measured by hand 2026-10-24, when it had 55 ops; `v2/BUILD_LOG.md`'s latest entry records the latest run |
 | Airlock | `bash scripts/airlock-check.sh` (builds `credmgrd` if missing) | `17_AIRLOCK_AND_LLM.md §1`'s A-1 and A-2 on the built artifact, not the source: the binary's symbols name no TCP/UDP socket type and no HTTP or TLS stack and it links no TLS/HTTP library (A-1); the real `credmgrd` on a throwaway vault holds no TCP, UDP or raw socket just after start or after init, unlock and an entry round trip (A-2). It first proves its socket detector sees a known `127.0.0.1` listener, so its silence means something. In CI as `security.yml` → `v2-airlock` (ADR-156) | **`built`** — 2026-11-09 |
 | Real-binary journey | `scripts/e2e-journey.sh` and `scripts/e2e-fields.sh` (after `cargo build --workspace`) | the path a user takes with the real binaries: init, unlock, projects and workdirs, restart, a locked write that survives a restart, import and notes, two-factor, the last door, a second daemon, a seal and a restore across a restart, and no plaintext value or token-shaped string under the vault directory (`e2e-journey.sh`, 61 checks, exit 0 on 2026-10-03); and the multi-field entry through the same binaries — bulk paste, selection, field edits, undo, a seal and a restore with fields, a restart (`e2e-fields.sh`, 59 checks — 44 in the multi-field segments and 15 in the alpha.6 compatibility segment, which needs the alpha.6 binaries and counts as a failure when they are absent; exit 0 on 2026-10-03) | **`built`** — run before calling a release real |
 | Corpus integrity | `python3 -m tools.corpus_check` | `endpoints`, `crossrefs`, `stamps` — the guards the documentation has never had | **`built`** |
@@ -237,7 +235,7 @@ visibly instead of silently.
 
 | Where | Tests |
 |---|---|
-| `crates/brokerd/tests/isolation.rs` | I-1…I-12 (I-10 since ADR-156, on a durable vault through `f1_support`), I-14, I-15, I-16, I-18…I-25, I-27…I-29 (§4.3b), I-30 (§4.3d, six functions), plus `i21b` (§4.5) and the zeroisation assertion of §5 |
+| `crates/brokerd/tests/isolation.rs` | I-1…I-12 (I-10 since ADR-156, on a durable vault through `f1_support`), I-14, I-15, I-16, I-18…I-25, I-27…I-29 (§4.3b), I-30 (§4.3d, six functions), I-31 (§4.3f, three functions), I-32 (§4.3e, three functions), I-33 (§4.3g, one function), I-34c, I-36…I-38, I-39a, I-39c…e (§4.3h; I-34a/b, I-35 and I-39b wait for format 3, X17), plus `i21b` (§4.5) and the zeroisation assertion of §5 |
 | `crates/mcp/tests/i13_tool_registry.rs` | I-13 — four tests, written once Phase 4 gave the MCP crate a real registry to enumerate |
 | `crates/core/tests/isolation_i17.rs` | I-17 — `i17_every_allow_is_independently_justified`, a proptest over random graphs, living in `core` because it is a pure access-graph property and `core` cannot touch a file |
 
@@ -323,7 +321,16 @@ Four test functions in `isolation.rs` under one claim: an agent token is the nar
 
 | # | Setup | Assert |
 |---|---|---|
-| **I-30** | An agent token for a sub-node of the fixture graph that holds a grant (its parent, global, the grant's target, a sibling and an unrelated project around it), then revoked, rotated, expired; nodes set to Guarded and Sealed (shown as "Strict"); the node's `agentAccess` narrowed | `i30a`: the token lists, reads, reveals and writes on its own node only — every other node (global, parent, child, sibling, a grant's source) is denied (R8) for list, reveal and create, and search matches in its own node only; `i30b`: it calls no owner op (`node.policy`, `grant.create`, `maintenance.*`, …) and mints, rotates, lists or revokes no token, its own included; `i30c`: after revoke and after expiry the next request is `session_expired`, never the cwd or global scope, and is audited as `Agent:a_…(revoked\|expired)`; `i30d`: Guarded holds a high reveal as an approval and Sealed (shown as "Strict") holds every reveal; a token carrying `list` only cannot reveal whatever the node allows, and a narrowed `agentAccess` narrows the token at the next request; `i30e` (review P1-1): sealing the node ends its tokens, with no request in between, and a restore does not revive them (`Agent:a_…(node_gone)`); `i30f` (review P2-10): a token presented from another node's folder still reaches only its own node and writes `anomaly.agent_token_workdir_mismatch` naming its public id, but neither the other node nor the folder |
+| **I-30** | An agent token for a sub-node of the fixture graph that holds a grant (its parent, global, the grant's target, a sibling and an unrelated project around it), then revoked, rotated, expired; nodes set to Guarded and Sealed (shown as "Strict"); the node's `agentAccess` narrowed | `i30a`: the token lists, reads, reveals and writes on its own node only — every other node (global, parent, child, sibling, a grant's source) is denied (R8) for list, reveal and create, and search matches in its own node only; `i30b`: it calls no owner op (`node.policy`, `grant.create`, `maintenance.*`, …) and mints, rotates, lists or revokes no token, its own included; `i30c`: after revoke and after expiry the next request is `session_expired`, never the cwd or global scope, and is audited as `Agent:a_…(revoked\|expired)`; `i30d`: Guarded holds a high reveal as an approval and Sealed (shown as "Strict") holds every reveal; a token carrying `list` only cannot reveal whatever the node allows, and a narrowed `agentAccess` narrows the token at the next request; `i30e` (review P1-1): sealing the node ends its tokens, with no request in between, and a restore does not revive them (`Agent:a_…(node_gone)`); `i30f` (review P2-10) is replaced by `i39e` (ADR-184, A-15): a token presented from another project's folder is now refused, §4.3h |
+
+### 4.3f Added with the 2026-11-20 wiring audit — I-31 (the side doors)
+
+Three test functions in `isolation.rs` under one claim: every op that reaches entries or nodes by a route other than
+`entry.list` / `entry.reveal` keeps the boundary those two ops keep.
+
+| # | Setup | Assert |
+|---|---|---|
+| **I-31** | The fixture graph, an agent scope on node `a`, an agent token on sub-node `x`, and the owner's login; a second entry in `a` for the entry-grant case; a grant from `x` to `b` | `i31a`: `search.content` answers an agent the same empty result for an out-of-scope node, a missing node and the Orphaned node (existence is not leaked), and the owner is still told `not_found` for a typo; `i31b` (ADR-172): an entry-level reveal grant opens exactly its entry, and the value search, the in-node name search, the near-name check and the vault-wide reference lookup never show the node's other entry; `i31c` (ADR-164 decision 2): an agent token reaches no other node through the graph, the node list, the value search, a project's settings or another node's pending tray |
 
 ### 4.3e Added with the 2026-11-20 wiring audit — I-32 (ADR-155 amendment, Q-1)
 
@@ -333,6 +340,33 @@ the scope is the one `resolve_scope` gives a cwd agent. Claim: the switchboard k
 | # | Setup | Assert |
 |---|---|---|
 | **I-32** | The fixture graph with a folder registered to project `a` and one to its sub-node `x`; `a`'s `agentAccess` set to `none`, `read-only` or `read-write` | `i32a`: with `none` (`whoami`: no capabilities) every `settings.list`/`get`/`set`/`revert`/`request_get` answers `capability_not_held` — its own project, Global, the vault, another project and one that does not exist alike — no request is filed and no policy byte changes (`settings.kb`, static text, still answers); `i32b`: with `read-write` a stricter value on its own node applies (also from the sub-node), but Global's node setting, a stricter, cosmetic or weaker vault setting, its parent's (R4) and a shared sibling's (R6) settings answer `capability_not_held` (`update`), an unreachable project `not_found`, nothing outside its own node changes and no request is filed; `settings.list` says `read only` for the vault's settings; `i32c`: a `read-only` agent asking to raise its own access to `read-write` is refused and nothing is queued; a `read-write` agent's weakening change to its own project still becomes a pending request (ADR-155 unchanged) |
+
+### 4.3g Added with `credmgr-ipc` — I-33 (ADR-182, X03 PR-1)
+
+| # | Setup | Assert |
+|---|---|---|
+| **I-33** | The fixture graph and a real `credmgr_ipc::Listener`; the broker is started with `server::run_as` and an injected `OwnerId` that is not the test's own (a second account cannot be created in CI, `28_IPC_AND_PEER_IDENTITY.md §8`) | the client's connection is closed before the first frame (it reads 0 bytes), nothing is audited, and the diagnostic log records `event=peer result=not_owner`; the same state behind a listener run with the test's own owner answers the same request and audits it. The listener-level check is `credmgr-ipc`'s `owner_gate_refuses_any_other_owner`. An identification failure takes the same close path (`Refusal::Unidentified`); no test can make the kernel's credential read fail on demand |
+
+### 4.3h Added with design 30 — I-34 … I-39 (ADR-184, X07, X08)
+
+`30_TOKENS_AND_AGENT_SCOPE.md §8`. A process tree is a fixture: `crates/brokerd/tests/binding_support/mod.rs` is a fake
+`ProcessTable` (start times, parents, sessions, executables, argv[1]) installed into the broker, and requests go
+through `server::handle_request_at` as a given peer. Rows that need vault format 3 (X17) are not written yet: I-34a
+and I-34b (a durable token across a restart), I-35 (`vault.folderScope = recognise`) and I-39b (K-6 under
+`recognise`); they are added with X17, when there is something for them to assert.
+
+| # | Setup | Assert |
+|---|---|---|
+| **I-34** | A broker with no registry loaded (after a restart, before the first unlock) | `i34c`: a presented agent token answers `vault_locked`, never `session_expired` and never the folder's scope (A-4) |
+| **I-36** | An agent token past its expiry, and one whose issue time is ahead of a clock moved back | `i36`: both are refused with `session_expired` (A-3) |
+| **I-37** | A desk: a terminal, a login shell that leads its session, programs below it | `i37a`: a `self` login is refused from any other process; `i37b`: a `terminal` login is refused outside its session tree and after a `setsid`; `i37c`: a login dies with its anchor (exit, or a reused pid with another start time); `i37d`: a project login presented inside its folder but outside its process tree is refused (B-7 before ADR-174 item 4) |
+| **I-38** | As I-37, with a program (`node`) between the requester and the anchor, and an enrolled presence key | `i38a`: the program needs presence, and `presence_required` carries the remedy; `i38b`: a presence proof approves that process (and what runs below it) only; `i38c`: the `wrapper` child is pre-approved and its children are not; `i38d`: without a presence key the request stays refused; `i38e`: a child of `credmgr run` has no standing; `i38h`: `credmgr run` and `credmgr session` requests of their own pass; `i38f`: a file named like a shell is not a shell (`/etc/shells` by full path); `i38g`: an `exec` in the anchor revokes the login |
+| **I-39** | The K-6 fixture of `adr174_k6.rs`, with bound logins | `i39a`: K-6 holds for every binding kind; `i39c`: a project login with no readable cwd is refused; `i39d`: a session minted in a project folder is a project login; `i39e` (A-15, Q-6): an agent token presented from another project's folder is refused with `node_access_denied` and the anomaly with `decision: "deny"`, and is honoured with an unreadable cwd, outside every folder and in another folder of its own project |
+
+B-1 itself (the binding is computed before any key work, so a refused `bind` is never counted as a wrong passphrase;
+`login: false` mints nothing; each kind is anchored where B-1 says) is `crates/brokerd/tests/login_binding.rs`. The
+CLI surface of §4.4 is `crates/cli/tests/unlock_surface.rs` and, end to end, `broker_integration.rs`
+(`unlock_prints_no_login_and_credmgr_session_hands_one_to_its_command`).
 
 ### 4.3c Added with the 2026-10-24 backend wave — names, second factor, factors, K-7
 
@@ -432,12 +466,14 @@ enabled for `cargo test` through a self-dependency and never in a release build 
 is `05_THREAT_MODEL.md §7`'s **AR-3**: zeroisation is best-effort against the operating system,
 not against the language, and this test cannot see a swapped page or a hibernation image.
 
-**A golden envelope — `partial`.** One is pinned (ADR-078): a version-1 envelope exactly as the
+**A golden envelope — `built`.** Two are pinned. A version-1 envelope exactly as the
 unmodified alpha.6 `seal` produced it, held as a hex literal in
-`crates/core/src/envelope.rs::an_alpha6_version_1_envelope_still_opens_byte_for_byte`, which opens it
-with both entry points and requires the raw value back. Not yet there: no version-2 golden, and no
-`.cmv2` file committed beside its key. The finished design is one envelope file, committed with its key,
-that must open byte-identically
+`crates/core/src/envelope.rs::an_alpha6_version_1_envelope_still_opens_byte_for_byte` (ADR-078), which opens it
+with both entry points and requires the raw value back; and, since T12 (2026-12-04), a version-2 envelope sealed
+once by the unmodified `2.0.0-rc.3` code, committed as `v2/fixtures/golden/rc3-v2-envelope.cmv2` with its key
+(`[7; 32]`) and plaintext stated in `crates/core/tests/golden_formats.rs`, which parses its header exactly, opens
+it, re-encodes the field document byte for byte and refuses it to the raw-value reader and under another node or
+entry. The design is an envelope file, committed with its key, that must open byte-identically
 forever, so that format drift becomes a failing test on the day it is introduced rather than an
 unreadable backup found later. It is distinct from the interop vectors: those pin the
 *primitives*, this pins the *file format* — the magic, version, suite byte, header layout and
@@ -564,12 +600,14 @@ performance target, which is the wrong trade in a vault.
 **`built`, and narrower than this document used to claim.** Per the portfolio CI cost-control
 rule, security gates run freely and build/test gates do not trigger on git events.
 
-**What runs, verified against the repository's own run history on 2026-08-18.** The `security`
+**What the workflow declares (read from `.github/workflows/security.yml` on 2026-11-30).** The `security`
 workflow triggers on push to `main`, on every pull request, on a weekly schedule floor, and on
-dispatch. It has **34 runs** as of this pass; the most recent completed with every job green, including
-**`v2 — isolation suite (I-1..I-25)`**, whose job runs
+dispatch. Its run history was last read on 2026-08-18 (34 runs, every job green on the latest); the register's status block
+records that GitHub-hosted jobs on the private repository do not start now (billing), so that history is not current and
+what the jobs would do today is unverified here. The isolation job is named
+**`v2 — isolation suite (I-1..I-25)`** (the `name:` in the workflow today), and runs
 `cargo test -p credmgr-brokerd --test isolation --locked` every time that workflow runs (the job's name predates
-I-27…I-29; the same command runs them, and renaming the job is a change to a workflow file outside this document). That job
+I-27…I-32; the same command runs them, and renaming the job is a change to a workflow file outside this document). That job
 is the project's security gate and is exempt from run-restraint by design. Alongside it: `cargo deny`, `cargo
 audit`, Semgrep SAST, the V1 dependency audit and test suite, and both secret guards
 (`guard-no-secrets.mjs --all`, `guard-no-personal-data.mjs --all`). **Since 2026-09-24 the same
@@ -586,7 +624,7 @@ They will join the `security` workflow, which is where fail-closed checks alread
 are cheap enough (stdlib Python, seconds) that no cost argument applies.
 
 **What has never run.** The `v2 build` workflow — `cargo build`/`test`/`clippy -D warnings`/`fmt
---check` across `{macos-14, windows-latest, ubuntu-22.04} × {1.78.0, stable}`, plus a Tauri debug
+--check` across `{macos-14, windows-latest, ubuntu-22.04} × {1.94.1, stable}`, plus a Tauri debug
 build of the desktop app on all three — is `workflow_dispatch`-only and has **zero runs in the
 repository's history**. This is the single most important honest statement in this section: **the
 workspace has never been compiled, let alone tested, on Windows or Linux.** Every "green" claim in
@@ -688,34 +726,21 @@ re-serialisation trap), `crates/brokerd/tests/{field_model,seal_durable,approval
 the version-2 cases of `crates/cli/tests/emergency_decrypt.rs`, and the golden version-1 envelope in
 `crates/core/src/envelope.rs`.
 
-**Runs.** `cargo test --workspace -- --list` lists **813 tests in 50 test binaries** (counted 2026-10-03: 45 compiled
-test executables, 44 of which carry tests, plus 5 doc-test targets that find no doc test). The last full pass/fail
-run recorded is `cargo test --workspace` — **571 passed, 0 failed, 41 test binaries, exit 0** (2026-10-02; earlier:
-**448 passed, 37 test binaries** on 2026-09-24, re-measured 2026-10-01; **406 passed, 35 test binaries** on
-2026-09-13 — run `34743281942` — and **397 passed, 33 test binaries** on 2026-08-18). The gate run on this tree is
-the orchestrator's (`BUILD_LOG.md`). A listed count is not a result: `-- --list` proves what exists, not what passes.
-`cargo test` in `apps/desktop/src-tauri` — **40 passed, 0 failed** across 5 targets (re-run
-2026-09-24: **65 passed, 0 failed**, with `bridge_ops.rs`, `ts_client.rs` and `shell_config.rs`
-added — ADR-062; re-run 2026-10-02: **156 passed, 0 failed** across 10 test executables and a
-doc-test target, with the concealed clipboard, the lock-on-sleep observers, the dependency policy
-and the macOS pasteboard added; **186 listed in 12 test executables** on 2026-10-03, with the field and
-approval commands).
-`npm test` in `apps/desktop` — **550 passed, 0 failed, 21 files, exit 0** (2026-10-03).
-`python3 scripts/endpoint-matrix.py` — **55 ops, 243 rows (2 probes), 243 passed, 0 known-gap, 0 failed, 5
-invariants, exit 0** (2026-10-24; 53 ops and 224 rows on 2026-10-03). `scripts/e2e-journey.sh` — **ALL PASSED, exit 0**, and `scripts/e2e-fields.sh` —
-**ALL PASSED, exit 0** (2026-10-03).
-`node tests/run-all.js` in `v1/` — **190 passed, 0 failed**.
-`python3 -m unittest discover -s tools/docgen/tests -t .` — **52 tests, OK** (re-verified
-2026-08-19; `grep -rn "def test_" tools/docgen/tests/*.py | wc -l` also returns 52 — 12 in
-`test_doc_outline.py`, 19 in `test_generator_build.py`, 21 in `test_markdown_blocks.py`. The
-docgen suite grew after this document's 2026-08-18 rewrite last counted it).
+**Runs.** The numbers are not stated here: they change weekly, and a listed count is not a result (`-- --list` proves what
+exists, not what passes). The commands are `cargo test --workspace --locked` (the whole workspace),
+`cargo test` in `apps/desktop/src-tauri` (the shell, a separate workspace), `npm test` in `apps/desktop`,
+`python3 scripts/endpoint-matrix.py` (every broker op over a real socket), `scripts/e2e-journey.sh` and
+`scripts/e2e-fields.sh`; `v2/scripts/gates.sh all` runs them together and the latest entry of `BUILD_LOG.md` records the
+last run on this tree.
+`node tests/run-all.js` in `v1/` (the V1 suite) and `python3 -m unittest discover -s tools/docgen/tests -t .` (the docgen suite) are
+the other two runners; their counts are not stated here either.
 
 **CI history.** As of 2026-08-18, `gh run list` and `gh run view` against the repository showed
 `security` with 34 runs, its latest green in every job including the isolation suite, and `v2 build`
 with **no runs at all**. That second half stopped being true on 2026-09-24: `build.yml` run
 `35969837662` and `security.yml` run `35969832464` were both green (`BUILD_LOG.md`, "M6 closed").
 Workflows added since then (the endpoint-matrix steps in `build.yml`, `security.yml` and
-`selfhosted-heavy-check.yml`) have not yet run in CI and are dispatched once on landing.
+`selfhosted-heavy-check.yml`, since replaced by `selfhosted-gates.yml`) have not yet run in CI and are dispatched once on landing.
 
 **Absences verified, not assumed.** No `fuzz/` directory; no `cargo llvm-cov` or `tarpaulin`
 invocation; no `criterion` dependency and no `[[bench]]` target; no `vitest` or `playwright` in any

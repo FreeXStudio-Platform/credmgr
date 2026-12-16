@@ -19,6 +19,7 @@ pub mod fields;
 pub mod generate;
 pub mod inference;
 pub mod keys;
+pub mod keystore_words;
 pub mod licence;
 pub mod names;
 pub mod parser;

@@ -935,7 +935,7 @@ impl BrokerState {
                         .entries
                         .iter()
                         .find(|e| Some(e.id.as_str()) == item.entry.as_deref());
-                    row.map_or(true, |row| row.sha256 != item.sha256)
+                    row.is_none_or(|row| row.sha256 != item.sha256)
                 }
                 (Some(doc), ItemKind::Notes) => {
                     doc.body.notes_sha256.as_deref() != Some(item.sha256.as_str())

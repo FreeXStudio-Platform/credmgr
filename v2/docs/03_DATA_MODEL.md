@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-18
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved With Known Risks @ d15a5c7,
      2026-08-04) attests a body this rewrite replaces, and had already drifted before it.
      Every type, field, file path and default below was re-read from v2/crates/** this pass.
@@ -68,13 +68,11 @@ last_reviewed: 2026-08-18
 > **Status.** The storage layer is **built and covered by tests**: the node registry, the
 > per-node manifest, the `CMV2` envelope (versions 1 and 2), the hash-chained audit log and the entry
 > lifecycle all exist in `v2/crates/store/` and `v2/crates/core/`, and the broker writes them
-> (`cargo test --workspace -- --list` lists 813 tests in 50 test binaries on 2026-10-03; the last full run
-> recorded is 571 passing, 0 failing, 41 binaries, 2026-10-02; earlier 448 passing as of 2026-09-24, 406 as of
-> 2026-09-13 and 397 on 2026-08-18). **Multi-field entries are built** (§3, ADR-078): an entry's plaintext
+> (test counts are not stated here: `v2/scripts/gates.sh` runs the suites). **Multi-field entries are built** (§3, ADR-078): an entry's plaintext
 > is a canonical-JSON field document sealed as envelope version 2, and entries written by `2.0.0-alpha.6`
-> (version 1, one raw value) are read in place, with no migration. One part is **not** built and is written
-> below as target design only: **audit retention** (§9) is specified at 12 months with nothing implementing
-> it. (**Notes**, §4, were a third until 2026-09-24 — a reserved file path and an always-`null` manifest
+> (version 1, one raw value) are read in place, with no migration. One part is decided rather than built: **audit
+> retention** (§9) — ADR-174 item 13 decided no `audit.purge` in 2.x and that the full chain is kept, so nothing deletes or
+> rotates an old log. (**Notes**, §4, were a third until 2026-09-24 — a reserved file path and an always-`null` manifest
 > slot; they are built, ADR-072.) Two
 > further gaps are corrections this pass found rather than design: the per-entry `sha256` in
 > the manifest was a digest of the **plaintext value** and is compared by nothing (§8 — the
@@ -111,7 +109,7 @@ does not have to renegotiate the layout.
 | 6 | Grant | `built` (macOS) | type, validation, `grant.list`/`grant.revoke` built; `grant.create` runs after a presence proof (ADR-098) and refuses with `presence_required` without one |
 | 7 | On-disk envelope | `built` | `crates/core/src/envelope.rs`; P-1…P-5, P-16 (versions 1 and 2) |
 | 8 | Manifest | `built` | HMAC + cross-binding (I-19), the per-entry envelope digest (ADR-067) and `hasTotp` (ADR-078); `alpha6_golden.rs` pins the byte shape |
-| 9 | Audit log | `partial` | hash chain + tip sidecar + redaction built; retention and purge unbuilt |
+| 9 | Audit log | `partial` | hash chain + tip sidecar + redaction built; no retention or purge by decision: the full chain is kept (ADR-174 #13) |
 
 **The eight corrections this rewrite made against source**, recorded rather than silently
 applied, because each was believed for months: on-disk timestamps are Unix epoch seconds and
@@ -122,7 +120,7 @@ at a section that does not exist in a document that numbers no sections, and ass
 migration that was cancelled (§3); a grant's `expiresAt` is epoch seconds (§6); the manifest's
 per-entry `sha256` digested the plaintext value and nothing ever checks it (§8; the digest is of
 the sealed envelope since ADR-067); and the
-12-month retention is specified but unimplemented (§9).
+12-month retention this document once specified was declined by ADR-174 item 13: the full chain is kept (§9).
 
 ---
 
@@ -182,7 +180,7 @@ the type that round-trips through the registry file, which is why a field cannot
 
 **`gate.twofa` is populated — `built` since 2026-09-24 (ADR-064).** It was an empty slot no code
 wrote until the vault became durable; it now persists a **confirmed** 2FA gate on the scope's own
-node — `global` for the vault gate, the only scope that exists (per-node gates are `planned`,
+node — `global` for the vault gate; a node's own gate is built (ADR-135, `node.gate_*`;
 `07_TWO_FACTOR.md §3`). Its shape is `{ v: 1, confirmed, secret, recoveryHashes, lastCounter }`:
 `secret` is the TOTP seed sealed with ChaCha20-Poly1305 under
 `HKDF(RK, "credmgr/v2/gate-secret/<scope>")`, so reading the registry does not reveal it;
@@ -245,8 +243,8 @@ separately from any node's own timer.
 | `descendantRead` | `built` | `crates/core/src/access.rs` — the opt-in that lets a parent read its children |
 | `agentAccess` | `built` | `crates/brokerd/src/scope.rs::capabilities_for_agent_access` — the capability set an agent gets from a cwd-derived scope |
 | `lockAfterSeconds` | `built` | `crates/brokerd/src/state.rs`'s per-node idle sweep; covered by `a_nodes_own_lock_after_seconds_locks_only_that_node_not_the_vault` |
-| `requireTwoFactor` | `partial` | read in `graph.snapshot` only, to label a node `none`/`enrolled`/`required`. The vault-wide gate is real (`07_TWO_FACTOR.md §2`); **per-node gates are unwired** — recorded in `crates/brokerd/tests/phase5_gate.rs`'s own scope note |
-| `privateNames` | `planned` | stored, defaulted, settable by `node.policy` (ADR-071), and read by nothing. Names are plaintext in every manifest today (§2) |
+| `requireTwoFactor` | `built` | enforced since 2026-10-24 (ADR-085) against the vault-wide gate (`07_TWO_FACTOR.md §2`) or a node's own gate secret (ADR-135, `node.gate_*`); also read in `graph.snapshot` to label a node `none`/`enrolled`/`required` |
+| `privateNames` | `built` | enforced since 2026-10-24 (ADR-083): a reader that is not the owner's login sees the node as an opaque row. Names are still plaintext in every manifest on disk today (§2); the at-rest sealing described below is `planned` |
 
 **`privateNames`, in full, as the finished thing.** When a node sets it, that node's manifest
 will store entry ids and counts only; each entry's name will be sealed into the entry envelope
@@ -272,7 +270,7 @@ telling you is a vault you stop trusting; a node you set up once and never revis
 that most needs hardening. The proposal resolves both.
 
 **Node ids are caller-supplied today, under a grammar (ADR-079).** `node.create` takes `params.id` and
-enforces `[a-z0-9][a-z0-9_-]{0,63}` — an id is joined into file paths (`keys/nodes/<id>.key`, `nodes/<id>/`,
+enforces `[a-z0-9][a-z0-9_-]{0,15}` (at most 16 bytes, the envelope header width; S29) — an id is joined into file paths (`keys/nodes/<id>.key`, `nodes/<id>/`,
 `archive/<id>/`), and before this rule `../x` left the vault and `removed-entries` aliased a node's seal archive
 onto the entry archives. `global`, `orphan`, `removed-entries` and `entry-history` are reserved; a collision is
 rejected; so is the id of a node whose seal archive still exists. An id that already exists is never refused at
@@ -294,6 +292,11 @@ a store unit test this document did not previously cite: `registry_file.rs`'s ow
 unlock (ADR-063), keeps the **previous** signed pair beside the current one
 (`registry.json.prev`/`registry.sig.prev`) so a write interrupted before the registry landed is
 recovered rather than lost, and every successful change is written through to disk.
+
+**Planned with format 3 (X17, ADR-184):** the registry gains `agentTokens` and `agentTokenTombstones` (durable agent
+tokens, `30_TOKENS_AND_AGENT_SCOPE.md` A-2, `31_FORMAT_VERSIONING_AND_UPGRADE.md` §6.6 step 7). Design 30 is built
+before that format: agent tokens stay in the broker's memory and `crates/brokerd/src/format3_seams.rs` is where X17
+plugs them in.
 
 `<vault>/registry.json` is **unencrypted**, `0600`, HMAC-signed with a key derived from the
 root key, with the tag in a sibling `registry.sig`. It holds every node record, every grant,
@@ -817,8 +820,8 @@ a dangling/missing envelope reconciliation that works from file *names* only
 
 **`partial`.** The log, its hash chain, the signed tip sidecar, and the redacted agent feed
 are built (`crates/store/src/audit.rs`, `audit.tail`, `audit.get`, and
-`crates/brokerd/tests/audit_ops.rs`). **Retention and purge are `planned`** — no code deletes
-or rotates an old log, and no broker operation purges one.
+`crates/brokerd/tests/audit_ops.rs`). **Retention and purge are declined for 2.x** (ADR-174 item 13) — no code deletes
+or rotates an old log, no broker operation purges one, and the full chain is kept.
 
 `audit/YYYY-MM.log`, append-only, `0600`, one JSON object per line, **hash-chained**: each
 record carries `prev` = SHA-256 of the previous line's raw bytes, with a fixed 64-hex genesis
@@ -855,21 +858,19 @@ A human-origin caller receives the full record. `audit.get`, the single-record u
 read, requires a presence proof (ADR-098): it runs for the owner after Touch ID and is refused with
 `presence_required` when no presence key is enrolled, exactly like `grant.create` (§6).
 
-**Retention — `planned`, and this document is the authority for the number.** Logs will be
-rotated monthly (the file name already is the rotation) and **kept 12 months**, after which a
-month's log and its tip sidecar will be deleted together — deleting one without the other
-would leave an unverifiable file that looks tampered. Purge will be **human-only**:
-`credmgr audit --purge`, 2FA-gated, never reachable from an agent. `audit.purge` appears in
-this build only on the forbidden-tool list that test I-13 enumerates
-(`crates/mcp/src/tools.rs`), which is the correct state for an operation that does not exist
-yet: named as forbidden before it is named as available.
+**Retention — none in 2.x (ADR-174 item 13: no `audit.purge`, the full chain is kept).** The monthly file name
+(`audit/YYYY-MM.log`) is the only rotation; no log or tip sidecar is ever deleted by CredMgr, and there is no `credmgr audit --purge`.
+`audit.purge` appears in this build only on the forbidden-tool list that test I-13 enumerates
+(`crates/mcp/src/tools.rs`), the correct state for an operation that does not exist and, since ADR-174 item 13, will not: it stays on
+the forbidden list. The 12-month retention and the human-only purge this section once designed were declined by that decision and
+are not a plan.
 
-**The 12-month figure is not the 7-day figure**, and the corpus has conflated them. Seven days
+**Audit retention is not the 7-day recovery window.** Seven days
 is the soft-delete recovery window — `RECOVERY_WINDOW_SECONDS` in both
 `crates/store/src/archive.rs` (a sealed node) and `crates/store/src/entry_archive.rs` (a
 removed entry), after which the archived copy is destroyed (ADR-027, ADR-048; isolation test
-I-21 proves day 6 restores byte-identically and day 8 is gone). Twelve months is how long the
-record *that a thing happened* is kept. They answer different questions and neither bounds the
+I-21 proves day 6 restores byte-identically and day 8 is gone). The audit record *that a thing happened* is
+kept without an end date. They answer different questions and neither bounds the
 other: an entry removed today is unrecoverable in eight days, and the audit line saying it was
 removed will still be there next August.
 
@@ -937,11 +938,7 @@ exactly one wins). `crates/store/src/audit.rs`'s `truncating_the_tail_is_caught_
 renaming, policy patches, notes and `entry.create_batch`).
 `crates/core/tests/field_doc.rs`, `no_field_schema.rs`, `crates/store/tests/alpha6_golden.rs`,
 `crates/brokerd/tests/field_model.rs`, `seal_durable.rs` (ADR-078, ADR-079).
-Suite result: `cargo test --workspace -- --list` — 813 tests in 50 test binaries (2026-10-03); the last full
-run recorded is 571 passed, 0 failed, 41 test binaries, exit 0 (2026-10-02; earlier: 448 passed, 37 test
-binaries as of 2026-09-24, re-measured 2026-10-01; 406
-passed, 35 test binaries as of 2026-09-13, run 34743281942; 397 passed, 33 test binaries on
-2026-08-18).
+Suite result: test counts are not stated here; `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 
 **Verification.** `python3 -m tools.corpus_check crossrefs` proves every `NN_NAME.md §S`
 reference above resolves; `python3 -m tools.docgen.cli build v2/docs/03_DATA_MODEL.md` runs the

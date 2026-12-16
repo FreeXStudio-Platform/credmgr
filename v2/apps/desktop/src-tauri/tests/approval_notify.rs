@@ -145,7 +145,11 @@ fn a_broker_that_refuses_to_list_still_counts_and_announces_once_without_a_name(
 fn no_broker_is_nothing_waiting() {
     let tmp = tempfile::tempdir().unwrap();
     let sink = Recorder::default();
-    poll_once(&tmp.path().join("b.sock"), &mut Tracker::new(), &sink);
+    poll_once(
+        &tmp.path().join("run").join("broker.sock"),
+        &mut Tracker::new(),
+        &sink,
+    );
     assert_eq!(*sink.counts.lock().unwrap(), vec![0]);
     assert!(sink.notices.lock().unwrap().is_empty());
 }

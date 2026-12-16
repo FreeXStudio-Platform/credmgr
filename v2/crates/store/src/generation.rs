@@ -4,9 +4,10 @@
 //! some other way.
 //!
 //! `GenerationCounter` is a minimal trait ([`read`](GenerationCounter::read)/
-//! [`write`](GenerationCounter::write)) that `crates/keystore`'s Phase-5
-//! `PlatformKeystore` implementations will also satisfy — see ADR-039 for why
-//! this crate doesn't depend on `credmgr-keystore` to get one now.
+//! [`write`](GenerationCounter::write)) — see ADR-039 for why this crate
+//! doesn't depend on `credmgr-keystore`. It stays the file counter's interface
+//! (design 29 R17); a hardware anchor is `credmgr_keystore`'s `CounterAnchor`,
+//! an epoch beside this counter, not a replacement for it.
 //! [`FileGenerationCounter`] is the one concrete implementation Phase 2
 //! ships: a `0600` HMAC'd file, which is `16_CROSS_PLATFORM.md §4.3`'s own
 //! documented Linux no-TPM fallback, generalised to every platform.
@@ -18,10 +19,10 @@ use serde::{Deserialize, Serialize};
 use crate::atomic;
 use crate::error::{Result, StoreError};
 use crate::hexutil;
-use crate::paths::default_state_dir;
+use crate::paths::{default_state_dir, StatePaths};
 
 /// The counter name this crate's registry freshness check uses.
-pub const VAULT_GENERATION: &str = "vaultGeneration";
+pub const VAULT_GENERATION: &str = credmgr_paths::VAULT_GENERATION_NAME;
 
 pub trait GenerationCounter {
     /// `Ok(None)` means the counter has never been written — a fresh vault,
@@ -59,7 +60,7 @@ impl FileGenerationCounter {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.counter"))
+        StatePaths::new(self.dir.clone()).counter(name)
     }
 
     /// Where counter `name` lives — public so root-key rotation (ADR-076)

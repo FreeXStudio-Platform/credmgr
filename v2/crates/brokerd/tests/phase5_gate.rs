@@ -21,7 +21,6 @@ use secrecy::SecretBox;
 use serde_json::json;
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
@@ -32,6 +31,7 @@ use credmgr_core::registry::{
     Capability, Node, NodeKind, NodePolicy, Registry, GLOBAL_ID, ORPHAN_ID,
 };
 use credmgr_core::totp::Totp;
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
 use credmgr_store::manifest::{Counts, ManifestBody, ManifestEntry, Sensitivity};
 
@@ -243,11 +243,7 @@ fn item2_failed_gate_attempts_back_off_and_share_the_passphrase_counter() {
     let f = build_fixture();
     enroll_and_confirm_gate(&f);
 
-    let peer = PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let unlock_req = |id: &str| Request {
         id: id.to_string(),
         op: "vault.unlock".to_string(),

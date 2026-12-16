@@ -172,6 +172,10 @@ const SHELL_ROWS = [
   ["agent_snippet", null, [["client", "string", true]], []],
   ["agent_plan", null, [["client", "string", true], ["action", "string", true]], []],
   ["agent_apply", null, [["client", "string", true], ["action", "string", true], ["token", "string", true]], []],
+  // 30 A-8 (X07): the per-project entry. The plan is local; the connect issues an agent token (agent.token_issue), writes its token
+  // file from the shell and then the entry. The shim has no home folder or project folder, so it refuses both, as for agent_plan.
+  ["agent_project_plan", null, [["client", "string", true], ["node", "string", true], ["folder", "string", false]], []],
+  ["agent_project_connect", "agent.token_issue", [["client", "string", true], ["node", "string", true], ["folder", "string", false], ["capabilities", "string[]", true], ["expires", "i64", false], ["token", "string", true]], ["node", "label", "capabilities", "expiresIn"]],
   ["agent_prompt", null, [["node", "string", true], ["reachable", "string[]", true], ["level", "string", true], ["format", "string", true]], []],
   // ADR-078: the bulk-paste preview. Local - no broker op, no socket, no session (tests/real/shim/preview.mjs).
   ["fields_preview", null, [["text", "string", false], ["fields", "json", false], ["split", "bool", false]], []],

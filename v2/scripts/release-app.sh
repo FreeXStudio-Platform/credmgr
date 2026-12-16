@@ -173,6 +173,10 @@ rl_info "frontend: $BEFORE_BUILD"
 rl_info "building the Touch ID helper (native/macos/presence)"
 "$V2/native/macos/presence/build.sh" "$V2/target/native" >/dev/null || rl_die "the Touch ID helper did not build (needs Xcode's swiftc)"
 [[ -x "$V2/target/native/credmgr-presence" ]] || rl_die "the Touch ID helper is missing after its build"
+# X09 / ADR-188: the session-lock helper goes beside the bundled broker (Contents/MacOS/credmgr-session-watch).
+rl_info "building the session-lock helper (native/macos/session-watch)"
+"$V2/native/macos/session-watch/build.sh" "$V2/target/native" >/dev/null || rl_die "the session-lock helper did not build (needs Xcode's swiftc)"
+[[ -x "$V2/target/native/credmgr-session-watch" ]] || rl_die "the session-lock helper is missing after its build"
 
 if [[ $MAS -eq 1 ]]; then
   # ---- ADR-162: the Mac App Store edition ---------------------------------------------------------------
@@ -203,6 +207,10 @@ if [[ $MAS -eq 1 ]]; then
   [[ -d "$APP_SRC" ]] || rl_die "the bundler did not produce $APP_SRC"
   rm -rf "$DIST_MAS"; mkdir -p "$DIST_MAS"
   ditto "$APP_SRC" "$DIST_MAS/CredMgr.app"
+  # X09: the MAS edition does not carry the session-lock helper yet (it would need its own sandbox entitlements;
+  # recorded as remaining in the X09 row). Tauri's JSON merge keeps the base config's file, so it is taken out here,
+  # before anything is signed; the broker then reports helper_missing and the idle timer and SL-3 still lock.
+  rm -f "$DIST_MAS/CredMgr.app/Contents/MacOS/credmgr-session-watch"
   cp -R "$MAS_CFG/entitlements" "$DIST_MAS/entitlements"
   cp "$MAS_CFG/identity.conf" "$DIST_MAS/identity.conf"
   rl_mas_assemble "$DIST_MAS/CredMgr.app" || rl_die "could not write the MAS Info.plist keys"

@@ -27,6 +27,7 @@ use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, GLOBAL_ID};
 use credmgr_core::totp::{decode_gate_secret_base32, Totp};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
 use credmgr_store::paths::VaultPaths;
 
@@ -56,11 +57,7 @@ fn human() -> BrokerScope {
 /// The scope a real login presents: the token `vault.unlock` minted, which
 /// is what makes it an owner session (ADR-065) rather than a fixture claim.
 fn session(state: &BrokerState, token: &str) -> BrokerScope {
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let registry = state.registry.read().unwrap().clone();
     credmgr_brokerd::scope::resolve_scope(&registry, &state.tokens, &peer, Some(token)).0
 }
@@ -507,19 +504,14 @@ fn a_bound_workdir_scopes_an_agent_to_its_project_and_survives_a_restart() {
     let state = vault.broker();
     let _owner = login(&state);
     let registry = state.registry.read().unwrap().clone();
-    let inside = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 2,
-        cwd: Some(format!("{canonical}/src")),
-    };
+    let inside = PeerIdentity::for_test_this_process(
+        OwnerId::for_test(501),
+        Some(&format!("{canonical}/src")),
+    );
     let (scope, _) = credmgr_brokerd::scope::resolve_scope(&registry, &state.tokens, &inside, None);
     assert_eq!(scope.node_id, "acme");
     assert_eq!(scope.origin, Origin::Agent);
-    let outside = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 3,
-        cwd: Some("/usr".into()),
-    };
+    let outside = PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some("/usr"));
     let (scope, _) =
         credmgr_brokerd::scope::resolve_scope(&registry, &state.tokens, &outside, None);
     assert_eq!(scope.node_id, GLOBAL_ID);
@@ -1386,7 +1378,6 @@ fn review_l6_an_unused_owner_login_expires_even_while_the_vault_stays_busy() {
 /// because the vault itself never locked.
 #[test]
 fn an_idled_out_login_is_refused_as_session_expired_while_the_vault_stays_unlocked() {
-    use credmgr_brokerd::peer::PeerInfo;
     use credmgr_brokerd::protocol::Request;
     let (_vault, state) = created_vault();
     let owner = login(&state);
@@ -1398,11 +1389,7 @@ fn an_idled_out_login_is_refused_as_session_expired_while_the_vault_stays_unlock
     state.touch_activity("acme", NOW + idle - 1);
     state.tick_autolock(NOW + idle);
     assert!(!state.is_locked());
-    let peer = PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let request = |op: &str| Request {
         id: "r".into(),
         op: op.into(),
@@ -1433,11 +1420,16 @@ fn an_idled_out_login_is_refused_as_session_expired_while_the_vault_stays_unlock
 #[test]
 fn review_m4_a_second_broker_refuses_to_start_on_a_live_socket() {
     let (vault, state) = created_vault();
-    let socket = vault.vault_dir.join("s.sock");
+    std::fs::create_dir_all(vault.vault_dir.join(credmgr_ipc::RUN_DIR)).unwrap();
+    let endpoint = credmgr_ipc::Endpoint::for_vault_dir(&vault.vault_dir).unwrap();
+    let socket = vault
+        .vault_dir
+        .join(credmgr_ipc::RUN_DIR)
+        .join(credmgr_ipc::SOCKET_NAME);
     let first = Arc::clone(&state);
-    let path = socket.clone();
+    let first_endpoint = endpoint.clone();
     std::thread::spawn(move || {
-        let _ = credmgr_brokerd::server::run(first, &path);
+        let _ = credmgr_brokerd::server::bind_and_run(first, &first_endpoint);
     });
     for _ in 0..100 {
         if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
@@ -1446,7 +1438,8 @@ fn review_m4_a_second_broker_refuses_to_start_on_a_live_socket() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let second = vault.broker();
-    let err = credmgr_brokerd::server::run(second, &socket).expect_err("the socket is live");
+    let err =
+        credmgr_brokerd::server::bind_and_run(second, &endpoint).expect_err("the socket is live");
     assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
 }
 
@@ -1613,11 +1606,7 @@ fn node_policy_tightens_at_once_refuses_a_widening_without_presence_and_records_
         .into_owned();
     let agent_caps = |state: &BrokerState| {
         let registry = state.registry.read().unwrap().clone();
-        let peer = credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 9,
-            cwd: Some(canonical.clone()),
-        };
+        let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), Some(&canonical));
         credmgr_brokerd::scope::resolve_scope(&registry, &state.tokens, &peer, None)
             .0
             .capabilities
@@ -1657,11 +1646,7 @@ fn node_policy_tightens_at_once_refuses_a_widening_without_presence_and_records_
     }
 
     // Tightening lands at once, through the real server so the audit record is written.
-    let peer = credmgr_brokerd::peer::PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    };
+    let peer = PeerIdentity::for_test_this_process(OwnerId::for_test(501), None);
     let req = |params: Value| credmgr_brokerd::protocol::Request {
         id: "r".into(),
         op: "node.policy".into(),

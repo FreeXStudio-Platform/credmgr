@@ -16,7 +16,7 @@
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
-use credmgr_core::agentcfg::{self, Client, Detected, VaultView, CLIENTS};
+use credmgr_core::agentcfg::{self, Client, Detected, Os, VaultView, CLIENTS, UNSUPPORTED_CLIENTS};
 use credmgr_core::registry::SecurityLevel;
 use serde_json::{json, Value};
 
@@ -78,6 +78,14 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 }
 
 fn client_arg(s: &str) -> Result<Client, String> {
+    if let Some((id, label, why)) = UNSUPPORTED_CLIENTS
+        .iter()
+        .find(|(id, ..)| id.eq_ignore_ascii_case(s.trim()))
+    {
+        return Err(format!(
+            "{label} ({id}) is not supported: {why} Nothing was written or printed for it."
+        ));
+    }
     Client::parse(s).ok_or_else(|| {
         format!(
             "unknown client '{s}' - one of: {}",
@@ -91,35 +99,79 @@ fn client_arg(s: &str) -> Result<Client, String> {
 }
 
 fn config_path(home: &Path, client: Client) -> PathBuf {
-    home.join(client.config_rel_path())
+    home.join(client.config_rel_path_for(Os::host()))
 }
 
-/// The permission bits a rewritten file keeps: the original's, or owner read/write for a new file.
-fn original_mode(path: &Path) -> u32 {
+/// The folder whose existence means `client` is installed on this OS.
+fn marker_dir(home: &Path, client: Client) -> PathBuf {
+    home.join(client.install_marker_rel_path_for(Os::host()))
+}
+
+const CLIENT_IDS: &str =
+    "claude-code|claude-desktop|cursor|vscode|windsurf|codex|gemini|zed|cline|continue|lmstudio";
+
+/// The permission bits a rewritten file keeps: the original's, or owner read/write for a new file. Refused on
+/// Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): it has no bit modes to keep.
+fn original_mode(path: &Path) -> Result<u32, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777)
+        Ok(std::fs::metadata(path).map_or(0o600, |m| m.permissions().mode() & 0o777))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
         let _ = path;
-        0o600
+        Err(WINDOWS_REFUSAL.to_string())
     }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!("preserving file permission bits (original_mode) is not implemented for this platform (register row X12)");
 }
 
-/// Create `path` new (`O_EXCL`; a link already there is an error, never followed) with `mode`.
+/// What the file-permission helpers below answer on Windows before 2.1 (register row X12).
+#[cfg(windows)]
+const WINDOWS_REFUSAL: &str =
+    "owner-only file permissions are not implemented on Windows before CredMgr 2.1 (register row X12)";
+
+/// Create `path` new (`O_EXCL`; a link already there is an error, never followed) with `mode`. Refused on
+/// Windows before 2.1.
 fn create_new_private(path: &Path, mode: u32) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(mode);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(path)
     }
-    #[cfg(not(unix))]
-    let _ = mode;
-    options.open(path)
+    #[cfg(windows)]
+    {
+        let _ = (path, mode);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            WINDOWS_REFUSAL,
+        ))
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!("creating a file with owner-only permissions (create_new_private) is not implemented for this platform (register row X12)");
+}
+
+/// A file's permission bits, read from its opened handle's metadata. Refused on Windows before 2.1.
+fn mode_bits(meta: &std::fs::Metadata) -> Result<u32, String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(meta.permissions().mode() & 0o777)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        Err(WINDOWS_REFUSAL.to_string())
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!(
+        "reading a file's permission bits is not implemented for this platform (register row X12)"
+    );
 }
 
 /// Sixteen hex characters that another process cannot predict: std's per-process randomly keyed hasher
@@ -181,13 +233,7 @@ fn read_no_follow(path: &Path) -> Result<Option<(String, u32)>, String> {
             path.display()
         ));
     }
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o777
-    };
-    #[cfg(not(unix))]
-    let mode = 0o600;
+    let mode = mode_bits(&meta)?;
     let mut text = String::new();
     file.read_to_string(&mut text)
         .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -207,15 +253,30 @@ fn read_config(path: &Path) -> Result<Option<String>, String> {
 /// `credmgr mcp --print-config [<client>]`: the exact configuration for a client, on stdout, so it
 /// can be pasted or redirected. Prints nothing else on stdout and touches no file.
 pub fn print_config(mut args: Vec<String>) -> Result<(), String> {
-    const USAGE: &str = "usage: credmgr mcp --print-config [claude-code|claude-desktop|cursor|vscode|windsurf] [--binary <abs path>]";
+    let usage = format!(
+        "usage: credmgr mcp --print-config [{CLIENT_IDS}] [--agent <public id>] [--binary <abs path>] [--os macos|linux|windows]"
+    );
+    let usage = usage.as_str();
     let binary = binary_path(take_flag_value(&mut args, "--binary"))?;
-    reject_flags(&args, USAGE)?;
+    // 30 A-9: `--agent <public id>` prints the per-project form, which names only that id.
+    let agent = take_flag_value(&mut args, "--agent");
+    // Which OS's file location to name in the hint (stdout is the same on every OS).
+    let os = match take_flag_value(&mut args, "--os") {
+        Some(o) => {
+            Os::parse(&o).ok_or_else(|| format!("unknown --os '{o}' - macos, linux or windows"))?
+        }
+        None => Os::host(),
+    };
+    reject_flags(&args, usage)?;
     let client = match args.as_slice() {
         [] => None,
         [one] if one == "generic" => None,
         [one] => Some(client_arg(one)?),
-        _ => return Err(USAGE.to_string()),
+        _ => return Err(usage.to_string()),
     };
+    if let Some(agent) = agent {
+        return print_project_config(client, &binary, &agent);
+    }
     print!("{}", agentcfg::snippet(client, &binary));
     match client {
         Some(Client::ClaudeCode) => {
@@ -227,12 +288,61 @@ pub fn print_config(mut args: Vec<String>) -> Result<(), String> {
         Some(c) => {
             eprintln!(
                 "\nPaste this into {} (or run `credmgr agent connect {}`).",
-                c.config_rel_path(),
+                c.config_rel_path_for(os),
                 c.id()
             );
+            if let Some(why) = c.print_only_reason() {
+                eprintln!(
+                    "(`credmgr agent connect {}` will not write it: {why}.)",
+                    c.id()
+                );
+            }
         }
         None => {
             eprintln!("\nPaste the \"credmgr\" entry into your client's MCP servers object.");
+        }
+    }
+    Ok(())
+}
+
+/// 30 A-9: `credmgr mcp --print-config <client> --agent <public id>`: the per-project form. Prints only; the token
+/// file must already be on this machine for the entry to start (`credmgr agent connect <client> --project <node>`
+/// writes both).
+fn print_project_config(client: Option<Client>, binary: &str, agent: &str) -> Result<(), String> {
+    if !agentcfg::is_agent_public_id(agent) {
+        return Err(format!(
+            "--agent takes an agent token's public id (a_ followed by 16 lower-case hex digits), not '{}'",
+            if agent.starts_with("cm") { "<a token>" } else { agent }
+        ));
+    }
+    let client = client
+        .ok_or("--agent needs a client: cursor, vscode, claude-code, claude-desktop or windsurf")?;
+    match client.project_target() {
+        Some(agentcfg::ProjectTarget::PrintCommand) => {
+            println!("{}", agentcfg::claude_code_project_command(binary, agent));
+            eprintln!("\nRun it from the project folder.");
+        }
+        Some(target) => {
+            // A user-level file holds one entry per project; the node is not known here, so the name is generic.
+            let name = match target {
+                agentcfg::ProjectTarget::UserFile => format!("{}-<node>", agentcfg::SERVER_NAME),
+                _ => agentcfg::SERVER_NAME.to_string(),
+            };
+            print!("{}", agentcfg::project_snippet(client, binary, &name, agent));
+            if let agentcfg::ProjectTarget::ProjectFile(rel) = target {
+                eprintln!("\nPaste this into <project>/{rel}.");
+            } else {
+                eprintln!(
+                    "\nPaste this into {}, naming the entry after the project's node.",
+                    client.config_rel_path_for(Os::host())
+                );
+            }
+        }
+        None => {
+            return Err(format!(
+                "{} has no per-project form (cursor, vscode, claude-code, claude-desktop, windsurf have one)",
+                client.label()
+            ))
         }
     }
     Ok(())
@@ -242,11 +352,12 @@ pub fn print_config(mut args: Vec<String>) -> Result<(), String> {
 
 pub fn cmd_agent(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str = "usage: credmgr agent detect [--json]\n\
-         \x20      credmgr agent connect <client> [--yes] [--binary <abs path>]\n\
+         \x20      credmgr agent connect <client> --project <node> [--folder <dir>] [--caps <list>] [--expires <...>] [--yes]\n\
+         \x20      credmgr agent connect <client> [--yes] [--binary <abs path>] [--skill-pack [--dir <folder>]]\n\
          \x20      credmgr agent disconnect <client> [--yes]\n\
          \x20      credmgr agent init [--node <id>] [--dir <path>] [--yes]\n\
          \x20      credmgr agent token issue|ls|rotate|revoke ...   (node-scoped agent tokens)\n\
-         clients: claude-code, claude-desktop, cursor, vscode, windsurf";
+         clients: claude-code, claude-desktop, cursor, vscode, windsurf, codex, gemini, zed, cline, continue, lmstudio";
     if args.is_empty() {
         return Err(USAGE.to_string());
     }
@@ -271,7 +382,7 @@ fn cmd_detect(mut args: Vec<String>) -> Result<(), String> {
     for c in CLIENTS {
         let path = config_path(&home, c);
         let text = read_config(&path).unwrap_or(None);
-        let dir_exists = path.parent().is_some_and(Path::is_dir);
+        let dir_exists = marker_dir(&home, c).is_dir();
         let d = agentcfg::detect(text.as_deref(), dir_exists, c, &binary);
         rows.push((c, path, d));
     }
@@ -286,11 +397,24 @@ fn cmd_detect(mut args: Vec<String>) -> Result<(), String> {
                 })
             })
             .collect();
-        println!("{}", json!({ "binary": binary, "clients": v }));
+        let unsupported: Vec<Value> = UNSUPPORTED_CLIENTS
+            .iter()
+            .map(|(id, label, why)| json!({ "client": id, "label": label, "supported": false, "reason": why }))
+            .collect();
+        println!(
+            "{}",
+            json!({ "binary": binary, "os": Os::host().id(), "clients": v, "unsupported": unsupported })
+        );
         return Ok(());
     }
     for (c, p, d) in rows {
         println!("{:<18} {:<12} {}", c.label(), d.id(), p.display());
+    }
+    for (_, label, _) in UNSUPPORTED_CLIENTS {
+        println!(
+            "{label:<18} {:<12} no file-based MCP config (see --json for why)",
+            "unsupported"
+        );
     }
     Ok(())
 }
@@ -315,7 +439,7 @@ fn print_diff(old: &str, new: &str) {
 /// Copy, write through a temp file and a rename, and read back. The original's permission bits are
 /// kept. Returns the backup path when the file existed.
 fn write_with_backup(path: &Path, old: Option<&str>, new: &str) -> Result<Option<PathBuf>, String> {
-    write_with_backup_mode(path, old, new, original_mode(path))
+    write_with_backup_mode(path, old, new, original_mode(path)?)
 }
 
 /// [`write_with_backup`] with the permission bits given (read from an already opened handle) rather than looked
@@ -396,10 +520,21 @@ fn write_with_backup_mode(
 }
 
 fn cmd_connect(mut args: Vec<String>, connect: bool) -> Result<(), String> {
+    if connect {
+        if let Some(node) = take_flag_value(&mut args, "--project") {
+            return cmd_connect_project(args, &node);
+        }
+    }
     let yes = take_bool_flag(&mut args, "--yes");
+    let skill_pack = connect && take_bool_flag(&mut args, "--skill-pack");
+    let pack_dir = if skill_pack {
+        take_flag_value(&mut args, "--dir")
+    } else {
+        None
+    };
     let binary = binary_path(take_flag_value(&mut args, "--binary"))?;
     let usage = if connect {
-        "usage: credmgr agent connect <client> [--yes] [--binary <abs path>]"
+        "usage: credmgr agent connect <client> [--yes] [--binary <abs path>] [--skill-pack [--dir <folder>]]"
     } else {
         "usage: credmgr agent disconnect <client> [--yes]"
     };
@@ -408,15 +543,37 @@ fn cmd_connect(mut args: Vec<String>, connect: bool) -> Result<(), String> {
         return Err(usage.to_string());
     };
     let client = client_arg(name)?;
+    let home = home()?;
     if !client.writable() {
+        let why = client
+            .print_only_reason()
+            .unwrap_or("it is not safe to edit");
+        let how = if client == Client::ClaudeCode {
+            format!(
+                "Run this instead:\n  {}\n(to remove it: claude mcp remove {})",
+                agentcfg::claude_code_command(&binary),
+                agentcfg::SERVER_NAME
+            )
+        } else {
+            format!(
+                "Merge this into the file yourself:\n{}",
+                agentcfg::snippet(Some(client), &binary)
+            )
+        };
+        if skill_pack {
+            // The pack is separate from the client's file: write it, then say what is left to do.
+            write_skill_pack(&home, pack_dir, yes)?;
+            println!(
+                "CredMgr never edits {} ({why}). {how}",
+                client.config_rel_path_for(Os::host())
+            );
+            return Ok(());
+        }
         return Err(format!(
-            "CredMgr never edits {} (it is Claude Code's live state file). Run this instead:\n  {}\n(to remove it: claude mcp remove {})",
-            client.config_rel_path(),
-            agentcfg::claude_code_command(&binary),
-            agentcfg::SERVER_NAME,
+            "CredMgr never edits {} ({why}). {how}",
+            client.config_rel_path_for(Os::host())
         ));
     }
-    let home = home()?;
     let path = config_path(&home, client);
     let existing = read_config(&path)?;
     let plan = if connect {
@@ -465,6 +622,245 @@ fn cmd_connect(mut args: Vec<String>, connect: bool) -> Result<(), String> {
         backup.map_or(String::new(), |b| format!(" (backup: {})", b.display()))
     );
     println!("Restart {} to pick the change up.", client.label());
+    if connect {
+        // 30 A-9: the global, token-less entry is the folder-scoped fallback (§3.5).
+        eprintln!("{GLOBAL_ENTRY_WARNING}");
+    }
+    if skill_pack {
+        write_skill_pack(&home, pack_dir, yes)?;
+    }
+    Ok(())
+}
+
+/// 30 A-9: what `agent connect` without `--project` prints on stderr.
+const GLOBAL_ENTRY_WARNING: &str = "note: this global entry carries no agent token, so the broker scopes it from the \
+     folder the agent runs in (the folder-scoped fallback, deprecated in 2.0.x). Connect each project with its own \
+     token instead: `credmgr agent connect <client> --project <node>`";
+
+const PROJECT_USAGE: &str = "usage: credmgr agent connect <client> --project <node> [--folder <dir>] \
+     [--caps list,read,reveal] [--expires <90m|8h|2d|seconds>] [--yes] [--binary <abs path>]\n\
+     clients with a per-project form: cursor, vscode (a file in the project folder), claude-code (a printed \
+     command), claude-desktop, windsurf (a user-level entry named credmgr-<node>)";
+
+/// 30 A-6, A-8, A-9: `credmgr agent connect <client> --project <node>` issues an agent token for `node` (presence),
+/// writes it to its token file under the state folder, then writes (or, for Claude Code, prints) an entry that names
+/// only its public id. A declined or failed write revokes the token and removes its file, so nothing is left behind.
+fn cmd_connect_project(mut args: Vec<String>, node: &str) -> Result<(), String> {
+    let yes = take_bool_flag(&mut args, "--yes");
+    let folder = take_flag_value(&mut args, "--folder");
+    let caps = take_flag_value(&mut args, "--caps");
+    let expires = take_flag_value(&mut args, "--expires");
+    let binary = binary_path(take_flag_value(&mut args, "--binary"))?;
+    reject_flags(&args, PROJECT_USAGE)?;
+    let [name] = args.as_slice() else {
+        return Err(PROJECT_USAGE.to_string());
+    };
+    let client = client_arg(name)?;
+    let target = client.project_target().ok_or_else(|| {
+        format!(
+            "{} has no per-project form; connect it with `credmgr agent connect {}` (the folder-scoped fallback) \
+             or issue a token with `credmgr agent token issue`",
+            client.label(),
+            client.id()
+        )
+    })?;
+    let entry_name = client.project_entry_name(node);
+    // Where the entry goes, and what is there now, before anything is issued: a file that cannot be planned must
+    // not cost a token.
+    let path = match target {
+        agentcfg::ProjectTarget::ProjectFile(rel) => {
+            let dir = match folder {
+                Some(f) => PathBuf::from(f),
+                None => std::env::current_dir()
+                    .map_err(|e| format!("cannot read the current folder: {e}"))?,
+            };
+            if !dir.is_dir() {
+                return Err(format!("{} is not a folder", dir.display()));
+            }
+            Some(dir.join(rel))
+        }
+        agentcfg::ProjectTarget::UserFile => {
+            if folder.is_some() {
+                return Err(format!(
+                    "{} has no project scope, so --folder does not apply: its entry is user-level, named {entry_name}",
+                    client.label()
+                ));
+            }
+            Some(config_path(&home()?, client))
+        }
+        agentcfg::ProjectTarget::PrintCommand => None,
+    };
+    let existing = match &path {
+        Some(p) => read_config(p)?,
+        None => None,
+    };
+    if let Some(p) = &path {
+        agentcfg::plan_connect_project(
+            existing.as_deref(),
+            client,
+            &binary,
+            &entry_name,
+            "a_0000000000000000",
+        )
+        .map_err(|e| format!("{}: {e}\n(file: {})", client.label(), p.display()))?;
+    }
+
+    // A-6: the token file's folder must be outside any git working tree and the vault folder; checked before the
+    // token exists, so a refusal costs nothing.
+    credmgr_mcp::token_file::check_location()?;
+
+    let caps: Vec<String> = match caps {
+        Some(c) => c
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .map(str::to_string)
+            .collect(),
+        None => agentcfg::PROJECT_DEFAULT_CAPS
+            .iter()
+            .map(|c| (*c).to_string())
+            .collect(),
+    };
+    let mut params = json!({
+        "node": node,
+        "label": format!("{} {node}", client.id()),
+        "capabilities": caps,
+    });
+    if let Some(e) = expires {
+        params["expiresIn"] = json!(crate::agent_tokens::parse_expires(&e)?);
+    }
+    let issued = crate::stable::with_second_factor_hint(call("agent.token_issue", params))?;
+    let id = issued["id"]
+        .as_str()
+        .filter(|id| agentcfg::is_agent_public_id(id))
+        .ok_or("the broker's answer carried no agent token id")?
+        .to_string();
+    let durable = issued["durable"].as_bool() == Some(true);
+    // From here on, any failure takes the token back.
+    let undo = |why: String| -> String {
+        let _ = credmgr_mcp::token_file::remove(&id);
+        match call("agent.token_revoke", json!({ "id": id })) {
+            Ok(_) => format!("{why}\n(agent token {id} was revoked; nothing is left behind)"),
+            Err(e) => format!(
+                "{why}\n(revoking agent token {id} also failed: {e}; revoke it with `credmgr agent token revoke {id}`)"
+            ),
+        }
+    };
+    let bearer = match issued["token"].as_str() {
+        Some(t) => zeroize::Zeroizing::new(t.to_string()),
+        None => return Err(undo("the broker's answer carried no token".into())),
+    };
+    drop(issued);
+    let token_path = match credmgr_mcp::token_file::write(&id, &bearer) {
+        Ok(p) => p,
+        Err(e) => return Err(undo(e)),
+    };
+    drop(bearer);
+    println!(
+        "agent token {id} for node {node} issued; its token file is {}",
+        token_path.display()
+    );
+
+    match &path {
+        None => {
+            println!(
+                "Run this from the project folder (Claude Code keeps local entries out of the repository):\n  {}",
+                agentcfg::claude_code_project_command(&binary, &id)
+            );
+        }
+        Some(p) => {
+            let plan = match agentcfg::plan_connect_project(
+                existing.as_deref(),
+                client,
+                &binary,
+                &entry_name,
+                &id,
+            ) {
+                Ok(plan) => plan,
+                Err(e) => return Err(undo(format!("{}: {e}", client.label()))),
+            };
+            println!("{} - {}", client.label(), p.display());
+            print_diff(existing.as_deref().unwrap_or(""), &plan.new_text);
+            if existing.is_some() {
+                println!(
+                    "(the file is copied to {}.credmgr-backup-<time> first)",
+                    p.display()
+                );
+            }
+            if !yes && !confirm("Write this change?") {
+                return Err(undo(
+                    "not written: nothing was changed (pass --yes, or answer y at a terminal)"
+                        .into(),
+                ));
+            }
+            let backup = match write_with_backup(p, existing.as_deref(), &plan.new_text) {
+                Ok(b) => b,
+                Err(e) => return Err(undo(e)),
+            };
+            println!(
+                "connected: {} names only {id}, never the token itself{}",
+                p.display(),
+                backup.map_or(String::new(), |b| format!(" (backup: {})", b.display()))
+            );
+            println!("Restart {} to pick the change up.", client.label());
+        }
+    }
+    if !durable {
+        eprintln!("note: {}", agentcfg::NOT_DURABLE_NOTE);
+    }
+    Ok(())
+}
+
+/// `--skill-pack`: the Claude Code skill (`~/.claude/skills/credmgr/SKILL.md`) and CredMgr's block in
+/// `AGENTS.md` (in `--dir`, else the current folder). Same rules as every other write here: the diff
+/// first, a yes (or `--yes`) for anything that already exists, the backup before the write, a
+/// symlink refused. A new file is the command the person typed; the text holds no secret.
+fn write_skill_pack(home: &Path, dir: Option<String>, yes: bool) -> Result<(), String> {
+    let dir = match dir {
+        Some(d) => PathBuf::from(d),
+        None => {
+            std::env::current_dir().map_err(|e| format!("cannot read the current folder: {e}"))?
+        }
+    };
+    if !dir.is_dir() {
+        return Err(format!("{} is not a folder", dir.display()));
+    }
+    let skill = home.join(".claude/skills/credmgr/SKILL.md");
+    let agents = dir.join("AGENTS.md");
+    for (path, label, is_skill) in [
+        (&skill, "the Claude Code skill", true),
+        (&agents, "the AGENTS.md block", false),
+    ] {
+        refuse_symlink(path)?;
+        let (existing, mode) = match read_no_follow(path)? {
+            Some((t, m)) => (Some(t), m),
+            None => (None, 0o600),
+        };
+        let plan = if is_skill {
+            agentcfg::plan_skill_file(existing.as_deref())
+        } else {
+            agentcfg::plan_agents_block(existing.as_deref())
+                .map_err(|e| format!("{}: {e}", path.display()))?
+        };
+        if plan.unchanged {
+            println!("{} is already up to date", path.display());
+            continue;
+        }
+        println!("{}", path.display());
+        print_diff(existing.as_deref().unwrap_or(""), &plan.new_text);
+        if existing.is_some() && !yes && !confirm(&format!("Replace {label}?")) {
+            return Err(format!(
+                "not written: {} already exists (pass --yes to update it; a backup is kept)",
+                path.display()
+            ));
+        }
+        let backup = write_with_backup_mode(path, existing.as_deref(), &plan.new_text, mode)?;
+        println!(
+            "wrote {}{}",
+            path.display(),
+            backup.map_or(String::new(), |b| format!(" (backup: {})", b.display()))
+        );
+    }
     Ok(())
 }
 

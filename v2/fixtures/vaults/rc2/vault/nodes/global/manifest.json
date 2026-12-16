@@ -1,0 +1,11 @@
+{
+  "nodeId": "global",
+  "entries": [],
+  "counts": {
+    "entries": 0,
+    "totp": 0
+  },
+  "notesSha256": null,
+  "generation": 0,
+  "hmac": "9e8d06ab6afd51e8b00690ef50f67f13eb8044beaf1f7e03133cff6a63ef8496"
+}

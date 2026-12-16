@@ -155,7 +155,7 @@ describe("the script itself never skips", () => {
 
   it.skipIf(isPublicTree(ROOT))("the private repository has no marker and commits the probe", () => {
     expect(isPublicTree(ROOT)).toBe(false); // so the strict rule applies to it
-    expect(existsSync(join(ROOT, "design-upstream", "2026-10-18", "audit-probe.js"))).toBe(true);
+    expect(existsSync(join(ROOT, "design-upstream", "2026-11-08", "audit-probe.js"))).toBe(true);
   });
 });
 

@@ -22,19 +22,19 @@
 //!   `recover` exists for;
 //! * it carries no data, so there is nothing in the file to forge or leak.
 //!
-//! This is the one module of the crate (besides `peer.rs`) that needs
-//! `unsafe`: `flock` has no safe wrapper in `std` at this crate's 1.78 MSRV
-//! (`File::lock` is 1.89). The crate-wide `deny` is relaxed here only, for two
+//! This is one of the crate's two modules (with `locked_key.rs`) that need
+//! `unsafe`: `flock` is called through `libc` here. `File::try_lock` is stable since 1.89, the
+//! MSRV floor under ADR-178, and replaces it in row X02. The crate-wide `deny` is relaxed here only, for two
 //! calls whose preconditions are a valid descriptor owned by the `File` they are
 //! made on.
 //!
-//! **Not a replacement for the socket guard.** `server::run` still refuses to
+//! **Not a replacement for the socket guard.** The listener's bind still refuses to
 //! start a second broker over a live socket (Review M4). This lock only makes
 //! the one thing a second process *does* do before that check — recovery —
 //! safe.
 #![allow(unsafe_code)]
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -104,6 +104,7 @@ impl VaultLock {
 
 #[cfg(unix)]
 fn open_lock_file(path: &std::path::Path) -> io::Result<File> {
+    use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new()
         .read(true)
@@ -130,21 +131,30 @@ fn try_lock_exclusive(file: &File) -> io::Result<()> {
     }
 }
 
-// The broker only runs where `std::os::unix::net` exists (the Windows named-pipe
-// transport is not built), so this stub keeps `state` compiling elsewhere
-// without pretending to exclude anyone: there is no second process to exclude
-// until that transport exists, and it will need `LockFileEx` here.
-#[cfg(not(unix))]
-fn open_lock_file(path: &std::path::Path) -> io::Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
+// Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): opening the lock file refuses, because the
+// open cannot refuse a link at the lock path without our own Windows declarations (register row X12). A stub that
+// "locked" nothing would let two rotations run at once; this one never hands out a lock. No Windows process reaches
+// it: `credmgrd` and `credmgr` refuse to start there.
+#[cfg(windows)]
+fn open_lock_file(_path: &std::path::Path) -> io::Result<File> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the exclusive vault lock: not implemented on Windows before CredMgr 2.1 (register row X12)",
+    ))
 }
 
-#[cfg(not(unix))]
-fn try_lock_exclusive(_file: &File) -> io::Result<()> {
-    Ok(())
+// The real exclusion where std has it (`LockFileEx` behind `File::try_lock`, Rust 1.89, ADR-178); unreachable
+// before 2.1 because `open_lock_file` refuses first.
+#[cfg(windows)]
+fn try_lock_exclusive(file: &File) -> io::Result<()> {
+    match file.try_lock() {
+        Ok(()) => Ok(()),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
+        Err(std::fs::TryLockError::Error(e)) => Err(e),
+    }
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!(
+    "the exclusive vault lock (flock) is not implemented for this platform (register row X12)"
+);

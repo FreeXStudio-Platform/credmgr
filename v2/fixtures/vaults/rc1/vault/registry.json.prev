@@ -1,0 +1,146 @@
+{
+  "nodes": {
+    "orphan": {
+      "id": "orphan",
+      "label": "Orphaned",
+      "kind": "orphan",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357361,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "bee562b861af2abe22ac9c50fc477e7cc22df04a733dd73327e15bbabb89fc53"
+    },
+    "global": {
+      "id": "global",
+      "label": "Global",
+      "kind": "global",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "isolated",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357361,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "64bc6c3e9ff0bd7092aef6362142fe60083aa95cd1f7455a547020579166944e"
+    },
+    "fxseal": {
+      "id": "fxseal",
+      "label": "Fixture sealed",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357362,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "8131db8dccbaf848e2211c40b169bfc3953d2be048ce1a15bd4c3c13ce2e2a66"
+    },
+    "fxother": {
+      "id": "fxother",
+      "label": "Fixture other",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357362,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "2354bca3a50220d1de12ca86661c9214cf5efa66736d41759b2933a1ffe5e260"
+    },
+    "fxproj": {
+      "id": "fxproj",
+      "label": "Fixture project",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357362,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "4cfe093cfc75dbba5dab71b972b105fc8f894de6ea685efb2d36d3219e7eba49"
+    }
+  },
+  "grants": [],
+  "vaultGeneration": 16,
+  "manifests": {
+    "fxseal": {
+      "generation": 1,
+      "manifestHmac": "5edb65b34185d2a40c17251598bd0a45468fe4da083cf9ae3f893a706c92851f"
+    },
+    "global": {
+      "generation": 0,
+      "manifestHmac": "0fa8ba8c3e9aaf6d9feedb0e5d8d9e3a51afaddaf201b312c3cf01f498fdc875"
+    },
+    "orphan": {
+      "generation": 0,
+      "manifestHmac": "c394b9bc7d7f45f116aa27640a71c1b89245c01ad2df42dcef8d3c4816d64854"
+    },
+    "fxproj": {
+      "generation": 9,
+      "manifestHmac": "6e52b6b1316b8528eedf580f9afe86cc63412ecb37a733bd3304f6a72e5e42d1"
+    },
+    "fxother": {
+      "generation": 1,
+      "manifestHmac": "ae5d02348df49e4c917944294af92319485fe81db43fb764ca248bc048e4bf52"
+    }
+  },
+  "format": 2,
+  "sealed": {},
+  "presenceKeys": []
+}

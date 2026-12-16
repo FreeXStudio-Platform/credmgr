@@ -31,7 +31,7 @@ pub(crate) fn cmd_token(mut args: Vec<String>) -> Result<(), String> {
     }
 }
 
-/// `--expires`: `90m`, `8h`, `2d`, or plain seconds. The broker holds the bounds (one minute to seven days).
+/// `--expires`: `90m`, `8h`, `2d`, or plain seconds. The broker holds the bounds (one minute to 180 days).
 pub(crate) fn parse_expires(text: &str) -> Result<i64, String> {
     let bad = || format!("--expires takes 90m, 8h, 2d or seconds, not '{text}'");
     let text = text.trim();
@@ -103,6 +103,9 @@ fn print_secret(v: &Value, as_json: bool) -> Result<(), String> {
          (the command line). Revoke it with `credmgr agent token revoke {}`.",
         v["id"].as_str().unwrap_or("<id>")
     );
+    if v["durable"].as_bool() != Some(true) {
+        eprintln!("note: {}", credmgr_core::agentcfg::NOT_DURABLE_NOTE);
+    }
     Ok(())
 }
 
@@ -188,6 +191,8 @@ fn cmd_revoke(mut args: Vec<String>) -> Result<(), String> {
         return Err(USAGE.to_string());
     };
     let v = call("agent.token_revoke", json!({ "id": id }))?;
+    // 30 A-9: the matching token file goes too, when this machine has one.
+    let removed = credmgr_mcp::token_file::remove(id);
     if as_json {
         println!("{v}");
     } else {
@@ -197,8 +202,11 @@ fn cmd_revoke(mut args: Vec<String>) -> Result<(), String> {
             v["label"].as_str().unwrap_or(""),
             v["node"].as_str().unwrap_or("?")
         );
+        if removed == Ok(true) {
+            println!("removed its token file");
+        }
     }
-    Ok(())
+    removed.map(|_| ())
 }
 
 /// ADR-164 review P1-2: who asked, for a request the owner decides (an approval, a setting request): the agent token by
