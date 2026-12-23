@@ -37,7 +37,7 @@ test("About shows the real configured version when nothing is scripted", async (
   const { page } = app;
   await open(app);
   await openFromMenu(app, "About CredMgr");
-  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.9.1");
+  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.10.0");
 });
 
 test("a shell that cannot report its version is shown as unknown, not as a guess", async ({ app }) => {
@@ -210,10 +210,9 @@ test("no settings section carries a mock badge or a claim nothing backs", async 
   await page.getByRole("button", { name: "settings", exact: true }).click();
   const nav = page.locator(".cm-settings > div:first-child > button");
   const names = (await nav.allTextContents()).map((t) => t.trim());
-  expect(names.length).toBeGreaterThanOrEqual(10);
+  expect(names.length).toBe(6);
   for (const name of names) {
-    if (name.startsWith("Operations")) continue; // a different overlay, covered below
-    await page.locator(".cm-settings > div:first-child > button", { hasText: name }).first().click();
+    await openSettings(app, name); // with its More options open
     const text = await page.locator(".cm-settings").innerText();
     for (const re of BANNED) expect(text, `${name}: ${re}`).not.toMatch(re);
     await expect(page.locator(".cm-settings .k-type", { hasText: /^mock/i })).toHaveCount(0);
@@ -227,7 +226,7 @@ test("no settings section carries a mock badge or a claim nothing backs", async 
   for (const here of ["Verify integrity", "Doctor", "Back up vault", "Rotate root key", "Audit report"]) expect(ops, here).toContain(here);
 });
 
-test("Security says what is known about the second factor: enrolled after a login that asked for it, not confirmed after one that did not", async ({ app }) => {
+test("Security says what is known about the second factor: on after a login that asked for a code, off after one that did not", async ({ app }) => {
   const { page } = app;
   const unlock = async () => {
     await page.locator('input[type="password"]').fill(FIXTURE_PASSPHRASE);
@@ -239,10 +238,11 @@ test("Security says what is known about the second factor: enrolled after a logi
   await page.getByPlaceholder("______").fill(FIXTURE_GATE_CODE);
   await expect(app.screen("S1 Main")).toBeVisible();
   await openSettings(app, "Security");
-  await expect(page.locator(".cm-settings .k-chip", { hasText: "enrolled" })).toBeVisible();
-  await expect(page.locator(".cm-settings")).toContainText("credmgr gate enroll");
+  const row = app.screen("S12j Two-factor login");
+  await expect(row.locator(".k-chip")).toHaveText("on");
+  await expect(row.getByRole("button", { name: "Turn off…" })).toBeVisible();
 
-  // a login that never asked for a code cannot say whether a gate exists, and does not claim one
+  // the broker asks for a code at every unlock while a factor is enrolled, so a login that was not asked knows there is none
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "vault menu" }).click();
   await page.locator(".cm-vaultmenu button", { hasText: "Lock vault" }).click();
@@ -252,6 +252,6 @@ test("Security says what is known about the second factor: enrolled after a logi
   await unlock();
   await expect(app.screen("S1 Main")).toBeVisible();
   await openSettings(app, "Security");
-  await expect(page.locator(".cm-settings .k-chip", { hasText: "not confirmed" })).toBeVisible();
-  await expect(page.locator(".cm-settings .k-chip", { hasText: "enrolled" })).toHaveCount(0);
+  await expect(row.locator(".k-chip")).toHaveText("off");
+  await expect(row.getByRole("button", { name: "Turn off…" })).toHaveCount(0);
 });

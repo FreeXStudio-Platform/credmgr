@@ -96,7 +96,7 @@ describe("what a finding says", () => {
 });
 
 describe("Tidy up (vault.doctor_scan)", () => {
-  it("is reachable from the Operations panel and Settings → Maintenance, and scans when it opens", async () => {
+  it("is reachable from the Operations panel and Settings → Backup, and scans when it opens", async () => {
     const { logic, calls } = await booted();
     const row = logic.renderVals().opsRows.find((r: { name: string }) => r.name === "Tidy up");
     expect(row).toBeTruthy();

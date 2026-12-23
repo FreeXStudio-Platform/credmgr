@@ -386,7 +386,11 @@ mod tests {
 
     /// Doc 36 §8.5 (X03 PR-6, §9 Q-3): a listener whose process has no descriptor left keeps waiting instead of
     /// ending; before PR-6 the first `EMFILE` from `accept` ended the broker. The child shows that its `accept`
-    /// paused for a descriptor, then serves the queued client once the descriptors are back.
+    /// paused for a descriptor, then serves a client once the descriptors are back.
+    ///
+    /// The kernels differ on the client that was waiting. Linux keeps it queued, so `accept` fails again and again
+    /// and that client is served in the end. macOS (measured 2026-12-23) reports `EMFILE` once, closes that one
+    /// client, which reads the end of the stream, and the next `accept` waits for the next client.
     #[cfg(unix)]
     #[test]
     fn fd_exhaustion_does_not_stop_the_broker() {
@@ -408,7 +412,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("unexpected report {event:?}"))
                 .parse()
                 .unwrap();
-            if pauses >= 2 {
+            if pauses >= if cfg!(target_os = "macos") { 1 } else { 2 } {
                 break;
             }
             assert!(
@@ -421,6 +425,15 @@ mod tests {
         assert_eq!(child.next_event(), "freed");
 
         let mut client = client;
+        if cfg!(target_os = "macos") {
+            let mut nothing = String::new();
+            // Closed cleanly, not left hanging: the end of the stream, or a reset.
+            assert_eq!(
+                BufReader::new(&client).read_line(&mut nothing).unwrap_or(0),
+                0
+            );
+            client = sys::connect(&endpoint.0).unwrap();
+        }
         client.write_all(b"{\"id\":\"1\"}\n").unwrap();
         let mut reply = String::new();
         BufReader::new(&client).read_line(&mut reply).unwrap();

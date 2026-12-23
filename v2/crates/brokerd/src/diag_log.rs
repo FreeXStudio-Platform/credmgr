@@ -337,6 +337,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "vault.gate_enroll_begin",
     "vault.gate_enroll_confirm",
     "vault.gate_recover",
+    "vault.gate_remove",
     "vault.gate_verify",
     "vault.init_begin",
     "vault.init_confirm",

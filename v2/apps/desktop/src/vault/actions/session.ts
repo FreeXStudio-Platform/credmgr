@@ -19,8 +19,9 @@
  * vault is written, still locked) -> `vault.unlock` (a login, no gate yet) -> optionally `vault.gate_enroll_begin` /
  * `_confirm` -> optionally `node.create` for the first projects.
  */
+import { freeNodeId, slugify } from "../node-id";
 import * as live from "../../lib/bridge";
-import { NotWiredError } from "../errors";
+import { errorCode, NotWiredError } from "../errors";
 import type { VaultModel } from "../model";
 import { otpSecretOf, qrPath, type QrPath } from "../qr";
 import { agentTokenWords } from "./switchboard";
@@ -49,6 +50,7 @@ export async function beginGateEnrolment(m: VaultModel): Promise<Awaited<ReturnT
 /** Confirms the first code from the authenticator.  Returns the recovery codes exactly once. */
 export async function confirmGateEnrolment(m: VaultModel, code: string): Promise<Awaited<ReturnType<typeof live.vaultGateEnrollConfirm>>> {
   const r = await live.vaultGateEnrollConfirm(code.trim());
+  m.gateKnown = true;
   m.gateConfirmed = true; // this session's gate is now in force (spec B6.3)
   return r;
 }
@@ -110,19 +112,9 @@ export async function recoverAndUnlock(m: VaultModel, passphrase: string, recove
   return { gateReset: r.gateReset };
 }
 
-/** Node ids the broker reserves. */
-const RESERVED = new Set(["global", "orphan"]);
-
-/** `My Shop!` -> `my-shop`.  Lower-case ASCII letters, digits and hyphens; never a reserved id; never empty. */
+/** `My Shop!` -> `my-shop`: the id the broker accepts (src/vault/node-id.ts); never a reserved id; never empty. */
 export function slugOf(label: string): string {
-  const base = label
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 40)
-    .replace(/-+$/g, "");
-  if (!base) return "project";
-  return RESERVED.has(base) ? `${base}-project` : base;
+  return freeNodeId(slugify(label) || "project", new Set());
 }
 
 export interface FirstProjects {
@@ -144,8 +136,7 @@ export async function createFirstProjects(m: VaultModel, names: string[]): Promi
   for (let i = 0; i < names.length; i++) {
     const label = names[i].trim().slice(0, 120);
     if (!label) continue;
-    let id = slugOf(label);
-    for (let n = 2; taken.has(id); n++) id = `${slugOf(label)}-${n}`;
+    const id = freeNodeId(slugify(label) || "project", taken);
     try {
       await live.nodeCreate(id, label, "global");
     } catch (e) {
@@ -180,6 +171,23 @@ export async function stepUp(m: VaultModel, code: string): Promise<{ expiresIn: 
   // A vault that answers "locked" took the login with it.
   if (r.locked === true) throw { source: "broker", code: "vault_locked", message: "the vault is locked" };
   return { expiresIn: typeof r.expiresIn === "number" && Number.isFinite(r.expiresIn) && r.expiresIn > 0 ? Math.min(r.expiresIn, 3600) : 300 };
+}
+
+/**
+ * Turn two-factor login off (`vault.gate_remove`, ADR-191): the current code opens the step-up window, then the owner's login removes the
+ * factor.  Both refuse with nothing changed.  Where Touch ID is set up the shell shows its sheet for the second call.
+ */
+export async function turnOffGate(m: VaultModel, code: string): Promise<void> {
+  try {
+    await stepUp(m, code);
+    await m.withPresence(() => live.vaultGateRemove());
+  } catch (e) {
+    // The broker's answer when nothing is enrolled any more (turned off from the CLI meanwhile): it is off, which is what was asked.
+    // Only in those words: an older broker answers `malformed_request` to an operation it does not know, and there it is still on.
+    if (errorCode(e) !== "malformed_request" || !/no second factor is enrolled/.test(String((e as { message?: unknown }).message))) throw e;
+  }
+  m.gateConfirmed = false;
+  m.gateKnown = true;
 }
 
 /** What the locked-vault approval panel (S16a) is told: the decision was recorded; the vault is still locked. */

@@ -27,9 +27,9 @@ test-utils = []
 mas = ["credmgr-paths/mas"]
 
 [dependencies]
-credmgr-core = { path = "../core", version = "2.9.1" }
+credmgr-core = { path = "../core", version = "2.10.0" }
 # X04: the folder rules, re-exported as `credmgr_store::paths`.
-credmgr-paths = { path = "../paths", version = "2.9.1" }
+credmgr-paths = { path = "../paths", version = "2.10.0" }
 # ADR-148 (P3): the restore's staging directory name. Already in the graph through credmgr-core.
 rand_core = { version = "0.6", features = ["getrandom"] }
 serde = { version = "1", features = ["derive"] }
@@ -46,4 +46,4 @@ libc = "0.2"
 tempfile = "=3.15.0"
 # X03 PR-6 (docs/36_IPC_CRATE.md §4.1): the socket-path limit now lives in credmgr-ipc; until X04 removes the copy
 # below, a macOS test holds the two equal.
-credmgr-ipc = { path = "../ipc", version = "2.9.1" }
+credmgr-ipc = { path = "../ipc", version = "2.10.0" }

@@ -632,7 +632,7 @@ fn xattr_tool() -> std::process::Command {
 #[cfg(target_os = "macos")]
 fn decode_hex_loose(text: &str) -> Option<Vec<u8>> {
     let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    if digits.len() % 2 != 0 {
+    if !digits.len().is_multiple_of(2) {
         return None;
     }
     let nibble = |c: u8| -> Option<u8> {

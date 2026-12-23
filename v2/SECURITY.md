@@ -226,7 +226,8 @@ older one" is not a mitigation for anything fixed in beta.1.
 
 | Line | Status |
 |---|---|
-| `2.9.1` (this tree, unsigned) | supported; fixes land here first, as `2.9.x` patches (ADR-189, ADR-190) |
+| `2.10.0` (this tree, GitHub pre-release, unsigned) | supported; fixes land here first (ADR-189, ADR-190) |
+| `2.9.1` (GitHub pre-release, 2026-12-15, unsigned) | not supported once `2.10.0` is out: upgrade |
 | `2.9.0` (GitHub pre-release, 2026-12-15) | not supported once `2.9.1` is out: upgrade (2.9.1 fixes three dependency advisories in the desktop app) |
 | `2.0.0-beta.1` (pre-release, 2026-11-01) | not supported: upgrade |
 | `2.0.0-alpha.*` | not supported: the alpha.4 to alpha.6 builds leak the session token into the audit log (below) |

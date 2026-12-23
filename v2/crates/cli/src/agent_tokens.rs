@@ -181,7 +181,22 @@ fn cmd_rotate(mut args: Vec<String>) -> Result<(), String> {
         params["expiresIn"] = json!(parse_expires(&e)?);
     }
     let v = with_second_factor_hint(call("agent.token_rotate", params))?;
-    print_secret(&v, as_json)
+    // The old secret is dead now: a client connected through this machine's token file needs the new one in it.
+    let refreshed = credmgr_mcp::token_file::refresh(id, v["token"].as_str().unwrap_or_default());
+    print_secret(&v, as_json)?;
+    match refreshed {
+        Ok(true) => eprintln!(
+            "this Mac's token file for {id} holds the new token: restart the assistant that uses it"
+        ),
+        Ok(false) => {}
+        Err(e) => {
+            return Err(format!(
+                "the token was rotated, but its token file still holds the old one: {e}\n  \
+                 revoke {id} and connect the project again (`credmgr agent connect`)"
+            ))
+        }
+    }
+    Ok(())
 }
 
 fn cmd_revoke(mut args: Vec<String>) -> Result<(), String> {

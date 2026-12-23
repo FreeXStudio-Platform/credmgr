@@ -51,11 +51,11 @@ mas = ["credmgr-store/mas"]
 
 [dependencies]
 base64 = "0.22"
-credmgr-core = { path = "../core", version = "2.9.1" }
+credmgr-core = { path = "../core", version = "2.10.0" }
 # The socket, the framing, the listener and peer identity (X03, docs/36_IPC_CRATE.md).
-credmgr-ipc = { path = "../ipc", version = "2.9.1" }
-credmgr-keystore = { path = "../keystore", version = "2.9.1" }
-credmgr-store = { version = "2.9.1", path = "../store" }
+credmgr-ipc = { path = "../ipc", version = "2.10.0" }
+credmgr-keystore = { path = "../keystore", version = "2.10.0" }
+credmgr-store = { version = "2.10.0", path = "../store" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 secrecy = "0.10.3"
 serde = { version = "1", features = ["derive"] }

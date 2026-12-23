@@ -7,7 +7,7 @@
  * alone no longer opens the vault. Each is asserted here against the broker's own answers.
  */
 import { expect, test } from "./harness";
-import { createVaultViaWizard, KDF, lockUi, passInput, unlockButton, unlockToMain, unlockUi } from "./helpers";
+import { closeSettings, createVaultViaWizard, KDF, lockUi, openSettings, passInput, unlockButton, unlockToMain, unlockUi } from "./helpers";
 import { Authenticator } from "./totp.mjs";
 
 test("enrol in the wizard, then: the passphrase alone is not enough, a code completes the login, the gate survives a restart, a recovery code works once, and a lost authenticator is reset with the root recovery code", async ({ app }) => {
@@ -137,4 +137,34 @@ test("enrol in the wizard, then: the passphrase alone is not enough, a code comp
     await expect(passInput(app)).toHaveCount(0);
     await expect(unlockButton(app)).toHaveCount(0);
   });
+});
+
+test("two-factor login is turned off in Settings with a real code, and stays off after a daemon restart", async ({ app }) => {
+  const { page } = app;
+  await app.open();
+  await createVaultViaWizard(app);
+  const auth = new Authenticator((await page.locator("[data-totp-secret]").innerText()).trim());
+  await page.getByPlaceholder("confirm one code").fill(await auth.next());
+  await expect(page.locator("[data-gate-codes] div")).toHaveCount(10);
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
+  await page.getByRole("button", { name: "Open the vault", exact: true }).click();
+  await expect(app.screen("S1 Main")).toBeVisible(KDF);
+
+  await openSettings(app, "Security");
+  await app.page.locator("[data-gate-off]").click();
+  const dlg = app.screen("Turn off two-factor login");
+  await dlg.getByLabel("current authenticator code").fill(auth.wrong());
+  await dlg.getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(dlg.getByRole("alert")).toHaveText("That code was not accepted. Try the next one.");
+  expect(app.frames("vault.gate_remove")).toHaveLength(0);
+  await dlg.getByLabel("current authenticator code").fill(await auth.next());
+  await dlg.getByRole("button", { name: "Turn off", exact: true }).click();
+  await expect(dlg).toHaveCount(0);
+  await expect(app.screen("S12j Two-factor login").locator(".k-chip")).toHaveText("off");
+  await closeSettings(app);
+
+  await lockUi(app);
+  await app.restartDaemon();
+  await unlockToMain(app);
+  expect(app.shim.answers.filter((a: any) => a.cmd === "vault_unlock").at(-1)).toHaveProperty("result");
 });

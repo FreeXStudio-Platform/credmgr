@@ -173,6 +173,7 @@ pub fn configure<R: tauri::Runtime>(
             commands::vault_gate_enroll_begin,
             commands::vault_gate_enroll_confirm,
             commands::vault_gate_recover,
+            commands::vault_gate_remove,
             commands::vault_pending_list,
             commands::vault_pending_accept,
             commands::vault_pending_discard,

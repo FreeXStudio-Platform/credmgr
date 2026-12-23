@@ -49,6 +49,10 @@ fn an_idle_connection_is_closed_after_the_idle_timeout() {
     let timeout = Duration::from_millis(300);
     let (dir, _endpoint, listener) = listening(idle(timeout));
     let mut client = UnixStream::connect(socket(&dir)).unwrap();
+    // Now, while both ends are open: macOS refuses a timeout on a socket whose peer has closed (`EINVAL`).
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     let mut conn = accept_one(&listener);
 
     let started = Instant::now();
@@ -68,9 +72,6 @@ fn an_idle_connection_is_closed_after_the_idle_timeout() {
     );
     drop(conn);
 
-    client
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
     let mut rest = Vec::new();
     assert_eq!(client.read_to_end(&mut rest).unwrap(), 0, "closed, no byte");
 }
@@ -160,6 +161,10 @@ fn a_client_that_never_reads_is_dropped_and_the_reply_wiped() {
     };
     let (dir, _endpoint, listener) = listening(opts);
     let mut client = UnixStream::connect(socket(&dir)).unwrap();
+    // Now, while both ends are open: macOS refuses a timeout on a socket whose peer has closed (`EINVAL`).
+    client
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
     let mut conn = accept_one(&listener);
 
     client.write_all(b"{\"id\":\"1\"}\n").unwrap();
@@ -181,9 +186,6 @@ fn a_client_that_never_reads_is_dropped_and_the_reply_wiped() {
     drop(conn);
     drop(reply);
 
-    client
-        .set_read_timeout(Some(Duration::from_secs(20)))
-        .unwrap();
     let mut got = Vec::new();
     client.read_to_end(&mut got).unwrap();
     assert!(

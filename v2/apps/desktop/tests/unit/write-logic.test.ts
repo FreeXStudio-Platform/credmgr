@@ -1,10 +1,12 @@
 // Work package C: the pure parts of the write dialogs' logic (logic/write.js): what Save would send, what the node and seal
 // dialogs allow, and the slug a node name becomes.  The demo vault supplies nodes ("linux" with sub-nodes dev, staging, prod)
 // and an entry named "vps-root" to clash with; nothing here talks to a broker.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import Component from "../../src/design/logic/core.js";
 import { slugify } from "../../src/design/logic/write.js";
+import { freeNodeId, NODE_ID_MAX } from "../../src/vault/node-id";
 
 async function logic(state: Record<string, unknown> = {}) {
   const l = new (Component as any)({ mode: "pro" });
@@ -16,6 +18,8 @@ async function logic(state: Record<string, unknown> = {}) {
 describe("slugify (a node's id becomes a folder name: only letters, digits and single dashes survive)", () => {
   it.each([
     ["Payments API", "payments-api"],
+    ["Production Services", "production-servi"],
+    ["Customer support desk", "customer-support"],
     ["  spaced   out  ", "spaced-out"],
     ["../escape", "escape"],
     ["a/b\\c", "a-b-c"],
@@ -24,8 +28,20 @@ describe("slugify (a node's id becomes a folder name: only letters, digits and s
     ["--dash--", "dash"],
     ["!!!", ""],
     ["密钥", ""],
-    ["x".repeat(80), "x".repeat(48)],
+    ["x".repeat(80), "x".repeat(16)],
   ])("%j -> %j", (name, id) => expect(slugify(name)).toBe(id));
+
+  it("the length limit is the broker's", () => {
+    const rust = readFileSync(new URL("../../../../crates/core/src/registry.rs", import.meta.url), "utf8");
+    expect(rust).toContain(`pub const NODE_ID_MAX_LEN: usize = ${NODE_ID_MAX};`);
+  });
+
+  it("a taken or reserved id gets a number and still fits", () => {
+    expect(freeNodeId("production-servi", new Set(["production-servi"]))).toBe("production-ser-2");
+    expect(freeNodeId("production-servi", new Set(["production-servi", "production-ser-2"]))).toBe("production-ser-3");
+    expect(freeNodeId("removed-entries", new Set())).toBe("removed-entrie-2");
+    expect(freeNodeId("alpha", new Set(["alpha"]))).toBe("alpha-2");
+  });
 });
 
 // A segment as the shell's `fields_preview` answers it (src/lib/bridge.ts PreviewSegment).  The page has no parser of its own, so the plan is

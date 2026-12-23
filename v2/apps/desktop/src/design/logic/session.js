@@ -9,6 +9,7 @@
    broker's own idle lock (found by the 30 s check), the shell (sleep, screen lock: `credmgr://locked`), and any rejected call
    that says the login is gone (`vault_locked`, `session_expired`: src/vault/errors.ts). */
 
+import { sectionOf } from "./sections.js";
 import { errorCode, session as sessionActions } from "../../vault/index";
 
 /** Lock screen steps.  3 is the passphrase (the default); 1 is the old Touch ID step, which no longer exists and shows the passphrase. */
@@ -168,7 +169,11 @@ export const sessionMethods = {
     this.model.clear();
   },
   /** Open Settings on the last section it showed (the header's gear, the vault menu and the Settings shortcut all come here). */
-  openSettingsOverlay(){ this.setState({overlay:'settings',vaultMenu:false}); if(this.state.setSection==='audit')this.loadAudit(); if(this.state.setSection==='agents')this.loadAgents(); },
+  openSettingsOverlay(){
+    this.setState({overlay:'settings',vaultMenu:false,setMore:null});
+    const {section}=sectionOf(this.state);
+    if(section==='activity')this.loadAudit(); if(section==='agents')this.loadAgents(); if(section==='backup')this.verifyOnce();
+  },
   /**
    * The macOS Settings shortcut (Command-comma; Control-comma elsewhere).  Opens Settings only from the signed-in app: on the Lock screen,
    * the first-run screens and the broker-down screen there is no Settings to open, so the key does nothing (it is still taken, so the
@@ -411,7 +416,7 @@ export const sessionMethods = {
   // ───────────────────────────── what the template reads ─────────────────────────────
 
   rvSession(c){
-    const {cosm, e, isPro, now, pendN, s, set} = c;
+    const {cosm, e, now, pendN, s, set} = c;
     const fr=s.fr, fe=s.fieldErrors||{};
     const step=Math.min(Math.max(fr.step,1),FR_STEPS);
     const frTitles=['Protect it','Recovery code','Two-factor','Your first projects'];
@@ -580,7 +585,7 @@ export const sessionMethods = {
         {label:'Lock vault',kbd:'⌘L',go:()=>{ this.setState({vaultMenu:false}); this.lockVault(); }},
         {label:'Orphaned',kbd:'',go:()=>{this.select('__orphan');this.setState({vaultMenu:false});}},
         {label:'Pending writes'+(pendN?' · '+pendN:''),kbd:'',go:()=>this.openPending()}, // re-reads the tray, as the header chip and the banner do
-        ...(isPro?[{label:'Operations',kbd:'⌘⇧O',go:()=>this.setState({overlay:'ops',vaultMenu:false})}]:[]),
+        {label:'Operations',kbd:'⌘⇧O',go:()=>this.setState({overlay:'ops',vaultMenu:false})},
         {label:'Games — CredPong',kbd:'',go:()=>this.setState({overlay:'games',gameScreen:'menu',vaultMenu:false})},
         {label:'Help',kbd:'',go:()=>this.setState({dialog:'help',vaultMenu:false})},
         {label:'About CredMgr',kbd:'',go:()=>this.setState({dialog:'about',vaultMenu:false})}

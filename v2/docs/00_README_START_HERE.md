@@ -42,7 +42,7 @@ last_reviewed: 2026-08-18
 > `BUILD_LOG.md`'s latest entry records the last run). Since 2026-09-24 the running daemon opens its own vault — passphrase unlock, load from
 > disk, write-through (`ADR-063`) — and the first packaged build, `2.0.0-alpha.6`, is an
 > **unsigned**, Software-tier CLI-and-broker release (`v2/RELEASE.md`, K-5); the current build
-> is `2.9.1`, unsigned (ADR-189, ADR-190; `2.9.0`, a GitHub pre-release of 2026-12-15, is the last published). Entries hold **several fields** (`ADR-078`) and a vault made by `credmgr init`
+> is `2.10.0`, unsigned (ADR-189, ADR-190), a GitHub pre-release; `2.9.1` came before it. Entries hold **several fields** (`ADR-078`) and a vault made by `credmgr init`
 > can **seal and restore** a project across restarts (`ADR-079`). The **desktop application is built
 > and wired**: `v2/apps/desktop/` hosts the KEEP design, precompiled and served under the strict CSP
 > (`ADR-075`), and a command bridge reaches every broker op (`ADR-057`, `ADR-062`, `ADR-076`,
@@ -85,7 +85,7 @@ but does not yet do everything its document specifies), **`planned`** (does not 
 | Envelope crypto (versions 1 and 2), node keys, durable seal/restore, the orphan cold key | `built` | `crates/core/`, `crates/keystore/`, `ADR-078`, `ADR-079`, `crates/brokerd/tests/seal_durable.rs` |
 | Multi-field entries — the field document, `entry.get`, `field.*` | `built` | `ADR-078`, `crates/core/src/fields.rs`, `crates/brokerd/tests/field_model.rs` |
 | Storage, manifests, generation counter | `built` | `crates/store/` |
-| Broker, 111 ops, access resolution | `built` | `crates/brokerd/src/ops.rs` |
+| Broker, 112 ops, access resolution | `built` | `crates/brokerd/src/ops.rs` |
 | Root-key rotation, crash-safe (`maintenance.rotate_root`) | `built` | `ADR-076`, `crates/brokerd/tests/rotate_root.rs`; on the wire it runs after a Touch ID proof (`ADR-098`, `crates/brokerd/tests/presence.rs`) and answers `presence_required` when no presence key is enrolled |
 | Presence proof (Secure Enclave key, single-use broker challenge) and the presence-gated operations; Touch ID unlock | `built` (macOS) | `ADR-098`, `crates/core/src/presence.rs`, `crates/keystore/src/secure_enclave.rs`, `crates/brokerd/tests/presence.rs`, `scripts/e2e-presence.sh`; the sensor itself is checked by a human (`RELEASE_VERIFICATION.md`) |
 | Live vault — passphrase unlock, load from disk, write-through | `built` | `ADR-063`, `crates/brokerd/src/state/durable.rs`, `durable_vault.rs` |
@@ -105,7 +105,7 @@ but does not yet do everything its document specifies), **`planned`** (does not 
 **Current counts**, computed from code and checked by `python3 -m tools.corpus_check counts` (`--print-counts` prints the line; the older figures in the dated paragraphs below are history):
 
 <!-- counts:begin -->
-broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
+broker ops: 112 · MCP tools: 22 · error codes: 28 · highest ADR: 191
 <!-- counts:end -->
 
 **Dated history, the state of 2026-10-26 (superseded by the checked block above; kept for the ADR trail):** 63 broker ops (counted with `tools.corpus_check.broker_ops()`, never a grep —

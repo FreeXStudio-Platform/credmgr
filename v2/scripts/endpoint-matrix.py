@@ -1684,6 +1684,22 @@ def build_steps() -> list[Step]:
           save=_save_secret("tok", lambda v: v["token"])))
     add(S("entry.reveal", "and the vault serves its data again", lambda c: {"node": "acme", "entry": c["e_api"]},
           ok("{value == v2}", lambda v, c: shape(value=c["v_api2"])(v, c))))
+    add(S("vault.gate_remove", "with no second factor there is nothing to turn off", {}, refuse("malformed_request")))
+    add(S("vault.gate_enroll_begin", "two-factor on once more, to turn it off properly", {},
+          ok("{otpauthUri}", shape(otpauthUri=_is_str(20))), fatal=True,
+          save=lambda c, v, r: c.set_secret("gate_secret", c.parse_otp_secret(v["otpauthUri"]))))
+    add(S("vault.gate_enroll_confirm", "with a code from the new secret", lambda c: {"code": c.gate_code(0)},
+          ok("{recoveryCodes:10}", shape(recoveryCodes=_list_of(10))), fatal=True,
+          save=lambda c, v, r: [c.set_secret(f"grc{i}", code) for i, code in enumerate(v["recoveryCodes"])]))
+    add(S("vault.gate_remove", "ADR-191: a login alone does not turn it off", {},
+          refuse("two_factor_required", scope="global", expiresIn=0)))
+    # A recovery code, not the next TOTP step: the login above spent that step seconds ago, and the replay ledger outlives a gate.
+    add(S("vault.gate_verify", "one of its recovery codes opens the window", lambda c: {"code": c["grc0"]},
+          ok("{elevated:true}", shape(elevated=True))))
+    add(S("vault.gate_remove", "an agent is refused even then", {}, refuse("capability_not_held", capability="admin"),
+          "agent:acme"))
+    add(S("vault.gate_remove", "the owner turns two-factor off", {}, ok("{removed:true}", shape(removed=True)),
+          primary=True))
     add(S("audit.tail", "after three logins, two locks and a gate reset the feed still names no bearer - live "
                         "or dead", {"limit": 500},
           ok("{records: actors are non-secret names, none a session token seen in this run}", lambda v, c: (

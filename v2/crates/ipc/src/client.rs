@@ -286,7 +286,7 @@ mod tests {
         std::fs::create_dir(dir.path().join(crate::RUN_DIR)).unwrap();
         let mut server = crate::testchild::ChildServer::spawn(dir.path());
         let endpoint = Endpoint::for_vault_dir(dir.path()).unwrap();
-        let stream = sys::connect(&endpoint.0).unwrap();
+        let mut stream = sys::connect(&endpoint.0).unwrap();
         let (owner, pid) = sys::peer_credentials(&stream).unwrap();
         assert_eq!(
             crate::OwnerId(owner),
@@ -295,7 +295,12 @@ mod tests {
         );
         assert_ne!(pid, std::process::id(), "not the connecting process");
         assert_eq!(pid, server.pid(), "the listening child's pid");
-        drop(stream);
-        assert_eq!(server.next_event(), "eof");
+        // Asked and answered before the client goes: macOS no longer names a peer that has already hung up, so a
+        // client that only connects and drops is `eof` or `refused` depending on who runs first.
+        std::io::Write::write_all(&mut stream, b"{\"id\":\"1\"}\n").unwrap();
+        let mut reply = String::new();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut reply).unwrap();
+        assert_eq!(reply, "{\"id\":\"1\",\"ok\":true}\n");
+        assert_eq!(server.next_event(), "line");
     }
 }

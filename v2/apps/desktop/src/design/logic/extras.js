@@ -14,6 +14,7 @@
    Storage keys written here: credmgr_cosmetics, credmgr_donate_unlocked, credmgr_extras_key, credmgr_usage, credmgr_keys (see pstore.js).
    Nothing here makes a network request; the donor mails the proof from their own mail client. */
 
+import { sectionOf } from "./sections.js";
 import { admin } from "../../vault/index";
 
 const TEST = import.meta.env.MODE === "test";
@@ -294,7 +295,7 @@ export const extrasMethods = {
       cosmRingOn: !!cosm.ring, cosmRingLabel: cosm.ring ? 'on' : 'off', cosmRing: cosm.ring,
       toggleCosmHalo: () => this.setCosm({ halo: !cosm.halo }), toggleCosmRing: () => this.setCosm({ ring: !cosm.ring }),
       cosmHowTo: () => this.setState({ overlay: null, dialog: null, donateToastOpen: true, donateView: 'code', donateCode: '', donateCodeErr: false, donateNoCrypto: false }),
-      msRows: this.msRows(s.setSection === 'appearance' && this.model.status === 'unlocked'),
+      msRows: this.msRows(sectionOf(s).section === 'appearance' && this.model.status === 'unlocked'),
       cosmStampShow: !!(cosmOn && cosm.badge === 'stamp' && this.stampText()), cosmStampText: this.stampText(),
       flourishShow: !!(s.flourishOn && s.screen === 'app'),
       // single-key shortcuts (WCAG 2.1.4): off keeps the modifier shortcuts only

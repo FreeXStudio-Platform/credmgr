@@ -161,6 +161,32 @@ fn salt() -> String {
     format!("{:016x}", h.finish())
 }
 
+/// A rotated token replaces the one in this machine's token file, when there is one: the public id stays the same, so
+/// a connected client keeps working after its next start. `Ok(false)` when this machine has no file for `public_id`
+/// (nothing is created: the token was never kept here).
+pub fn refresh(public_id: &str, bearer: &str) -> Result<bool, String> {
+    refresh_at(
+        &path_for(public_id)?,
+        &crate::default_vault_dir(),
+        public_id,
+        bearer,
+    )
+}
+
+/// [`refresh`] at a given path (the testable half).
+pub fn refresh_at(
+    path: &Path,
+    vault_dir: &Path,
+    public_id: &str,
+    bearer: &str,
+) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => write_at(path, vault_dir, public_id, bearer).map(|()| true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("cannot read the token file for {public_id}: {e}")),
+    }
+}
+
 /// A-9: remove the token file of `public_id` when this machine has one. `Ok(true)` when a file was removed.
 pub fn remove(public_id: &str) -> Result<bool, String> {
     remove_at(&path_for(public_id)?, public_id)
@@ -193,6 +219,22 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_rotated_token_replaces_an_existing_file_and_never_creates_one() {
+        let dir = scratch("refresh");
+        let vault = dir.join("vault");
+        let path = dir.join("agents").join(format!("{ID}.token"));
+        assert_eq!(refresh_at(&path, &vault, ID, &token()), Ok(false));
+        assert!(!path.exists(), "no file is created for a token never kept");
+        write_at(&path, &vault, ID, &token()).unwrap();
+        let new = format!("cma_{}", "7d".repeat(32));
+        assert_eq!(refresh_at(&path, &vault, ID, &new), Ok(true));
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), new);
+        assert!(refresh_at(&path, &vault, ID, "not a token").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap().trim(), new);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

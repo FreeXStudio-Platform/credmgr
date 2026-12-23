@@ -127,11 +127,6 @@ describe("a node whose name is private (ADR-091)", () => {
     const l = await logic({ screen: "app", dialog: "addNode", newNodeName: "x".repeat(121), addNodeAdv: adv(true) });
     expect(l.addNodeInfo().problem).toMatch(/1 to 120 characters/);
   });
-
-  it("is only a pro-mode choice: the checkbox is not shown outside pro, so a leftover tick is ignored", async () => {
-    const l = await logic({ screen: "app", dialog: "addNode", newNodeName: "Acme Prod", addNodeAdv: adv(true) }, { mode: "simple" });
-    expect(l.addNodeInfo()).toMatchObject({ priv: false, id: "acme-prod" });
-  });
 });
 
 describe("the page after the shell reloaded it because it locked (ADR-091)", () => {

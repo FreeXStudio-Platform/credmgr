@@ -108,7 +108,7 @@ fn identifies_its_own_peer_owner_pid_start_and_cwd() {
     assert_eq!(conn.read_request(&mut buf).unwrap(), LineRead::Eof);
 }
 
-/// A peer that connected and then exited before the broker identified it: the kernel still reports its owner and
+/// A peer that connected and then exited before the broker identified it: on Linux the kernel still reports its owner and
 /// pid, but the process table no longer has it, so neither its start time nor its working folder is known.
 #[test]
 fn cwd_and_start_are_none_for_an_exited_peer() {
@@ -139,11 +139,16 @@ fn cwd_and_start_are_none_for_an_exited_peer() {
     // `wait` reaped it: its pid is no longer in the process table.
 
     let me = OwnerId::current().unwrap();
-    let conn = listener
-        .accept()
-        .unwrap()
-        .identify(&me)
-        .expect("the child ran as this owner");
+    let identified = listener.accept().unwrap().identify(&me);
+    // macOS drops the peer's credentials with the peer, so nothing says whose connection it was: refused, never served.
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            identified.err().expect("no owner is known"),
+            credmgr_ipc::Refusal::Unidentified
+        );
+        return;
+    }
+    let conn = identified.expect("the child ran as this owner");
     let peer = conn.peer();
     assert_eq!(peer.owner(), &me);
     assert_eq!(peer.pid(), child_pid);

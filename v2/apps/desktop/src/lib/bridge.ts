@@ -718,6 +718,12 @@ export const vaultGateEnrollConfirm = (code: string) =>
   invoke<{ recoveryCodes: string[] }>("vault_gate_enroll_confirm", { code });
 
 /**
+ * Turn the vault's two-factor off (ADR-191).  Needs a fresh code: call within the window {@link vaultGateVerify} opens, or
+ * this rejects with `two_factor_required`.  Where Touch ID is set up the shell asks for it too.
+ */
+export const vaultGateRemove = () => invoke<{ removed: true }>("vault_gate_remove");
+
+/**
  * The last door (ADR-064): passphrase + the printed root recovery code reset a lost
  * gate. Does not unlock — call {@link vaultUnlock} next, then offer re-enrolment.
  * A wrong pair rejects with `wrong_passphrase`, never saying which factor failed.

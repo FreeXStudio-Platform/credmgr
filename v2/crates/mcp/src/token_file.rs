@@ -11,7 +11,7 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 use credmgr_paths::agent_token_file::refuse_in_git;
-pub use credmgr_paths::agent_token_file::{check_location, path_for, remove, write};
+pub use credmgr_paths::agent_token_file::{check_location, path_for, refresh, remove, write};
 
 fn missing(public_id: &str, why: &str) -> String {
     format!(

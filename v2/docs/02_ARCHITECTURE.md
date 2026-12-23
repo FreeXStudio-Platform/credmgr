@@ -86,7 +86,7 @@ last_reviewed: 2026-08-19
 Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
 
 <!-- counts:begin -->
-broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
+broker ops: 112 · MCP tools: 22 · error codes: 28 · highest ADR: 191
 <!-- counts:end -->
 
 ---
@@ -94,7 +94,7 @@ broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
 ## 1. The central change: one enforcement point — **built**
 
 **Evidence.** `crates/brokerd/src/server.rs` (`serve_connection`, `handle_request`),
-`crates/brokerd/src/ops.rs` (111 dispatched ops), `crates/core/src/access.rs` (the one resolver);
+`crates/brokerd/src/ops.rs` (112 dispatched ops), `crates/core/src/access.rs` (the one resolver);
 proven end to end over a real socket by `crates/cli/tests/broker_integration.rs` and by the
 isolation suite `crates/brokerd/tests/isolation.rs` (I-1…I-25, I-10 closed by ADR-156, and I-27…I-32).
 

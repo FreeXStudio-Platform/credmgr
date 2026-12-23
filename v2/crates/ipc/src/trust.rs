@@ -153,7 +153,13 @@ mod tests {
         assert!(matches!(err, IpcError::ForeignServer(_)), "{err:?}");
         assert_eq!(err.code(), "foreign_server");
         assert!(err.to_string().contains("nothing was sent"), "{err}");
-        assert_eq!(child.next_event(), "eof", "not one byte reached the server");
+        // `eof`: the server read the end of the stream. `refused`: the client was gone before the server could ask
+        // the kernel who it was (macOS answers only for a live peer). A byte that arrived would be `line` or `error`.
+        let event = child.next_event();
+        assert!(
+            event == "eof" || (cfg!(target_os = "macos") && event == "refused"),
+            "not one byte reached the server: {event}"
+        );
 
         let opts = ClientOptions {
             also_trust: vec![std::env::current_exe().unwrap()],

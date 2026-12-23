@@ -70,7 +70,7 @@
 <div style="position:fixed;inset:0;z-index:75;background:var(--scrim);display:flex;align-items:center;justify-content:center" onClick="{{scrimClose}}">
   <div class="cm-modal-panel cm-settings" data-screen-label="S12 Settings" onClick="{{stop}}" role="dialog" aria-modal="true" aria-label="Settings" style="width:min(920px,94vw);height:min(640px,90vh);background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);display:grid;grid-template-columns:220px 1fr;overflow:hidden">
     <div style="border-right:1px solid var(--hair);padding:16px 8px;display:flex;flex-direction:column;gap:2px;overflow-y:auto">
-      <span class="t-mono-label" style="padding:0 10px 8px">settings · {{modeLabel}}</span>
+      <span class="t-mono-label" style="padding:0 10px 8px">settings</span>
       <sc-for list="{{settingsNav}}" as="s" hint-placeholder-count="6">
         <button onClick="{{s.go}}" aria-current="{{s.current}}" style="display:block;width:100%;text-align:left;padding:7px 10px;border:0;background:{{s.bg}};color:var(--bone);cursor:pointer;font-family:var(--f-mono);font-size:var(--fs-sm);border-radius:var(--r-xs)" style-hover="background:var(--steel-2)">{{s.label}}</button>
       </sc-for>
@@ -82,31 +82,41 @@
         <span class="t-eyebrow" style="display:block;margin-bottom:16px">security</span>
         <div style="display:flex;flex-direction:column;gap:16px;max-width:520px">
           <sc-if value="{{protectionShow}}" hint-placeholder-val="{{false}}"><div data-protection-line="1" class="t-body-sm" style="border:1px solid var(--hair);border-radius:var(--r-sm);padding:8px 12px">{{protectionLine}}</div></sc-if>
-          <span class="t-mono-label" style="margin-top:4px">unlock and confirmation</span>
           <div data-screen-label="S12g Passphrase" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Passphrase</div><div class="t-caption">{{passphraseCaption}}</div></div><button class="k-btn" data-change-passphrase="1" onClick="{{openChangePassphrase}}" disabled="{{adminBusy}}" style="flex:none">Change…</button></div>
           <sc-if value="{{touchShow}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12d Touch ID" data-touch-no-enclave="{{touchNoEnclave}}" aria-disabled="{{touchNoEnclave}}" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px;{{touchRowStyle}}"><div><div style="font-size:var(--fs-md)">Touch ID</div><div class="t-caption">{{touchCaption}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{touchChipState}}">{{touchChipLabel}}</span><sc-if value="{{touchOn}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-touch-off="1" onClick="{{touchTurnOff}}" disabled="{{touchBusy}}">Turn off</button></sc-if><sc-if value="{{touchOff}}" hint-placeholder-val="{{true}}"><button class="k-btn" data-variant="primary" data-touch-setup="1" onClick="{{touchSetUp}}" disabled="{{touchSetupDisabled}}">Set up</button></sc-if></div></div></sc-if>
+          <div data-screen-label="S12j Two-factor login" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Two-factor login</div><div class="t-caption">{{gateCaption}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{gateChipState}}">{{gateChipLabel}}</span><button class="k-btn" onClick="{{openGateEnrol}}" disabled="{{gateActionDisabled}}">{{gateActionLabel}}</button><sc-if value="{{gateOffShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-gate-off="1" onClick="{{openGateOff}}" disabled="{{gateActionDisabled}}">Turn off…</button></sc-if></div></div>
           <sc-if value="{{rcShow}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12e Confirm before showing secrets" style="display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);padding-bottom:12px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">Confirm before showing secrets</div><div class="t-caption">{{rcCaption}}</div></div><button class="k-btn" data-rc-toggle="1" onClick="{{toggleRevealConfirm}}" disabled="{{rcBusy}}" aria-label="Confirm before showing secrets" aria-pressed="{{rcOn}}" style="flex:none">{{rcToggleLabel}}</button></div>
+          </div></sc-if>
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Auto-lock</div><div class="t-caption">after this much idle time, and on ⌘L · the broker also locks on its own idle timer</div></div><select aria-label="auto-lock after" value="{{autoLockVal}}" onChange="{{onAutoLock}}" style="font-family:var(--f-mono)"><sc-for list="{{autoLockOpts}}" as="o" hint-placeholder-count="4"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div>
+          <sc-if value="{{captureAttention}}" hint-placeholder-val="{{false}}">
+          <div data-screen-label="S12c Screen capture" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Hide the window from screen capture and screen sharing</div><div class="t-caption">on by default · screenshots, recordings and screen shares show this window blank · a request to the operating system, not a guarantee against every capture method</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><sc-if value="{{captureAllowedShow}}" hint-placeholder-val="{{false}}"><span class="k-chip" data-state="warn" data-capture-chip="1">capture allowed</span></sc-if><button class="k-btn" onClick="{{toggleCaptureProtection}}" aria-label="Hide the window from screen capture and screen sharing" aria-pressed="{{captureProtectionOn}}">{{captureProtectionLabel}}</button></div></div>
+          </sc-if>
+          <sc-if value="{{machineLockAttention}}" hint-placeholder-val="{{false}}">
+          <sc-if value="{{machineLockShow}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12i Machine lock" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div style="min-width:0"><div style="font-size:var(--fs-md)">Machine lock</div><div class="t-caption" data-machine-lock-status="1">{{machineLockCaption}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{machineLockChipState}}">{{machineLockChipLabel}}</span><button class="k-btn" data-machine-lock-toggle="1" onClick="{{toggleMachineLock}}" disabled="{{machineLockDisabled}}" aria-label="Machine lock" aria-pressed="{{machineLockOn}}">{{machineLockLabel}}</button></div></div></sc-if>
+          </sc-if>
+          <button class="k-btn" data-set-more="1" onClick="{{toggleSetMore}}" aria-expanded="{{setMoreOpen}}" style="align-self:flex-start">{{setMoreLabel}}</button>
+          <sc-if value="{{setMoreOpen}}" hint-placeholder-val="{{false}}"><div data-set-more-body="1" style="display:flex;flex-direction:column;gap:16px">
+          <sc-if value="{{rcOn}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12f Confirm options" style="display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);padding-bottom:12px">
             <sc-if value="{{rcWindowShow}}" hint-placeholder-val="{{false}}"><div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-base)">Trust window</div><div class="t-caption">after you confirm, secrets show without asking for this long · locking ends it</div></div><select aria-label="trust window" value="{{rcWindowVal}}" onChange="{{onRcWindow}}" disabled="{{rcBusy}}" style="font-family:var(--f-mono)"><sc-for list="{{rcWindowOpts}}" as="o" hint-placeholder-count="4"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div></sc-if>
-            <sc-if value="{{rcEveryNote}}" hint-placeholder-val="{{false}}"><div class="t-caption">set to ask every time · change it in Pro mode</div></sc-if>
-            <sc-if value="{{rcProShow}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12f Confirm options (Pro)" style="display:flex;flex-direction:column;gap:10px">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-base)">When to ask</div><div class="t-caption">pro · every time asks before each secret, with no trust window</div></div><select aria-label="when to ask" value="{{rcModeVal}}" onChange="{{onRcMode}}" disabled="{{rcBusy}}" style="font-family:var(--f-mono)"><option value="window">once per trust window</option><option value="everyTime">every time</option></select></div>
               <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-base)">Which secrets</div><div class="t-caption">pro · only high and critical lets low and medium values show without asking</div></div><select aria-label="which secrets" value="{{rcScopeVal}}" onChange="{{onRcScope}}" disabled="{{rcBusy}}" style="font-family:var(--f-mono)"><option value="all">all secrets</option><option value="high">only high and critical</option></select></div>
-            </div></sc-if>
           </div></sc-if>
+          <sc-if value="{{machineLockQuiet}}" hint-placeholder-val="{{false}}">
           <sc-if value="{{machineLockShow}}" hint-placeholder-val="{{false}}"><div data-screen-label="S12i Machine lock" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div style="min-width:0"><div style="font-size:var(--fs-md)">Machine lock</div><div class="t-caption" data-machine-lock-status="1">{{machineLockCaption}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{machineLockChipState}}">{{machineLockChipLabel}}</span><button class="k-btn" data-machine-lock-toggle="1" onClick="{{toggleMachineLock}}" disabled="{{machineLockDisabled}}" aria-label="Machine lock" aria-pressed="{{machineLockOn}}">{{machineLockLabel}}</button></div></div></sc-if>
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Auto-lock</div><div class="t-caption">after this much idle time, and on ⌘L · the broker also locks on its own idle timer</div></div><select aria-label="auto-lock after" value="{{autoLockVal}}" onChange="{{onAutoLock}}" style="font-family:var(--f-mono)"><sc-for list="{{autoLockOpts}}" as="o" hint-placeholder-count="4"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div>
+          </sc-if>
           <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Reveal window</div><div class="t-caption">values re-mask after</div></div><select aria-label="reveal window" value="{{revealWindowVal}}" onChange="{{onRevealWindow}}" style="font-family:var(--f-mono)"><sc-for list="{{revealOpts}}" as="o" hint-placeholder-count="3"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div>
-          <span class="t-mono-label" style="margin-top:4px">on this screen</span>
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Concealed clipboard</div><div class="t-caption">a copied secret is cleared after 30 s and when the vault locks</div></div><span class="k-chip" data-state="ok" style="flex:none;white-space:nowrap">on</span></div>
+          <sc-if value="{{captureQuiet}}" hint-placeholder-val="{{false}}">
           <div data-screen-label="S12c Screen capture" style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Hide the window from screen capture and screen sharing</div><div class="t-caption">on by default · screenshots, recordings and screen shares show this window blank · a request to the operating system, not a guarantee against every capture method</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><sc-if value="{{captureAllowedShow}}" hint-placeholder-val="{{false}}"><span class="k-chip" data-state="warn" data-capture-chip="1">capture allowed</span></sc-if><button class="k-btn" onClick="{{toggleCaptureProtection}}" aria-label="Hide the window from screen capture and screen sharing" aria-pressed="{{captureProtectionOn}}">{{captureProtectionLabel}}</button></div></div>
-          <sc-if value="{{loginAgentShow}}" hint-placeholder-val="{{false}}"><span class="t-mono-label" style="margin-top:4px">the broker</span>
+          </sc-if>
+          <sc-if value="{{loginAgentShow}}" hint-placeholder-val="{{false}}">
           <div data-screen-label="S12h Start at login" style="display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);padding-bottom:12px">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div style="min-width:0"><div style="font-size:var(--fs-md)">Start the broker at login</div><div class="t-caption" style="overflow-wrap:anywhere">{{loginAgentCaption}}</div></div><button class="k-btn" data-login-agent-toggle="1" onClick="{{toggleLoginAgent}}" disabled="{{loginAgentDisabled}}" aria-label="Start the broker at login" aria-pressed="{{loginAgentOn}}" style="flex:none">{{loginAgentLabel}}</button></div>
             <sc-if value="{{loginAgentOffAsk}}" hint-placeholder-val="{{false}}"><div data-login-agent-ask="1" role="alert" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div class="t-caption">Turning this off also stops the broker the agent started, which locks the vault. Start credmgrd yourself next time.</div><div style="display:flex;gap:8px;flex:none"><button class="k-btn" data-login-agent-off="1" onClick="{{confirmLoginAgentOff}}">Turn off</button><button class="k-btn" data-variant="primary" onClick="{{keepLoginAgent}}">Keep it</button></div></div></sc-if>
           </div></sc-if>
-          <span class="t-mono-label" style="margin-top:4px">who can read</span>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">Two-factor gate</div><div class="t-caption">{{gateCaption}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{gateChipState}}">{{gateChipLabel}}</span><button class="k-btn" onClick="{{openGateEnrol}}" disabled="{{gateActionDisabled}}">{{gateActionLabel}}</button></div></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Rotate root key</div><div class="t-caption">a new root key and a new recovery code · asks for Touch ID (and a fresh second factor when one is on)</div></div><button class="k-btn" onClick="{{openRotatePrompt}}" disabled="{{adminBusy}}" style="flex:none">Rotate…</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Concealed clipboard</div><div class="t-caption">a copied secret is cleared after 30 s and when the vault locks</div></div><span class="k-chip" data-state="ok" style="flex:none;white-space:nowrap">on</span></div>
+          </div></sc-if>
         </div>
       </sc-if>
 
@@ -116,6 +126,8 @@
         <span class="t-eyebrow" style="display:block;margin-bottom:16px">appearance</span>
         <div style="display:flex;flex-direction:column;gap:20px;max-width:520px">
           <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--fs-md)">Theme</div><div style="display:flex;gap:0"><button class="k-btn" onClick="{{setDark}}" style="border-radius:2px 0 0 2px;background:{{darkBtnBg}};color:{{darkBtnFg}}">dark</button><button class="k-btn" onClick="{{setLight}}" style="border-radius:0 2px 2px 0;border-left:none;background:{{lightBtnBg}};color:{{lightBtnFg}}">light</button></div></div>
+          <button class="k-btn" data-set-more="1" onClick="{{toggleSetMore}}" aria-expanded="{{setMoreOpen}}" style="align-self:flex-start">{{setMoreLabel}}</button>
+          <sc-if value="{{setMoreOpen}}" hint-placeholder-val="{{false}}"><div data-set-more-body="1" style="display:flex;flex-direction:column;gap:16px">
           <div style="display:flex;flex-direction:column;gap:12px;border-top:1px solid var(--hair);padding-top:16px">
             <div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:var(--fs-md)">Colour</div><div class="t-caption">off = pure black &amp; white · on tints the room, never the map</div></div><div style="display:flex;gap:0"><button class="k-btn" onClick="{{colourOff}}" style="border-radius:2px 0 0 2px;background:{{coffBg}};color:{{coffFg}}">off</button><button class="k-btn" onClick="{{colourOn}}" style="border-radius:0;border-left:none;background:{{conBg}};color:{{conFg}}">on</button><button class="k-btn" onClick="{{colourAuto}}" style="border-radius:0 2px 2px 0;border-left:none;background:{{cautoBg}};color:{{cautoFg}}" title="follows the OS accent">auto</button></div></div>
             <sc-if value="{{colourIsOn}}" hint-placeholder-val="{{false}}">
@@ -129,9 +141,7 @@
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Contrast</div><div class="t-caption">high raises every floor to 7:1</div></div><select aria-label="contrast" value="{{contrastVal}}" onChange="{{onContrast}}" style="font-family:var(--f-mono)"><option value="standard">standard (AA)</option><option value="high">high (AAA)</option></select></div>
           <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Motion</div><div class="t-caption">reduced removes all animation; nothing becomes unreadable — also follows the OS setting automatically</div></div><select aria-label="motion" value="{{motionVal}}" onChange="{{onMotion}}" style="font-family:var(--f-mono)"><option value="system">system</option><option value="reduced">reduced</option></select></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Hardware acceleration</div><div class="t-caption">GPU-composited animations · off saves a little more power, independent of Motion</div></div><button class="k-btn" onClick="{{toggleHwAccel}}" aria-label="Hardware acceleration" aria-pressed="{{hwAccelOn}}">{{hwAccelLabel}}</button></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Single-key shortcuts</div><div class="t-caption">/ F G T N E work without a modifier key · turn off if they get in the way of speech input or a screen reader; ⌘L and ⌘⇧O always work</div></div><button class="k-btn" onClick="{{toggleSingleKeys}}" aria-label="Single-key shortcuts" aria-pressed="{{singleKeysOn}}" style="flex:none">{{singleKeysLabel}}</button></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Greyscale proof</div><div class="t-caption">design-review aid — renders the whole app desaturated</div></div><button class="k-btn" onClick="{{toggleGreyscale}}">{{gsLabel}}</button></div>
           <div data-screen-label="S12b Milestones" style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--hair);padding-top:16px">
             <div><div style="font-size:var(--fs-md)">Milestones</div><div class="t-caption">a record of your use, kept on this device as dates only — free for everyone</div></div>
             <sc-for list="{{msRows}}" as="m" hint-placeholder-count="9"><div style="display:flex;align-items:center;gap:10px;font-family:var(--f-mono);font-size:var(--fs-sm)"><span aria-hidden="true" style="width:10px;height:10px;border:1px solid {{m.border}};background:{{m.fill}};flex:none"></span><span style="flex:1;min-width:0">{{m.label}}</span><span style="color:var(--ash)">{{m.when}}</span></div></sc-for>
@@ -182,43 +192,43 @@
             </sc-for>
             
           </div>
-        </div>
-      </sc-if>
-
-      <sc-if value="{{setBackup}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">backup</span>
-        <div style="display:flex;flex-direction:column;gap:16px;max-width:520px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Encrypted backup</div><div class="t-caption">writes an archive of the vault; you choose its passphrase, and it cannot be opened without it</div></div><button class="k-btn" onClick="{{openBackupPrompt}}" disabled="{{adminBusy}}" style="flex:none">Back up now</button></div>
-          <sc-if value="{{backupInfoShow}}" hint-placeholder-val="{{false}}"><div class="k-note" role="status" style="margin:0;font-family:var(--f-mono);font-size:var(--fs-xs);overflow-wrap:anywhere">{{backupInfoText}}</div></sc-if>
-          <sc-if value="{{isPro}}" hint-placeholder-val="{{false}}">
-            <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--fs-md)">Retention</div><select aria-label="backup retention" value="{{retainVal}}" onChange="{{onRetain}}" style="font-family:var(--f-mono)"><sc-for list="{{retainOpts}}" as="o" hint-placeholder-count="2"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div>
+          <sc-if value="{{hwAccelShow}}" hint-placeholder-val="{{false}}">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Hardware acceleration</div><div class="t-caption">GPU-composited animations · off saves a little more power, independent of Motion</div></div><button class="k-btn" onClick="{{toggleHwAccel}}" aria-label="Hardware acceleration" aria-pressed="{{hwAccelOn}}">{{hwAccelLabel}}</button></div>
           </sc-if>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Restore from a backup</div><div class="t-caption">rebuilds a vault from an archive into an empty folder; it never runs beside a running broker, so quit CredMgr first</div></div><button class="k-btn cm-restore-btn" onClick="{{openRestore}}" style="flex:none">Restore…</button></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Integrity</div><div class="t-caption">{{integrityDesc}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{verifyChipState}}" style="{{verifyChipStyle}}">{{verifyChipLabel}}</span><button class="k-btn" onClick="{{runVerify}}" disabled="{{adminBusy}}">Verify now</button></div></div>
-        </div>
-      </sc-if>
-
-      <sc-if value="{{setMode}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">mode</span>
-        <div style="display:flex;flex-direction:column;gap:16px;max-width:520px">
-          <div style="display:flex;gap:0"><button class="k-btn" onClick="{{setLite}}" style="flex:1;border-radius:2px 0 0 2px;background:{{liteBtnBg}};color:{{liteBtnFg}}">Lite</button><button class="k-btn" onClick="{{setPro}}" style="flex:1;border-radius:0 2px 2px 0;border-left:none;background:{{proBtnBg}};color:{{proBtnFg}}">Pro</button></div>
-          <div class="t-body-sm">Lite hides levers, never safety. Backup, integrity checking and revoking a grant are available in both modes. Switching is instant, non-destructive, and never hides data — a Lite vault is byte-identical to a Pro vault.</div>
-          <div class="t-caption">Pro adds: Nodes · creating grants · Maintenance · Audit · Advanced · the Operations panel (⌘⇧O)</div>
-        </div>
-      </sc-if>
-
-      <sc-if value="{{setGames}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">games</span>
+          <sc-if value="{{greyscaleShow}}" hint-placeholder-val="{{false}}">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--hair);padding-top:16px"><div><div style="font-size:var(--fs-md)">Greyscale proof</div><div class="t-caption">design-review aid — renders the whole app desaturated</div></div><button class="k-btn" onClick="{{toggleGreyscale}}">{{gsLabel}}</button></div>
+          </sc-if>
+        <span class="t-mono-label" style="border-top:1px solid var(--hair);padding-top:16px">games</span>
         <div style="display:flex;flex-direction:column;gap:12px;max-width:520px">
           <div class="t-body-sm">CredGames — small local games that live in Graph mode. A game may read how many nodes the vault has and how many entries each holds to shape its levels, never a name, a field or a value, and no game in this section ever will.</div>
           <sc-for list="{{gamesRows}}" as="g" hint-placeholder-count="1">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div style="min-width:0"><div style="font-family:var(--f-mono);font-size:var(--fs-md)">{{g.name}}</div><div class="t-caption">local best: {{g.best}}</div></div><button class="k-btn" onClick="{{g.open}}" aria-label="{{g.settingsLabel}}">Open</button></div>
           </sc-for>
         </div>
+          </div></sc-if>
+        </div>
       </sc-if>
 
-      <sc-if value="{{setNodes}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">nodes</span>
+      <sc-if value="{{setBackup}}" hint-placeholder-val="{{false}}">
+        <span class="t-eyebrow" style="display:block;margin-bottom:16px">backup</span>
+        <div style="display:flex;flex-direction:column;gap:16px;max-width:520px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">Encrypted backup</div><div class="t-caption">writes an archive of the vault; you choose its passphrase, and it cannot be opened without it</div></div><button class="k-btn" onClick="{{openBackupPrompt}}" disabled="{{adminBusy}}" style="flex:none">Back up now</button></div>
+          <sc-if value="{{backupInfoShow}}" hint-placeholder-val="{{false}}"><div class="k-note" role="status" style="margin:0;font-family:var(--f-mono);font-size:var(--fs-xs);overflow-wrap:anywhere">{{backupInfoText}}</div></sc-if>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Restore from a backup</div><div class="t-caption">rebuilds a vault from an archive into an empty folder; it never runs beside a running broker, so quit CredMgr first</div></div><button class="k-btn cm-restore-btn" onClick="{{openRestore}}" style="flex:none">Restore…</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Integrity</div><div class="t-caption">{{integrityDesc}}</div></div><div style="display:flex;gap:8px;align-items:center;flex:none"><span class="k-chip" data-state="{{verifyChipState}}" style="{{verifyChipStyle}}">{{verifyChipLabel}}</span><button class="k-btn" onClick="{{runVerify}}" disabled="{{adminBusy}}">Verify now</button></div></div>
+          <button class="k-btn" data-set-more="1" onClick="{{toggleSetMore}}" aria-expanded="{{setMoreOpen}}" style="align-self:flex-start">{{setMoreLabel}}</button>
+          <sc-if value="{{setMoreOpen}}" hint-placeholder-val="{{false}}"><div data-set-more-body="1" style="display:flex;flex-direction:column;gap:16px">
+            <div style="display:flex;justify-content:space-between;align-items:center"><div style="font-size:var(--fs-md)">Retention</div><select aria-label="backup retention" value="{{retainVal}}" onChange="{{onRetain}}" style="font-family:var(--f-mono)"><sc-for list="{{retainOpts}}" as="o" hint-placeholder-count="2"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Tidy up</div><div class="t-caption">finds shared values, near-identical names and entries filed in the wrong place; changes nothing until you say so</div></div><button class="k-btn" onClick="{{openTidy}}" style="flex:none">Tidy up…</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-top:1px solid var(--hair);padding-top:12px"><div><div style="font-size:var(--fs-md)">Operations</div><div class="t-caption">every maintenance command in one place (⌘⇧O)</div></div><button class="k-btn" onClick="{{openOps}}" style="flex:none">Open Operations panel</button></div>
+          </div></sc-if>
+        </div>
+      </sc-if>
+
+
+
+      <sc-if value="{{setProjects}}" hint-placeholder-val="{{false}}">
+        <span class="t-eyebrow" style="display:block;margin-bottom:16px">projects</span>
         <div style="display:flex;flex-direction:column;gap:8px;max-width:560px">
           <sc-for list="{{settingsNodeRows}}" as="n" hint-placeholder-count="6">
             <div style="display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--faint);border-radius:var(--r-sm);font-family:var(--f-mono);font-size:var(--fs-sm)">
@@ -239,8 +249,8 @@
         </div>
       </sc-if>
 
-      <sc-if value="{{setGrants}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">grants</span>
+      <sc-if value="{{setProjects}}" hint-placeholder-val="{{false}}">
+        <span class="t-eyebrow" style="display:block;margin:28px 0 16px">sharing between projects</span>
         <div style="display:flex;flex-direction:column;gap:8px;max-width:640px">
           <sc-for list="{{grantRows}}" as="g" hint-placeholder-count="1">
             <div data-grant-row="true" style="display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border:1px solid var(--faint);border-radius:var(--r-sm)">
@@ -250,23 +260,14 @@
             </div>
           </sc-for>
           <sc-if value="{{grantsEmpty}}" hint-placeholder-val="{{false}}"><div class="k-empty">No grants. Isolation is the default; a grant is a decision.</div></sc-if>
-          <sc-if value="{{isPro}}" hint-placeholder-val="{{false}}"><div><button class="k-btn" onClick="{{openGrantDlg}}" style="margin-top:8px">+ New grant</button></div></sc-if>
-          <sc-if value="{{isLite}}" hint-placeholder-val="{{false}}"><div class="t-caption">creating grants is managed in Pro — revoking stays here, because revoking is safety</div></sc-if>
+          <div><button class="k-btn" onClick="{{openGrantDlg}}" style="margin-top:8px">+ New grant</button></div>
         </div>
       </sc-if>
 
 
-      <sc-if value="{{setMaint}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">maintenance</span>
-        <div class="t-body-sm" style="max-width:520px">Verify, Doctor, backup and root-key rotation live in the Operations panel (⌘⇧O). Tidy up looks for shared values, near-identical names and entries filed in the wrong place, and changes nothing until you move one.</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px">
-          <button class="k-btn" onClick="{{openOps}}">Open Operations panel</button>
-          <button class="k-btn" onClick="{{openTidy}}">Tidy up…</button>
-        </div>
-      </sc-if>
 
-      <sc-if value="{{setAudit}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">audit</span>
+      <sc-if value="{{setActivity}}" hint-placeholder-val="{{false}}">
+        <span class="t-eyebrow" style="display:block;margin-bottom:16px">activity</span>
         <div data-screen-label="S13 Audit" style="display:flex;flex-direction:column;max-width:640px">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px"><span class="t-caption" role="status">{{auditNote}}</span><button class="k-btn" onClick="{{refreshAudit}}" disabled="{{adminBusy}}" style="padding:2px 10px;font-size:var(--fs-xs)">Refresh</button></div>
           <sc-for list="{{auditRows}}" as="a" hint-placeholder-count="6">
@@ -288,8 +289,12 @@
         </div>
       </sc-if>
 
+      <sc-if value="{{setActivity}}" hint-placeholder-val="{{false}}">
+        <div style="margin-top:20px"><button class="k-btn" data-set-more="1" onClick="{{toggleSetMore}}" aria-expanded="{{setMoreOpen}}" style="align-self:flex-start">{{setMoreLabel}}</button></div>
+      </sc-if>
+
       <sc-if value="{{setReport}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">audit report</span>
+        <span class="t-eyebrow" style="display:block;margin:24px 0 16px">audit report</span>
         <div data-screen-label="S13b Audit report" style="display:flex;flex-direction:column;gap:14px;max-width:640px">
           <div class="t-caption">A summary of the audit trail: what was asked, by whom (a session's public id, never its token), on which node, and what was refused and why. No value and no entry name is in it.</div>
           <div style="display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center">
@@ -317,13 +322,6 @@
         </div>
       </sc-if>
 
-      <sc-if value="{{setAdvanced}}" hint-placeholder-val="{{false}}">
-        <span class="t-eyebrow" style="display:block;margin-bottom:16px">advanced</span>
-        <div style="display:flex;flex-direction:column;gap:14px;max-width:520px">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Rotate root key</div><div class="t-caption">a new root key and a new recovery code · asks for Touch ID (and a fresh second factor when one is on)</div></div><button class="k-btn" onClick="{{openRotatePrompt}}" disabled="{{adminBusy}}" style="flex:none">Rotate…</button></div>
-          <div style="display:flex;justify-content:space-between;align-items:center"><div><div style="font-size:var(--fs-md)">Socket</div><div class="t-caption">newline-delimited JSON over a Unix domain socket — no HTTP, ever</div></div><span style="font-family:var(--f-mono);font-size:var(--fs-xs);color:var(--mute);text-align:right;overflow-wrap:anywhere">&lt;vault folder&gt;/run/broker.sock</span></div>
-        </div>
-      </sc-if>
 
     </div>
   </div>

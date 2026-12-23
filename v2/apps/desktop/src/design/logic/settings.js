@@ -11,6 +11,7 @@
 
 import { FONT_LICENCES } from "./font-licences.js";
 import { focusUnlessReached } from "./focus.js";
+import { SECTIONS, sectionOf } from "./sections.js";
 import { admin, AUTO_LOCK_CHOICES, classifyError, errorCode, PREF_KEYS, RETAIN_CHOICES, REVEAL_CHOICES, savePrefs, session as sessionActions, storedPrefs } from "../../vault/index";
 
 /** The five donation addresses.  They are copied from v2/DONATE.md; tests/unit/wp-d.test.ts holds the two in step. */
@@ -95,6 +96,7 @@ export const settingsMethods = {
   afterUpdate(prev){
     if(!prev)return;
     const s=this.state, patch={};
+    if(s.gateOff&&s.dialog!=='gateOff'&&!s.gateOff.busy)this.setState({gateOff:null}); // Escape closed it: the typed code goes too
     for(const k of PREF_KEYS) if(!Object.is(prev[k],s[k])) patch[k]=k==='greyscale'?!!s[k]:s[k];
     if(Object.keys(patch).length){ savePrefs(patch); this.queueSwitchboardPush(patch); } // and to the broker's registry (ADR-155), where agents read it
     if(s.overlay==='settings'&&prev.overlay!=='settings'){ this._touchAsked=false; this.loadTouch(); this._rcAsked=false; this.loadRevealConfirm(); this.loadLoginAgent(); this._mlAsked=false; this.loadMachineLock(); } // ADR-098: what Touch ID can do, asked when Settings opens
@@ -308,7 +310,7 @@ export const settingsMethods = {
   // ─────────────── the cross-node anomaly alarm (ADR-156) ───────────────
   /** Acknowledge the alarm (the notice bar's dismiss, and its link to the audit view: having looked is having seen).  The broker resets its count; the model drops the bar. */
   async ackAnomalies(openAudit){
-    if(openAudit)this.setState({overlay:'settings',setSection:'audit'},()=>this.loadAudit());
+    if(openAudit)this.setState({overlay:'settings',setSection:'activity',setMore:null},()=>this.loadAudit());
     if(this._anomalyAcking)return; this._anomalyAcking=true;
     try{ await admin.acknowledgeAnomalies(this.model); }
     catch(e){ this.routeError(e,{op:'vault.anomalies_ack'}); }
@@ -349,7 +351,11 @@ export const settingsMethods = {
       if(reload&&classifyError(e,rest).route==='refresh'){ try{ await reload(); }catch(x){ this.routeError(x,{op}); } }
       return {ok:false,route:this.routeError(e,{op,...rest})};
     }
-    finally{ if(this.state.admin)this.admSet({busy:null}); } // a lock during the call already dropped the working state: do not bring it back
+    finally{
+      if(this.state.admin)this.admSet({busy:null}); // a lock during the call already dropped the working state: do not bring it back
+      const owed=this._sectionOwed; this._sectionOwed=null; // a section opened while this ran could not read what it shows: now it can
+      if(owed)queueMicrotask(()=>{ if(this.state.overlay==='settings'&&sectionOf(this.state).section===owed){ if(owed==='backup')this.verifyOnce(); else this.loadAudit(); } });
+    }
   },
   /** Forget what the passphrase prompt's inputs hold (the text lives in the inputs, not in state). */
   wipeAdminPass(){ this._adminPass=''; this._adminRepeat=''; this._adminNew=''; this._adminNewRepeat=''; try{ document.querySelectorAll('input[data-admin-pass]').forEach((el)=>{ el.value=''; }); }catch(e){} },
@@ -358,6 +364,46 @@ export const settingsMethods = {
   focusLater(selector){ setTimeout(()=>{ try{ focusUnlessReached(document.querySelector(selector)); }catch(e){} },40); }, // T26: not over a text control the user already reached
   labelOf(id){ const n=this.node(id); return n?n.label:String(id); },
   entryNameOf(node,id){ const e=(this.vault.entries[node]||[]).find((x)=>x.id===id); return e?e.name:String(id); },
+
+  // ─────────────── sections ───────────────
+  /** Go to a section of Settings and read what it shows. */
+  openSection(id){
+    this.setState({setSection:id,setMore:null});
+    if(id==='activity')this.loadAudit();
+    if(id==='agents')this.loadAgents();
+    if(id==='backup')this.verifyOnce();
+    if(id==='security'){ this._touchAsked=false; this.loadTouch(); this._rcAsked=false; this.loadRevealConfirm(); this.loadLoginAgent(); this._mlAsked=false; this.loadMachineLock(); }
+  },
+  /** The integrity check runs by itself the first time Backup is opened after an unlock (ADR-191); Verify now runs it again. */
+  verifyOnce(){ if(DEMO_BUILD&&this.model.kind!=='bridge')return; if(this.model.status!=='unlocked'||this.adm().verify)return; if(this.adm().busy){ this._sectionOwed='backup'; return; } return this.doVerify(); },
+
+  // ─────────────── turning two-factor login off (ADR-191) ───────────────
+  setGateOff(patch){ this.setState((st)=>st.gateOff?{gateOff:{...st.gateOff,...patch}}:{}); },
+  openGateOff(){
+    if(this.model.status!=='unlocked'){ this.notify('info','Unlock the vault first. Nothing was changed.'); return; }
+    this.setState({dialog:'gateOff',gateOff:{code:'',error:'',busy:false}});
+    this.focusLater('[data-gate-off-code]');
+  },
+  closeGateOff(){ if(this.state.gateOff&&this.state.gateOff.busy)return; this.setState({dialog:null,gateOff:null}); },
+  /** The code first (it opens the broker's five-minute step-up), then the removal, which asks for Touch ID where it is set up. */
+  async confirmGateOff(){
+    const g=this.state.gateOff;
+    if(!g||g.busy||!/^\d{6}$/.test(g.code))return;
+    this.setGateOff({busy:true,error:''});
+    try{ await sessionActions.turnOffGate(this.model,g.code); }
+    catch(e){
+      const code=errorCode(e);
+      this.setGateOff({busy:false,code:'',error:code==='gate_verification_failed'?'That code was not accepted. Try the next one.':code==='rate_limited'?'Too many attempts. Wait a moment, then try again.':'Two-factor login is still on.'});
+      if(code!=='gate_verification_failed'&&code!=='rate_limited')this.routeError(e,{op:'vault.gate_remove'});
+      this.focusLater('[data-gate-off-code]');
+      return;
+    }
+    this.setState((st)=>({gateOff:null,dialog:st.dialog==='gateOff'?null:st.dialog}));
+    if(this.state.tfUntil){ clearInterval(this._tfI); this.setState({tfUntil:0}); } // the broker closed the step-up window with the factor
+    const text='Two-factor login is off. Your passphrase, or Touch ID, now opens the vault by itself.';
+    try{ await this.model.refresh({graph:true}); }catch(e){ this.savedButNotRefreshed(e,text); return; } // the projects that asked for it no longer do
+    this.notify('success',text);
+  },
 
   // ─────────────── the second factor (Settings → Security) ───────────────
   /** Merge into the open dialog's flow.  Nothing happens once the dialog has been closed: a late answer must not bring a secret back. */
@@ -440,6 +486,7 @@ export const settingsMethods = {
   async loadAudit(){
     if(DEMO_BUILD&&this.model.kind==='demo'){ this.admSet({auditState:'preview',audit:null}); return; }
     const before=this.adm();
+    if(before.busy){ this._sectionOwed='activity'; return; }
     this.admSet({auditState:'loading'});
     const r=await this.runAdmin('audit.tail',()=>admin.readAudit(this.model,50));
     if(r.ok)this.admSet({auditState:'ready',audit:r.value});
@@ -576,13 +623,11 @@ export const settingsMethods = {
     return {show:lines.length>0,title,lines,actions};
   },
   rvSettings(c){
-    const {btn, e, isLite, isPro, nodeOpts, s, set, v} = c;
+    const {btn, e, nodeOpts, s, set, v} = c;
     const a=this.adm(), busy=!!a.busy;
     // settings
-    // Lite hides levers, never safety: revoking a grant is reachable in both modes (creating one is Pro's).
-    const navL=[['security','Security'],['agents','Agents'],['appearance','Appearance'],['backup','Backup'],['mode','Mode'],['grants','Grants'],['games','Games']];
-    const navP=[['security','Security'],['agents','Agents'],['appearance','Appearance'],['backup','Backup'],['mode','Mode'],['games','Games'],['nodes','Nodes'],['grants','Grants'],['maintenance','Maintenance'],['audit','Audit'],['report','Audit report'],['advanced','Advanced'],['ops','Operations ⌘⇧O']];
-    const nav=(isPro?navP:navL).map(([id,label])=>({label,current:s.setSection===id?'true':'false',bg:s.setSection===id?'var(--steel-3)':'transparent',go:()=>{ if(id==='ops'){this.setState({overlay:'ops'});} else { this.setState({setSection:id}); if(id==='audit')this.loadAudit(); if(id==='security'){ this._touchAsked=false; this.loadTouch(); this._rcAsked=false; this.loadRevealConfirm(); this.loadLoginAgent(); this._mlAsked=false; this.loadMachineLock(); } if(id==='agents')this.loadAgents(); } }}));
+    const {section,more}=sectionOf(s);
+    const nav=SECTIONS.map(([id,label])=>({label,current:section===id?'true':'false',bg:section===id?'var(--steel-3)':'transparent',go:()=>this.openSection(id)}));
     // Operations that exist in beta.1.  merge, re-key, export, import and purge are not part of this release (design-upstream/PROVENANCE.md).
     const op=(name,desc,label,run)=>({name,desc,label,run,disabled:busy});
     const opsRows=[
@@ -607,14 +652,14 @@ export const settingsMethods = {
     const donateTabs=DONATE_CHAINS.map((c2,i)=>({short:c2.short,bg:i===dIdx?'var(--bone)':'transparent',fg:i===dIdx?'var(--night)':'var(--bone)',go:()=>this.setState({donateChainIdx:i})}));
     const [dB,dF]=btn(e.theme==='dark'),[lB,lF]=btn(e.theme==='light');
     const [coB,coF]=btn(e.colour==='off'),[cnB,cnF]=btn(e.colour==='on'),[caB,caF]=btn(e.colour==='auto');
-    const [liB,liF]=btn(isLite),[prB,prF]=btn(isPro);
     // grant dialog
     const g=s.grant;
     const grantScope=['read','reveal','notes'].filter((k)=>g.caps[k]);
-    const grantSaveDisabled=isLite||busy||g.reason.trim().length<8||g.from===g.to||!grantScope.length;
-    const grantNeeds=isLite||busy?'':grantMissing(g,grantScope); // why Create grant is dimmed: a dimmed button that does not say why looks like a button that does nothing
+    const grantSaveDisabled=busy||g.reason.trim().length<8||g.from===g.to||!grantScope.length;
+    const grantNeeds=busy?'':grantMissing(g,grantScope); // why Create grant is dimmed: a dimmed button that does not say why looks like a button that does nothing
     // the second factor: what this session can honestly say
-    const gate=this.model.gateConfirmed;
+    const gate=this.model.gateConfirmed, gateKnown=this.model.gateKnown;
+    const goff=s.gateOff;
     const gf=s.gateFlow, gfs=gf&&s.dialog==='gateEnrol'?gf.step:'';
     const gateErrorText=gf&&gf.reason==='two_factor_required'
       ? 'Replacing the second factor needs a fresh code from the one you have now. Lock the vault, unlock it again with your current code, then come back here within 5 minutes.'
@@ -635,6 +680,7 @@ export const settingsMethods = {
       :'Keep credmgrd running: a launchd agent for your user only (never root) starts '+la.daemon+' now and at every login.';
     // the machine lock (ADR-165): the honest tier from keystore.status, never more than a key file on this Mac
     const ml=s.machineLock, mlOn=!!(ml&&ml.bound), mlBusy=!!s.machineLockBusy, mlAsk=s.dialog==='machineLock'?s.machineLockAsk:null;
+    const mlAttention=!!(ml&&(ml.damaged||ml.recordDetached||ml.plainWhileBound||(ml.preBindNodes&&ml.preBindNodes.length)||(mlOn&&(!ml.opensHere||ml.syncedFolder||ml.deviceKeyTimeMachineExcluded===false)))); // the chip's warn and danger states: needs the owner: never hidden under More options
     const mlCaption=!ml?'':ml.damaged?'The machine-locked passphrase file is damaged. Lock the vault and open it with your recovery code; that writes it again.'
       // ADR-165 M5: this Mac's record names this folder under another vault id; the broker's words, nothing repaired
       :ml.recordDetached?(ml.warning?String(ml.warning):'This Mac turned the lock on for a vault in this folder under another vault id: vault.id was changed or the folder was put back to an older copy. Nothing was repaired.')
@@ -653,8 +699,6 @@ export const settingsMethods = {
       helpGoAbout:(ev)=>{ev.preventDefault();this.setState({dialog:'about',aboutTab:'main'});},
       // grant dialog (creating one asks for Touch ID; without it set up the broker refuses and nothing changes)
       dlgGrant:s.dialog==='grant',
-      grantLiteNote:isLite,
-      grantDisabledAll:isLite,
       grantFrom:g.from,
       grantTo:g.to,
       grantFromLabel:this.labelOf(g.from),
@@ -696,28 +740,37 @@ export const settingsMethods = {
       ovSettings:s.overlay==='settings',
       ovOps:s.overlay==='ops',
       settingsNav:nav,
-      modeLabel:isPro?'pro':'lite',
-      setSecurity:s.setSection==='security',
-      setAppearance:s.setSection==='appearance',
-      setBackup:s.setSection==='backup',
-      setMode:s.setSection==='mode',
-      setGames:s.setSection==='games',
-      setNodes:isPro&&s.setSection==='nodes',
-      setGrants:s.setSection==='grants',
-      setMaint:isPro&&s.setSection==='maintenance',
-      setAudit:isPro&&s.setSection==='audit',
-      setAdvanced:isPro&&s.setSection==='advanced',
-      isLite,
+      setSecurity:section==='security',
+      setProjects:section==='projects',
+      setAppearance:section==='appearance',
+      setBackup:section==='backup',
+      setActivity:section==='activity',
+      setMoreOpen:more,
+      setMoreLabel:more?'Fewer options':'More options',
+      toggleSetMore:()=>this.setState({setSection:section,setMore:!more}),
       adminBusy:busy,
       // security
       autoLockVal:String(s.autoLockMins),
       autoLockOpts:AUTO_LOCK_CHOICES.map((m)=>({value:String(m),label:m===0?'never (warned)':m+' min'})),
       onAutoLock:(ev)=>{const m=+ev.target.value; this.setState({autoLockMins:m},()=>this.armAutoLock());},
-      gateChipLabel:gate?'enrolled':'not confirmed',
-      gateChipState:gate?'ok':'warn',
-      gateCaption:gate?'vault-wide TOTP, asked at every unlock · replace it here (it needs a fresh code from the current one), or run credmgr gate enroll in a terminal':'this session did not go through a second factor, so the app cannot tell whether one is enrolled · set one up here (confirming replaces any that exists), or run credmgr gate enroll in a terminal',
+      gateChipLabel:gate?'on':gateKnown?'off':'not confirmed',
+      gateChipState:gate?'ok':gateKnown?'':'warn',
+      gateCaption:gate?'asks for a code from your authenticator app each time you unlock':gateKnown?'off · turn it on to also ask for a code from an authenticator app':'this session cannot tell whether it is on · lock and unlock to see',
       gateActionLabel:gate?'Replace…':'Set up…',
-      gateActionDisabled:!!gf,
+      gateActionDisabled:!!gf||!!(goff&&goff.busy),
+      // turning it off (ADR-191): needs a code from the authenticator, so it is offered while it is on, or may be
+      gateOffShow:gate||!gateKnown,
+      openGateOff:()=>this.openGateOff(),
+      dlgGateOff:s.dialog==='gateOff'&&!!goff,
+      gateOffCode:goff?goff.code:'',
+      onGateOffCode:(ev)=>this.setGateOff({code:ev.target.value.replace(/\D/g,'').slice(0,6),error:''}),
+      onGateOffKey:(ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); this.confirmGateOff(); } },
+      gateOffErrShow:!!(goff&&goff.error),
+      gateOffErr:goff?goff.error:'',
+      gateOffDisabled:!goff||!!goff.busy||!/^\d{6}$/.test(goff.code),
+      gateOffLabel:goff&&goff.busy?'Turning off…':'Turn off',
+      gateOffConfirm:()=>this.confirmGateOff(),
+      gateOffCancel:()=>this.closeGateOff(),
       openGateEnrol:()=>this.openGateEnrol(),
       // the second-factor dialog (src/design/screens/dlg-gate.html)
       dlgGate:s.dialog==='gateEnrol'&&!!gf,
@@ -784,6 +837,9 @@ export const settingsMethods = {
       onContrast:(ev)=>this.setState({contrastMode:ev.target.value}),
       motionVal:s.motion,
       onMotion:(ev)=>this.setState({motion:ev.target.value}),
+      // Both are normally automatic: shown only when an earlier choice (or an agent) changed them, so they can be put back.
+      hwAccelShow:s.hwAccel===false,
+      greyscaleShow:!!e.greyscale,
       hwAccelOn:s.hwAccel!==false,
       toggleHwAccel:()=>this.setState(st=>({hwAccel:!st.hwAccel})),
       hwAccelLabel:s.hwAccel!==false?'on':'off',
@@ -814,6 +870,8 @@ export const settingsMethods = {
       captureProtectionOn:s.captureProtection!==false,
       captureProtectionLabel:s.captureProtection!==false?'on':'off',
       captureAllowedShow:s.captureProtection===false,
+      captureAttention:s.captureProtection===false,
+      captureQuiet:s.captureProtection!==false,
       toggleCaptureProtection:()=>{
         if(this.state.captureProtection!==false){ this.setState({dialog:'captureOff'}); this.focusLater('[data-capture-cancel]'); }
         else { this.setState({captureProtection:true}); this.applyCaptureProtection(true); }
@@ -828,18 +886,11 @@ export const settingsMethods = {
       onRetain:(ev)=>this.setState({backupRetain:+ev.target.value}),
       backupInfoShow:!!a.backup,
       backupInfoText:a.backup?`last backup this session: ${a.backup.path} · ${plural(a.backup.pruned,'older archive')} removed`:'',
-      integrityDesc:'checks every envelope and manifest checksum; run it whenever you like',
+      integrityDesc:'checked for you when you open this page; every envelope and manifest checksum',
       verifyChipLabel:verifyChip.label,
       verifyChipState:verifyChip.state,
       verifyChipStyle:verifyChip.state==='danger'?'color:var(--danger-fg)':'', // the chip's own danger colour is for borders; text needs the readable token
       runVerify:()=>this.doVerify(),
-      // mode
-      setLite:()=>this.setState({mode:'lite',setSection:'mode'}),
-      setPro:()=>this.setState({mode:'pro'}),
-      liteBtnBg:liB,
-      liteBtnFg:liF,
-      proBtnBg:prB,
-      proBtnFg:prF,
       // nodes (the seal and restore flows are the writes package's)
       settingsNodeRows:v.nodes.filter(n=>n.id!=='global').map(n=>({label:n.label,meta:`${n.kind} · ${n.counts.entries} entries${n.parentId&&n.parentId!=='global'?' · under '+n.parentId:''}`,seal:()=>this.setState({dialog:'seal',sealTarget:n.id,sealTyped:''})})),
       sealedRows:v.sealed.map((r)=>({label:(r.node&&r.node.label)||r.label||r.id,meta:`sealed ${typeof r.sealedAt==='number'&&isFinite(r.sealedAt)&&r.sealedAt>0?fmtDateTime(r.sealedAt).slice(0,10):(r.date||'this session')}${Array.isArray(r.kids)?' · '+plural(r.kids.length,'sub-node'):''} · ${sealWindow(r)}`,restore:()=>this.restoreSealed(r.id)})),
@@ -893,6 +944,8 @@ export const settingsMethods = {
       onAdminNewRepeat:(ev)=>{ this._adminNewRepeat=ev.target.value; },
       // start at login (ADR-156): Settings → Security, and the broker-down screen
       // the machine lock (ADR-165)
+      machineLockAttention:!!ml&&mlAttention,
+      machineLockQuiet:!!ml&&!mlAttention,
       machineLockShow:!!ml,
       machineLockOn:mlOn,
       machineLockChipLabel:!ml?'':ml.damaged?'damaged':mlOn?'on · file':'off',
@@ -937,8 +990,8 @@ export const settingsMethods = {
       bootLoginAgent:()=>this.setLoginAgent(true,'brokerdown'),
       // the cross-node anomaly alarm (ADR-156): a bar under the header while the owner has not seen it
       anomalyBannerShow:anomN>0&&s.screen==='app',
-      anomalyBannerText:(anomN===1?'An agent was blocked after repeated refused requests for a project it cannot reach':'Agents were blocked '+anomN+' times after repeated refused requests for projects they cannot reach')+' (5 refusals in 10 minutes). '+(isPro?'The audit trail lists them.':'The Audit view in Pro mode lists them.'),
-      anomalyAuditShow:isPro,
+      anomalyBannerText:(anomN===1?'An agent was blocked after repeated refused requests for a project it cannot reach':'Agents were blocked '+anomN+' times after repeated refused requests for projects they cannot reach')+' (5 refusals in 10 minutes). '+'The audit trail lists them.',
+      anomalyAuditShow:true,
       anomalyOpenAudit:()=>this.ackAnomalies(true),
       dismissAnomalyBanner:()=>this.ackAnomalies(false),
     };

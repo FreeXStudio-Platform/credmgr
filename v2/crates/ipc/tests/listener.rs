@@ -243,6 +243,10 @@ fn a_stranger_is_closed_with_no_byte_written() {
     let (_dir, endpoint, socket) = vault_with_run_dir();
     let listener = bind(&endpoint);
     let mut client = UnixStream::connect(&socket).unwrap();
+    // Before the refusal closes the other end: macOS refuses a timeout after that (`EINVAL`).
+    client
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let incoming = listener.accept().unwrap();
     let refusal = incoming
         .identify(&OwnerId::for_test(u32::MAX - 1))
@@ -250,9 +254,6 @@ fn a_stranger_is_closed_with_no_byte_written() {
         .expect("another owner is refused");
     assert_eq!(refusal, credmgr_ipc::Refusal::NotOwner);
     assert_eq!(refusal.code(), "not_owner");
-    client
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
     let mut got = Vec::new();
     assert_eq!(
         client.read_to_end(&mut got).unwrap(),

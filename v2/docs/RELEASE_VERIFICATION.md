@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-11-07
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — revised 2026-11-07 for rc.1: §2 now lists every control of the 25 shipped templates
+<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-12-23 for ADR-191 (Settings); revised 2026-11-07 for rc.1: §2 now lists every control of the 25 shipped templates
      (the checker `python3 -m tools.release_verification_check` reports 0 findings; it proves coverage, never that a control works);
      rows added since the 2026-10-18 pass say "not pressed" until the built-app re-walk (§15) is done by hand; the C4 findings are
      re-marked in §14a. Awaiting re-verification. -->
@@ -52,7 +52,7 @@ handler sends, in order, after which the screen **re-reads what the change touch
 write): `—` means the control sends nothing. A command whose op is in parentheses is the shell's own and never
 reaches the broker. *Expected result* is what must be seen.
 
-**Size.** 430 control rows in 32 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
+**Size.** 451 control rows in 33 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
 §4 and §5 the gestures and system behaviours.
 
 ## 2. Screens and controls
@@ -388,12 +388,12 @@ Type the node name to confirm; the node is sealed, not deleted.
 
 ### Grant dialog — `S11-grant`
 
-Pro mode: a grant from one node to another.
+A grant from one node to another.
 
 | Control | Event | Bridge command → broker op | Expected result | Result |
 |---|---|---|---|---|
-| area “grant access lite mode Creating grants is managed in Pro. Viewing and revoking stay available here — revoking is safety, not a lever.”<br><sub>when `dlgGrant`</sub> | click → `scrimClose` | — | Clicking outside the panel closes the open dialog or overlay. Nothing is sent. Text typed in the dialog is discarded. | **n/a** — not pressed on this dialog; the same handler passed on About and Add entry |
-| area “grant access lite mode Creating grants is managed in Pro. Viewing and revoking stay available here — revoking is safety, not a lever.”<br><sub>when `dlgGrant`</sub> | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **n/a** — not pressed on this dialog; the same handler passed on About and Add entry |
+| area (the grant dialog)<br><sub>when `dlgGrant`</sub> | click → `scrimClose` | — | Clicking outside the panel closes the open dialog or overlay. Nothing is sent. Text typed in the dialog is discarded. | **n/a** — not pressed on this dialog; the same handler passed on About and Add entry |
+| area (the grant dialog)<br><sub>when `dlgGrant`</sub> | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **n/a** — not pressed on this dialog; the same handler passed on About and Add entry |
 | select “grant from node”<br><sub>when `dlgGrant`</sub> | change → `onGrantFrom` | — | Chooses the node that receives access. Nothing is sent. | **pass** — from select |
 | select “grant to node”<br><sub>when `dlgGrant`</sub> | change → `onGrantTo` | — | Chooses the node to read. Nothing is sent. | **pass** — to select |
 | capability checkbox (read · reveal · notes)<br><sub>when `dlgGrant`</sub><br><sub>each row of `grantCaps`</sub> | change → `c.toggle` | — | Toggles a capability. Nothing is sent. | **pass** — read/reveal/notes toggles present |
@@ -403,7 +403,7 @@ Pro mode: a grant from one node to another.
 
 ### New node — `S8-add-node`
 
-Name, parent, work folders and the Pro advanced choices.
+Name, parent, work folders and the advanced choices.
 
 | Control | Event | Bridge command → broker op | Expected result | Result |
 |---|---|---|---|---|
@@ -472,7 +472,7 @@ Three small dialogs: the presence explanation, the passphrase prompt that Back u
 
 ### Second-factor setup — `dlg-gate`
 
-Settings → Security: set up or replace the second factor.
+Settings → Security: set up, replace or turn off the second factor.
 
 | Control | Event | Bridge command → broker op | Expected result | Result |
 |---|---|---|---|---|
@@ -485,6 +485,11 @@ Settings → Security: set up or replace the second factor.
 | Confirm button<br><sub>when `gateStepQr`</sub> | click → `gateConfirm` | `vault_gate_enroll_confirm` → `vault.gate_enroll_confirm` | Confirms the code: the second factor is now required at every unlock and ten recovery codes are shown once. Replacing needs a recent code (lock, unlock with the current code, come back within 5 minutes). | **pass** — confirm: "Second factor set up. The vault now asks for a code at every unlock."; ten recovery codes shown once |
 | button “Done”<br><sub>when `gateStepCodes`</sub> | click → `gateDone` | — | Closes the dialog; the codes cannot be shown again. Nothing is sent. Esc and the scrim close it too. | **pass** — e2e |
 | button “Skip for now”<br><sub>when `gateStepCodes`</sub> | click → `gateDone` | — | Same as Done: closes the dialog without having ticked the box. Nothing is sent. | **pass** — e2e (`ui-fix.spec.ts`) |
+| dialog backdrop (Turn off two-factor login) | click → `gateOffCancel` | — | Closes the dialog; two-factor login stays on. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| dialog panel (Turn off two-factor login) | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| field “current authenticator code” (Turn off) | change → `onGateOffCode`<br>key → `onGateOffKey` | `vault_gate_verify` → `vault.gate_verify`, then `vault_gate_remove` → `vault.gate_remove` (on Enter) | **change:** held in the window only. **key:** Enter turns it off. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| button “Cancel” (Turn off) | click → `gateOffCancel` | — | Closes the dialog; two-factor login stays on. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| button “Turn off” | click → `gateOffConfirm` | `vault_gate_verify` → `vault.gate_verify`, then `vault_gate_remove` → `vault.gate_remove` | A wrong code is refused and nothing changes. A right one turns two-factor login off: the chip reads off and the next unlock asks for the passphrase only. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
 
 ### Help — `help`
 
@@ -542,7 +547,7 @@ The game overlay (no broker calls).
 
 ### Settings — `S12-settings`
 
-Security, Appearance, Backup, Mode, Grants and Games in both modes, and (Pro) Nodes, Maintenance, Audit, Advanced and Operations.
+Six sections (ADR-191): Security, Agents (`S21-agents`), Projects, Appearance, Backup and Activity. The rest of a section waits under its More options button (`setMoreOpen`).
 
 | Control | Event | Bridge command → broker op | Expected result | Result |
 |---|---|---|---|---|
@@ -552,7 +557,7 @@ Security, Appearance, Backup, Mode, Grants and Games in both modes, and (Pro) No
 | button “Allow capture”<br><sub>when `dlgCaptureOff`</sub> | click → `confirmCaptureOff` | — (shell: `capture_protection_set`) | Turns the window's protection from capture off (the choice is kept for this install) and closes the dialog; the shell is told through `capture_protection_set`, which never reaches the broker. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/capture-protection.spec.ts`; built-app re-walk pending (§15) |
 | settings backdrop<br><sub>when `ovSettings`</sub> | click → `scrimClose` | — | Clicking outside the panel closes the open dialog or overlay. Nothing is sent. Text typed in the dialog is discarded. | **n/a** — backdrop not pressed on Settings |
 | dialog panel (the “allow screen capture?” confirmation)<br><sub>when `dlgCaptureOff`</sub> | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/capture-protection.spec.ts`; built-app re-walk pending (§15) |
-| settings section tab<br><sub>when `ovSettings`</sub><br><sub>each row of `settingsNav`</sub> | click → `s.go` | `audit_tail` → `audit.tail` | Shows that section: Security · Appearance · Backup · Mode · Grants · Games (Lite and Pro) and Nodes · Maintenance · Audit · Advanced · Operations (Pro only). Audit reads the trail; Operations opens the panel. | **pass** — section tabs switch (Lite shows Security/Appearance/Backup/Mode/Grants/Games; Pro adds Nodes/Maintenance/Audit/Advanced/Operations); Audit and Operations sections open |
+| settings section tab<br><sub>when `ovSettings`</sub><br><sub>each row of `settingsNav`</sub> | click → `s.go` | `audit_tail` → `audit.tail` | Shows that section: Security · Agents · Projects · Appearance · Backup · Activity. Activity reads the trail; Operations opens the panel. | **pass** — section tabs switch (Lite shows Security/Appearance/Backup/Mode/Grants/Games; Pro adds Nodes/Maintenance/Audit/Advanced/Operations); Audit and Operations sections open |
 | button “Help ?”<br><sub>when `ovSettings`</sub> | click → `openHelp` | — | Opens the Help dialog. Nothing is sent. | **n/a** — Settings Help ? not pressed |
 | button “Close”<br><sub>when `ovSettings`</sub> | click → `closeOverlay` | — | The overlay (settings, operations) closes. Nothing is sent. | **n/a** — - |
 | select “auto-lock after”<br><sub>when `setSecurity`</sub> | change → `onAutoLock` | — | Sets the idle auto-lock (this window's timer; saved in credmgr_prefs). Nothing is sent to the broker. | **pass** — auto-lock select not changed here; auto-lock select offers 5 min, 15 min, 60 min, never (warned); 5 min set and kept |
@@ -577,8 +582,8 @@ Security, Appearance, Backup, Mode, Grants and Games in both modes, and (Pro) No
 | field “vault passphrase” (machine lock, unbind)<br><sub>when `machineLockUnbind`</sub> | change → `onMachineLockPass`<br>key → `machineLockKey` | `keystore_unbind` → `keystore.unbind` (on Enter) | **change:** Held in memory outside the page state (masked); sent only when typed, and needed only where neither Touch ID nor a second factor is set up. **key:** Enter submits like “Turn off”. | **not pressed** — new in the ADR-165 review fixes (2026-11-14); covered by `tests/unit/machine-lock.test.ts` against the fixture broker and `src-tauri/tests/bridge_ops.rs` for the shell, not yet pressed in a built app |
 | button “on / off” (confirm before showing secrets)<br><sub>when `setSecurity` · `rcShow`</sub> | click → `toggleRevealConfirm` | `node_policy` → `node.policy` (`node: global`, `revealConfirm`) | Default off. Turning it on saves at once (trust window 5 min). Turning it off asks for a confirmation first; cancelled, it stays on. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
 | select “trust window”<br><sub>when `setSecurity` · `rcShow` · `rcWindowShow`</sub> | change → `onRcWindow` | `node_policy` → `node.policy` | 1 / 5 / 15 / 60 min. A shorter window saves at once; a longer one asks for a confirmation first. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
-| select “when to ask” (Pro)<br><sub>when `setSecurity` · `rcShow` · `rcProShow`</sub> | change → `onRcMode` | `node_policy` → `node.policy` | Once per trust window, or every time (each secret asks). Every time saves at once; back to the window asks for a confirmation first. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
-| select “which secrets” (Pro)<br><sub>when `setSecurity` · `rcShow` · `rcProShow`</sub> | change → `onRcScope` | `node_policy` → `node.policy` | All secrets, or only high and critical (low and medium show without asking). Narrowing to high and critical asks for a confirmation first. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
+| select “when to ask”<br><sub>when `setSecurity` · `rcShow` · `setMoreOpen`</sub> | change → `onRcMode` | `node_policy` → `node.policy` | Once per trust window, or every time (each secret asks). Every time saves at once; back to the window asks for a confirmation first. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
+| select “which secrets”<br><sub>when `setSecurity` · `rcShow` · `setMoreOpen`</sub> | change → `onRcScope` | `node_policy` → `node.policy` | All secrets, or only high and critical (low and medium show without asking). Narrowing to high and critical asks for a confirmation first. | **not pressed** — new (ADR-150); automated: `tests/e2e/reveal-confirm.spec.ts`; built-app re-walk pending (§15) |
 | button “on / off” (hide the window from screen capture and screen sharing)<br><sub>when `setSecurity`</sub> | click → `toggleCaptureProtection` | — (shell: `capture_protection_set`) | Turning protection OFF opens the confirmation dialog (focus on “Keep it hidden”); turning it ON applies at once. Nothing reaches the broker. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/capture-protection.spec.ts`; built-app re-walk pending (§15) |
 | button “dark”<br><sub>when `setAppearance`</sub> | click → `setDark` | — | Switches to the dark theme (saved locally). Nothing is sent. | **pass** — dark / light both applied at once |
 | button “light”<br><sub>when `setAppearance`</sub> | click → `setLight` | — | Switches to the light theme. Nothing is sent. | **pass** — light applied |
@@ -602,29 +607,34 @@ Security, Appearance, Backup, Mode, Grants and Games in both modes, and (Pro) No
 | button: a motion option (Appearance extras)<br><sub>when `setAppearance`</sub><br><sub>each row of `cosmMotion` · `g.opts`</sub> | click → `o.set` | — | Sets that motion option (extras only when unlocked). Held in the window only; nothing is sent. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/extras.spec.ts`; built-app re-walk pending (§15) |
 | button: a games option (Appearance extras)<br><sub>when `setAppearance`</sub><br><sub>each row of `cosmGames` · `g.opts`</sub> | click → `o.set` | — | Sets that games option (extras only when unlocked). Held in the window only; nothing is sent. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/extras.spec.ts`; built-app re-walk pending (§15) |
 | button “Back up now”<br><sub>when `setBackup`</sub> | click → `openBackupPrompt` | — | Opens the passphrase prompt for a backup. Nothing is sent yet. | **pass** — Back up now opens the passphrase prompt; Back up now opens the prompt |
-| select “backup retention”<br><sub>when `isPro`</sub> | change → `onRetain` | — | Chooses how many backup archives to keep. Nothing is sent now. | **pass** — retention select offers 14 and 30 archives |
+| select “backup retention”<br><sub>when `setBackup` · `setMoreOpen`</sub> | change → `onRetain` | — | Chooses how many backup archives to keep. Nothing is sent now. | **pass** — retention select offers 14 and 30 archives |
 | button “Verify now”<br><sub>when `setBackup`</sub> | click → `runVerify` | `maintenance_verify` → `maintenance.verify` | Verifies every manifest, envelope digest, registry binding and seal record; the chip shows "ok · N nodes checked" or the problems. | **pass** — Verify now: chip "ok · 3 nodes checked" |
-| button “Lite”<br><sub>when `setMode`</sub> | click → `setLite` | — | Switches to Lite (saved locally). Nothing is sent. | **pass** — Lite applied: sections reduce to Security, Appearance, Backup, Mode, Grants, Games |
-| button “Pro”<br><sub>when `setMode`</sub> | click → `setPro` | — | Switches to Pro (saved locally). Nothing is sent. | **pass** — Pro applied: sections come back |
-| button “Open” (one per game)<br><sub>when `setGames`</sub><br><sub>each row of `gamesRows`</sub> | click → `g.open` | — | Closes Settings' list and opens that game's menu (the Games overlay). Nothing is sent. | **not pressed** — new since the 2026-10-18 pass; built-app re-walk pending (§15) |
-| button “Remove…”<br><sub>when `setNodes`</sub><br><sub>each row of `settingsNodeRows`</sub> | click → `n.seal` | — | Opens the Remove (seal) dialog for that node. Nothing is sent yet. | **pass** — Remove… opens the seal dialog (Settings → Nodes) |
-| button “+ New project”<br><sub>when `setNodes`</sub> | click → `openAddNodeDlg` | — | Opens the New node dialog. Nothing is sent. | **pass** — + New project opens New node; creating xq7rt works ("Node “xq7rt” created.") |
-| button “Restore node”<br><sub>when `setNodes`</sub><br><sub>each row of `sealedRows`</sub> | click → `s.restore` | `node_restore` → `node.restore` | Restores the sealed node within its 7 days: "Node “x” restored." and it is selected. The rows come from the broker's own list of sealed nodes (`graph.snapshot` `meta.sealed`, ADR-080), so they survive a lock and a daemon restart, and each shows the real end of its window ("restorable until <time>"); a login that is not given the list (an agent, a non-Admin) sees only what this session sealed, with the rule "restorable for 7 days after sealing". After the window: archive_expired, and the app says so. | **pass** — (partial) sealed node listed with real window "restorable until 2026-10-25 11:00"; restore tested in J8; sealed node xq7rt listed in Settings → Nodes with its real window after lock, unlock, broker restart; Restore returned it ("Node “xq7rt” restored."), value byte-identical (CLI compare), verify clean |
-| button “Revoke”<br><sub>when `setGrants`</sub><br><sub>each row of `grantRows`</sub> | click → `g.revoke` | `grant_revoke` → `grant.revoke` | Revokes that grant: "Grant revoked.", the grant disappears from the list and from the graph. | **n/a** — not pressed in this pass |
-| button “+ New grant”<br><sub>when `isPro`</sub> | click → `openGrantDlg` | — | Opens the grant dialog (Pro). Nothing is sent. | **pass** — + New grant opens the Grant dialog |
-| button “Open Operations panel”<br><sub>when `setMaint`</sub> | click → `openOps` | — | Opens the Operations panel. Nothing is sent. | **pass** — Open Operations panel |
-| button “Tidy up…”<br><sub>when `setMaint`</sub> | click → `openTidy` | `vault_doctor_scan` → `vault.doctor_scan` | Opens Tidy up and runs a scan if no report is in memory (a report already read is shown as it is). No value is shown and nothing changes. | **not pressed** — new in ADR-161 (2026-11-14); automated: `tests/unit/doctor-scan.test.ts` against the fixture broker; not yet pressed in a built app |
-| button “Refresh”<br><sub>when `setAudit`</sub> | click → `refreshAudit` | `audit_tail` → `audit.tail` | Reads the audit trail again (newest first). | **pass** — Refresh re-reads the trail |
-| audit row<br><sub>when `setAudit`</sub><br><sub>each row of `auditRows`</sub> | click → `a.open` | `audit_get` → `audit.get` | Asks for the full record; the broker refuses with presence_required and the app says so. | **pass** — an audit row: "Needs presence (Touch ID)… Nothing was changed. (audit.get)" |
-| button “Rotate…”<br><sub>when `setAdvanced`</sub> | click → `openRotatePrompt` | — | Opens the passphrase prompt for a root-key rotation. Nothing is sent yet. | **pass** — (Settings → Advanced Rotate… same prompt; tested through Operations); Rotate… opens the passphrase prompt (refused for presence, see 292) |
-| select “report range”<br><sub>Settings › Audit report</sub> | change → `onArRange` | — | Chooses the report's range: the last 24 hours, one of the offered day counts, or between two dates (UTC), which shows the two date boxes. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
-| select “report node”<br><sub>Settings › Audit report</sub> | change → `onArNode` | — | Limits the report to one node; the default covers every node. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
-| button “Make report”<br><sub>Settings › Audit report</sub> | click → `arRun` | `audit_report` → `audit.report` | Reads the audit trail for the chosen range and node and shows the summary. The button reads “Reading…” while it works; a failure says the report could not be made. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
+| button “Open” (one per game)<br><sub>when `setAppearance` · `setMoreOpen`</sub><br><sub>each row of `gamesRows`</sub> | click → `g.open` | — | Closes Settings' list and opens that game's menu (the Games overlay). Nothing is sent. | **not pressed** — new since the 2026-10-18 pass; built-app re-walk pending (§15) |
+| button “Remove…”<br><sub>when `setProjects`</sub><br><sub>each row of `settingsNodeRows`</sub> | click → `n.seal` | — | Opens the Remove (seal) dialog for that node. Nothing is sent yet. | **pass** — Remove… opens the seal dialog (Settings → Nodes) |
+| button “+ New project”<br><sub>when `setProjects`</sub> | click → `openAddNodeDlg` | — | Opens the New node dialog. Nothing is sent. | **pass** — + New project opens New node; creating xq7rt works ("Node “xq7rt” created.") |
+| button “Restore node”<br><sub>when `setProjects`</sub><br><sub>each row of `sealedRows`</sub> | click → `s.restore` | `node_restore` → `node.restore` | Restores the sealed node within its 7 days: "Node “x” restored." and it is selected. The rows come from the broker's own list of sealed nodes (`graph.snapshot` `meta.sealed`, ADR-080), so they survive a lock and a daemon restart, and each shows the real end of its window ("restorable until <time>"); a login that is not given the list (an agent, a non-Admin) sees only what this session sealed, with the rule "restorable for 7 days after sealing". After the window: archive_expired, and the app says so. | **pass** — (partial) sealed node listed with real window "restorable until 2026-10-25 11:00"; restore tested in J8; sealed node xq7rt listed in Settings → Nodes with its real window after lock, unlock, broker restart; Restore returned it ("Node “xq7rt” restored."), value byte-identical (CLI compare), verify clean |
+| button “Revoke”<br><sub>when `setProjects`</sub><br><sub>each row of `grantRows`</sub> | click → `g.revoke` | `grant_revoke` → `grant.revoke` | Revokes that grant: "Grant revoked.", the grant disappears from the list and from the graph. | **n/a** — not pressed in this pass |
+| button “+ New grant”<br><sub>when `setProjects`</sub> | click → `openGrantDlg` | — | Opens the grant dialog. Nothing is sent. | **pass** — + New grant opens the Grant dialog |
+| button “Open Operations panel”<br><sub>when `setBackup` · `setMoreOpen`</sub> | click → `openOps` | — | Opens the Operations panel. Nothing is sent. | **pass** — Open Operations panel |
+| button “Tidy up…”<br><sub>when `setBackup` · `setMoreOpen`</sub> | click → `openTidy` | `vault_doctor_scan` → `vault.doctor_scan` | Opens Tidy up and runs a scan if no report is in memory (a report already read is shown as it is). No value is shown and nothing changes. | **not pressed** — new in ADR-161 (2026-11-14); automated: `tests/unit/doctor-scan.test.ts` against the fixture broker; not yet pressed in a built app |
+| button “Refresh”<br><sub>when `setActivity`</sub> | click → `refreshAudit` | `audit_tail` → `audit.tail` | Reads the audit trail again (newest first). | **pass** — Refresh re-reads the trail |
+| audit row<br><sub>when `setActivity`</sub><br><sub>each row of `auditRows`</sub> | click → `a.open` | `audit_get` → `audit.get` | Asks for the full record; the broker refuses with presence_required and the app says so. | **pass** — an audit row: "Needs presence (Touch ID)… Nothing was changed. (audit.get)" |
+| button “Rotate…”<br><sub>when `setSecurity` · `setMoreOpen`</sub> | click → `openRotatePrompt` | — | Opens the passphrase prompt for a root-key rotation. Nothing is sent yet. | **pass** — (Settings → Advanced Rotate… same prompt; tested through Operations); Rotate… opens the passphrase prompt (refused for presence, see 292) |
+| select “report range”<br><sub>Settings › Activity › More options</sub> | change → `onArRange` | — | Chooses the report's range: the last 24 hours, one of the offered day counts, or between two dates (UTC), which shows the two date boxes. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
+| select “report node”<br><sub>Settings › Activity › More options</sub> | change → `onArNode` | — | Limits the report to one node; the default covers every node. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
+| button “Make report”<br><sub>Settings › Activity › More options</sub> | click → `arRun` | `audit_report` → `audit.report` | Reads the audit trail for the chosen range and node and shows the summary. The button reads “Reading…” while it works; a failure says the report could not be made. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | field “report from date” (YYYY-MM-DD)<br><sub>when `arDatesShow`</sub> | change → `onArFrom` | — | Holds the start day of a date range. A malformed day is said in words when Make report is pressed. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | field “report to date” (YYYY-MM-DD)<br><sub>when `arDatesShow`</sub> | change → `onArTo` | — | Holds the end day of a date range, checked the same way. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | button “Restore”<br><sub>when `auditRemovedShow` · each row of `auditRemoved`</sub> | click → `r.restore` | `entry_restore` → `entry.restore` | Brings that entry, removed in the last seven days, back as it was; the list reads again. If its name has been taken, Restore as a copy is offered. | **not pressed** — new in ADR-166; not yet pressed in a built app |
 | button “Restore as a copy”<br><sub>when `r.copyShow` · each row of `auditRemoved`</sub> | click → `r.copy` | `entry_restore` (keep both) → `entry.restore` | Restores the removed entry under a free name, next to the entry that took its name. | **not pressed** — new in rc.2 §1 (undo a removal, keep both); not yet pressed in a built app |
 | button “Restore…”<br><sub>Settings › Backup</sub> | click → `openRestore` | — | Opens the Restore from a backup dialog. Nothing is sent until Restore is pressed in it. | **not pressed** — new in ADR-166; not yet pressed in a built app |
+| button “Turn off…” (two-factor login)<br><sub>when `setSecurity` and two-factor is on or not confirmed</sub> | click → `openGateOff` | — | Opens the Turn off two-factor login dialog (`dlg-gate`). Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| button “More options” / “Fewer options” (Security)<br><sub>when `setSecurity`</sub> | click → `toggleSetMore` | — | Shows or hides the rarely used controls of Security. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “More options” / “Fewer options” (Appearance)<br><sub>when `setAppearance`</sub> | click → `toggleSetMore` | — | Shows or hides the rarely used controls of Appearance. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “More options” / “Fewer options” (Backup)<br><sub>when `setBackup`</sub> | click → `toggleSetMore` | — | Shows or hides the rarely used controls of Backup. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “More options” / “Fewer options” (Activity)<br><sub>when `setActivity`</sub> | click → `toggleSetMore` | — | Shows or hides the rarely used controls of Activity. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “on / off” (screen capture, shown outside More options while capture is allowed)<br><sub>when `setSecurity`</sub> | click → `toggleCaptureProtection` | — (shell: `capture_protection_set`) | Same as the row above: turns the protection back on at once. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “Bind…” / “Unbind…” (machine lock, shown outside More options while the lock needs repair)<br><sub>when `setSecurity` · `machineLockShow`</sub> | click → `toggleMachineLock` | — (opens the dialog) | Same as the row above. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
 
 ### Agents — `S21-agents`
 
@@ -642,6 +652,10 @@ Settings → Agents (ADR-143): which coding assistants are on this Mac, and how 
 | button “Deny” (an agent's waiting setting request)<br><sub>when `setAgents`</sub><br><sub>each row of `settingRequests`</sub> | click → `r.deny` | `settings_request_decide` → `settings.request_decide` | Denies the request (ADR-155); nothing changes and the row leaves the list. | seen 2026-11-09 in the test build (§16a), not yet in the signed `.app` |
 | button “Issue token…” (Agent tokens)<br><sub>when `setAgents`</sub> | click → `openAgentToken` | — | Opens the Issue dialog on the selected node (or the first project) with list and read ticked and one day. Nothing is sent. | **not pressed** — new in ADR-164 (2026-11-14); automated: `tests/unit/agent-tokens.test.ts` against the fixture broker; not yet pressed in a built app |
 | button “Revoke” (one per live agent token)<br><sub>when `setAgents`</sub><br><sub>each row of `atRows`</sub> | click → `t.revoke` | `agent_token_revoke` → `agent.token_revoke` | Ends that token: notice “Revoked “…”. The next request with it is refused.” and the list is read again (`agent.token_status`). No Touch ID. A token that had already ended says so. | **not pressed** — new in ADR-164 (2026-11-14); automated: `tests/unit/agent-tokens.test.ts` against the fixture broker; not yet pressed in a built app |
+| button “Connect a project…” (one per assistant that has a project file)<br><sub>each row of `agentRows`</sub> | click → `a.project` | — | Opens the Connect a project dialog (`dlg-agent-project`). Nothing is sent. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “More options” / “Fewer options” (Agents)<br><sub>Settings › Agents</sub> | click → `toggleSetMore` | — | Shows or hides issuing the first token, any other assistant and the vault prompt. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Issue token…” (under More options while no token is live)<br><sub>when `setMoreOpen`</sub> | click → `openAgentToken` | — | Same as the row above. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Revoke” (under More options, ended tokens)<br><sub>when `setMoreOpen`</sub><br><sub>each row of `atRows`</sub> | click → `t.revoke` | `agent_token_revoke` → `agent.token_revoke` | Same as the row above. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
 
 ### Review the change to an assistant's file — `dlg-agent`
 
@@ -653,6 +667,20 @@ The dialog Connect… and Disconnect… open: the diff of the file CredMgr would
 | dialog panel<br><sub>when `dlgAgent`</sub> | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/agents.spec.ts`; built-app re-walk pending (§15) |
 | button “Cancel”<br><sub>when `dlgAgent`</sub> | click → `agentCancel` | — | Closes the review dialog; nothing is written. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/agents.spec.ts`; built-app re-walk pending (§15) |
 | button “Write this change” (reads “Writing…”)<br><sub>when `dlgAgent` · `agentDlgCanWrite`</sub> | click → `agentConfirm` | (shell: `agent_apply`) | The shell writes the file only if it is still what the diff showed (the plan's token is sent back), keeps a copy of the original beside it, and never edits Claude Code's own state file. Notice says to restart the assistant. | **not pressed** — new since the 2026-10-18 pass; automated: `tests/e2e/agents.spec.ts`; built-app re-walk pending (§15) |
+
+### Connect a project — `dlg-agent-project`
+
+The dialog Connect a project… opens: a token for one project and the assistant's own project file, drawn before anything is written.
+
+| Control | Event | Bridge command → broker op | Expected result | Result |
+|---|---|---|---|---|
+| dialog panel | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| select “project” | change → `onProjNode` | — | Chooses the project the assistant will see. Nothing is sent. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| field “project folder” | change → `onProjFolder` | — | Holds the folder whose assistant file will be written. Nothing is sent. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Cancel” | click → `closeProject` | — | Closes the dialog; nothing is written. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Show the change” | click → `planProject` | (shell: `agent_project_plan`) | Draws the change to the project file; writes nothing. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Connect” | click → `confirmProject` | (shell: `agent_project_connect`) | Issues the token, keeps it in its own file and writes the assistant's project file. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Done” | click → `closeProject` | — | Closes the dialog after connecting. Nothing is sent. | **not pressed** — automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
 
 ### Issue an agent token — `dlg-agent-token`
 
@@ -671,7 +699,7 @@ The dialog “Issue token…” opens (ADR-164): a token for one node, shown onc
 
 ### Operations panel — `S14-ops`
 
-Pro: Verify, Doctor, Back up, Rotate root key, Audit report, Tidy up.
+Verify, Doctor, Back up, Rotate root key, Audit report, Tidy up.
 
 | Control | Event | Bridge command → broker op | Expected result | Result |
 |---|---|---|---|---|
@@ -725,7 +753,7 @@ The templates draw these as one repeated button; the items come from the logic. 
 | Lock vault (⌘L) | As the lock button: `vault_lock` → `vault.lock`; Lock screen; revealed values wiped. | **pass** — ⌘L and the menu item lock; Lock screen; revealed values wiped; clipboard cleared |
 | Orphaned | Selects the Orphaned panel: reads the orphan node's name list (`entry_list` → `entry.list`); a login that may not list it shows "unreadable", not "empty". | **fail** — F-10 (P2): the panel opened but said “Nothing is orphaned” after a node with an entry was sealed. Orphaned opens its panel, but it shows "Nothing is orphaned" after a seal (F-11) |
 | Pending writes · N | Opens "Held for review" after `vault_pending_list` → `vault.pending_list`. | **pass** — Pending writes opens the tray |
-| Operations (⌘⇧O, Pro only) | Opens the Operations panel; absent in Lite. | **pass** — Lite: Operations absent from the vault menu and ⌘⇧O does nothing; Pro: present |
+| Operations (⌘⇧O) | Opens the Operations panel. | **pass** — Lite: Operations absent from the vault menu and ⌘⇧O does nothing; Pro: present |
 | Games — CredPong | Opens the game overlay; nothing is sent. | **pass** — Games — CredPong opens the overlay |
 | Help | Opens Help; nothing is sent. | **pass** — Help opens |
 | About CredMgr | Opens About; nothing is sent. | **pass** — About opens |
@@ -753,12 +781,11 @@ The templates draw these as one repeated button; the items come from the logic. 
 
 ### 3.4 Settings sections
 
-Lite shows Security · Appearance · Backup · Mode · Grants · Games. Pro adds Nodes · Maintenance · Audit ·
-Advanced and the Operations entry (⌘⇧O). Each section's controls are rows in §2 (Settings), under the `when`
-condition named `setSecurity`, `setAppearance`, `setBackup`, `setMode`, `setGames`, `setNodes`, `setGrants`,
-`setMaint`, `setAudit`, `setAdvanced`.
+Security · Agents · Projects · Appearance · Backup · Activity (ADR-191). There is no Lite or Pro mode. Each section's controls are rows
+in §2 (`S12-settings`, `S21-agents`), under the `when` condition named `setSecurity`, `setProjects`, `setAppearance`, `setBackup`,
+`setActivity`; `setMoreOpen` marks the ones behind More options.
 
-### 3.5 Operations panel rows (Pro)
+### 3.5 Operations panel rows
 
 | Row | Expected result | Result |
 |---|---|---|
@@ -791,7 +818,7 @@ The graph is a canvas, not template buttons; the tree view (T) is its accessible
 | Click an entry dot | Selects the dot's own node and opens that entry's detail. | **n/a** — entry dot not clicked: dots orbit continuously even under Motion=reduced, so a click by coordinate misses (F-7) |
 | Double-click a node | Zooms to the node. | **pass** — double-click zooms to the node |
 | Drag a node | Moves it (positions are remembered locally; nothing is sent). | **pass** — drag moves a node; position kept |
-| Drag a node onto another | Opens the grant dialog from the dragged node to the target (in Lite it explains that creating grants is Pro); creating it is refused for presence. | **pass** — dragging Quark-7 onto beta opens the grant dialog (from Quark-7, to beta); creating is refused for presence |
+| Drag a node onto another | Opens the grant dialog from the dragged node to the target  creating it is refused for presence. | **pass** — dragging Quark-7 onto beta opens the grant dialog (from Quark-7, to beta); creating is refused for presence |
 | Drag the background / wheel | Pans / zooms (0.3×–6×). | **pass** — background drag pans; wheel zooms |
 | Right-click a node | Opens the node context menu (§3.2). | **pass** — right-click a node opens the node context menu (Global: Open, New entry, New project, Grant access…, Lock now) |
 | Hover a node / an entry dot | After a short delay a card shows exactly two numbers (entries, TOTP) or the entry's type; nothing is read from the broker. | **pass** — hover a node shows a card with two numbers (entries, 2FA) |
@@ -807,7 +834,7 @@ The graph is a canvas, not template buttons; the tree view (T) is its accessible
 | `E` | Toggles entries: all nodes / selected only. | **pass** — E toggles entries all/selected |
 | `N` | Opens Add entry for the selected node. | **pass** — N opens Add entry for the selected node; N opens Add entry |
 | `⌘L` | Locks from anywhere, even in a field or a dialog. | **pass** — ⌘L locks |
-| `⌘⇧O` | Opens the Operations panel (Pro). | **pass** — ⌘⇧O opens the Operations panel (Pro); nothing in Lite |
+| `⌘⇧O` | Opens the Operations panel. | **pass** — ⌘⇧O opens the Operations panel (Pro); nothing in Lite |
 | `Esc` | Closes the search dropdown, menus, the open dialog or overlay, the sheets; in CredPong it pauses, then exits. In an open field menu it closes that menu only and puts focus back on its ⋮ button. | **pass** — Esc in an open field menu closes it and returns focus to the ⋮ button |
 | `Tab` / `Shift+Tab` in a dialog | Cycles inside the dialog only. | **pass** — Tab cycles inside the dialog only (5 presses stayed on its buttons) |
 | `↑` / `↓` in an open field menu | Walks the enabled items. | **pass** — Up/Down walk the menu items |

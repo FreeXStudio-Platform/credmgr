@@ -110,7 +110,7 @@ credmgr settings list --node acme
 | `app.contrastMode` | vault | standard \| high \| null | `null` | cosmetic | Standard or high contrast; null follows the operating system. | Settings › Appearance; stored `global.policy.appPrefs.contrastMode` |
 | `app.motion` | vault | system \| reduced | `"system"` | cosmetic | Follow the system's reduced-motion setting, or always reduce motion. | Settings › Appearance; stored `global.policy.appPrefs.motion` |
 | `app.hwAccel` | vault | true \| false | `true` | cosmetic | Draws the graph with the GPU. | Settings › Appearance; stored `global.policy.appPrefs.hwAccel` |
-| `app.mode` | vault | lite \| pro | `"pro"` | cosmetic | Lite shows the essentials; Pro shows every control. | Settings › Mode; stored `global.policy.appPrefs.mode` |
+| `app.mode` | vault | lite \| pro | `"pro"` | cosmetic | No effect since 2.10.0: the app has one layout. Kept so a script that sets it does not fail. | Not shown in the app; stored `global.policy.appPrefs.mode` |
 | `app.backupRetain` | vault | 14 \| 30 | `14` | cosmetic | How many encrypted backups `maintenance.backup` keeps before the oldest is removed. | Settings › Backup; stored `global.policy.appPrefs.backupRetain` |
 | `app.entriesMode` | vault | all \| selected | `"all"` | cosmetic | List every reachable entry, or only the selected project's. | Main view; stored `global.policy.appPrefs.entriesMode` |
 | `app.view` | vault | graph \| tree | `"graph"` | cosmetic | Graph or tree. | Main view › graph / tree; stored `global.policy.appPrefs.view` |

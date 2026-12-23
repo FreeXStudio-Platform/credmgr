@@ -98,17 +98,17 @@ which is the one thing a security tool must never do to its own users. Versionin
 
 A minimal stamp, since 2026-09-24 — less than §1.3 designs, and more than nothing:
 
-- `v2/Cargo.toml` sets `version = "2.9.1"` (and `license-file = "LICENSE"`, source-available, ADR-096) at the workspace
+- `v2/Cargo.toml` sets `version = "2.10.0"` (and `license-file = "LICENSE"`, source-available, ADR-096) at the workspace
   level, and every crate inherits it with `version.workspace = true`. Until 2026-09-24 it was
   `0.0.0`.
 - `credmgr --version` (also `-V`, `version`) and `credmgrd --version` (also `-V`) each print their
-  own line — `credmgr 2.9.1 (commit <12 hex>[, dirty], <arch>-<os>)`, or `(development
+  own line — `credmgr 2.10.0 (commit <12 hex>[, dirty], <arch>-<os>)`, or `(development
   build, no commit stamp, …)` when built outside the release script. The commit and dirty flag are
   compile-time constants read with `option_env!` from `CREDMGR_BUILD_COMMIT`/`CREDMGR_BUILD_DIRTY`,
   which `v2/scripts/release.sh` sets; nothing shells out to git at run time
   (`crates/cli/src/main.rs::version_line`, `crates/brokerd/src/main.rs::version_line`).
 - The MCP server's `serverInfo.version` is `env!("CARGO_PKG_VERSION")` in
-  `crates/mcp/src/server.rs`, so it reports `2.9.1`.
+  `crates/mcp/src/server.rs`, so it reports `2.10.0`.
 - **Not built:** the `BuildStamp` struct below (no `built_at`, no `vault_fmt`), and the stamp in
   `vault.status`. There is still no build script in the workspace — the only `build.rs` in the
   tree is the stock `tauri-build` shim inside `apps/desktop/src-tauri`, which `Cargo.toml`
@@ -133,7 +133,7 @@ Each build **will** embed a stamp fixed at compile time. The shape:
 
 ```rust
 pub struct BuildStamp {
-    pub version:    &'static str,   // "2.9.1"                    from Cargo.toml
+    pub version:    &'static str,   // "2.10.0"                    from Cargo.toml
     pub commit:     &'static str,   // full 40-char SHA
     pub built_at:   &'static str,   // RFC 3339, from SOURCE_DATE_EPOCH
     pub target:     &'static str,   // e.g. "aarch64-apple-darwin"
@@ -598,7 +598,7 @@ avoids a collision.
 certificate (`ADR-074`) that shares this document's missing primitive. `O-3` in `14_DECISIONS.md` and `K-4` in `PHASE8_AUDIT_REPORT.md` for
 the outstanding certificates.
 
-**Code.** `v2/Cargo.toml` (workspace `version = "2.9.1"`, `license-file = "LICENSE"`, release
+**Code.** `v2/Cargo.toml` (workspace `version = "2.10.0"`, `license-file = "LICENSE"`, release
 profile, workspace exclusion); `v2/scripts/release.sh`, `release-lib.sh`, `release-app.sh`, `release-selftest.sh`, `fresh-install-check.sh`, `v2/packaging/homebrew/` and `v2/RELEASE.md` (§8's unsigned path);
 `v2/packaging/com.credmgr.brokerd.plist` (the launchd unit it ships);
 `rust-toolchain.toml` (channel `1.94.1`); `crates/core/Cargo.toml` and `crates/keystore/Cargo.toml`

@@ -905,6 +905,8 @@ pub fn handle_request_at(
         || request.op == "entry.move"
         || request.op == "keystore.bind"
         || request.op == "keystore.unbind"
+        // ADR-191: no request may see, or write through, a second factor that is half removed.
+        || request.op == "vault.gate_remove"
         // ADR-169: a doctor plan is a run of `entry.move`s; it runs alone for the whole plan.
         || request.op == "vault.doctor_apply")
         && locked_out.is_none()

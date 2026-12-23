@@ -683,21 +683,72 @@ enum TomlScan {
     },
 }
 
-/// `[ mcp_servers . "credmgr" ]` -> `mcp_servers.credmgr`; `None` for a non-header line.
-fn toml_header(line: &str) -> Option<String> {
+/// The (dotted) key at the start of `s`, and what follows it. A part is bare, `"basic"` or `'literal'` (TOML 1.0), with
+/// optional blanks around the dots. `None` when `s` does not start with a key.
+fn toml_key(s: &str) -> Option<(Vec<String>, &str)> {
+    let mut parts = Vec::new();
+    let mut rest = s.trim_start();
+    loop {
+        let (part, after) = match rest.chars().next()? {
+            '\'' => {
+                let body = &rest[1..];
+                let end = body.find('\'')?;
+                (body[..end].to_string(), &body[end + 1..])
+            }
+            '"' => {
+                let mut escaped = false;
+                let end = rest[1..].find(|c: char| {
+                    let close = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    close
+                })? + 1;
+                // JSON's string escapes are TOML's, less `\U` and `\e`: a key spelled with those stays as written.
+                let quoted = &rest[..=end];
+                let text = serde_json::from_str::<String>(quoted)
+                    .unwrap_or_else(|_| quoted[1..end].to_string());
+                (text, &rest[end + 1..])
+            }
+            _ => {
+                let end = rest
+                    .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+                    .unwrap_or(rest.len());
+                if end == 0 {
+                    return None;
+                }
+                (rest[..end].to_string(), &rest[end..])
+            }
+        };
+        parts.push(part);
+        let after = after.trim_start();
+        match after.strip_prefix('.') {
+            Some(next) => rest = next.trim_start(),
+            None => return Some((parts, after)),
+        }
+    }
+}
+
+/// `[ mcp_servers . "credmgr" ]` -> its key parts; `None` for a line that is not a table header. A bracketed line whose
+/// key cannot be read is still a header (it ends the table before it), with no parts.
+fn toml_header(line: &str) -> Option<Vec<String>> {
     let t = line.trim();
-    if !t.starts_with('[') || t.starts_with("[[") && !t.ends_with("]]") {
+    if !t.starts_with('[') {
         return None;
     }
-    let inner = t.trim_start_matches('[');
-    let inner = &inner[..inner.find(']')?];
-    Some(
-        inner
-            .split('.')
-            .map(|p| p.trim().trim_matches('"').trim_matches('\''))
-            .collect::<Vec<_>>()
-            .join("."),
-    )
+    let inner = t.strip_prefix("[[").unwrap_or(&t[1..]);
+    match toml_key(inner) {
+        Some((parts, rest)) if rest.starts_with(']') => {
+            // `["a"],` inside a multi-line array is not a header: only a comment may follow one.
+            let after = rest.trim_start_matches(']').trim_start();
+            (after.is_empty() || after.starts_with('#')).then_some(parts)
+        }
+        _ if t.ends_with(',') => None,
+        _ => t.contains(']').then(Vec::new),
+    }
+}
+
+/// Whether `parts` starts with `mcp_servers.credmgr`.
+fn is_our_key(parts: &[String]) -> bool {
+    parts.len() >= 2 && parts[0] == "mcp_servers" && parts[1] == "credmgr"
 }
 
 fn toml_scan(text: &str, binary: &str) -> Result<TomlScan, PlanError> {
@@ -707,8 +758,8 @@ fn toml_scan(text: &str, binary: &str) -> Result<TomlScan, PlanError> {
     for (i, raw) in lines.iter().enumerate() {
         let t = raw.trim();
         if let Some(h) = toml_header(raw) {
-            in_servers_table = h == "mcp_servers";
-            if h == "mcp_servers.credmgr" {
+            in_servers_table = h == ["mcp_servers"];
+            if is_our_key(&h) && h.len() == 2 {
                 if found.is_some() {
                     return Err(PlanError::DifferentEntryPresent);
                 }
@@ -718,23 +769,23 @@ fn toml_scan(text: &str, binary: &str) -> Result<TomlScan, PlanError> {
                     f.1 = i;
                 }
             }
-            if h.starts_with("mcp_servers.credmgr.") {
+            if is_our_key(&h) && h.len() > 2 {
                 return Err(PlanError::DifferentEntryPresent);
             }
             continue;
         }
-        if let Some(rest) = t.strip_prefix("mcp_servers") {
-            let rest = rest.trim_start();
-            if rest.starts_with('=') {
-                return Err(PlanError::TomlLayout(
-                    "mcp_servers is written as an inline table".into(),
-                ));
-            }
-            if rest.starts_with(".credmgr") || rest.starts_with(".\"credmgr\"") {
-                return Err(PlanError::DifferentEntryPresent);
-            }
+        let Some((key, rest)) = toml_key(t) else {
+            continue;
+        };
+        if !rest.starts_with('=') {
+            continue;
         }
-        if in_servers_table && (t.starts_with("credmgr") || t.starts_with("\"credmgr\"")) {
+        if key == ["mcp_servers"] {
+            return Err(PlanError::TomlLayout(
+                "mcp_servers is written as an inline table".into(),
+            ));
+        }
+        if is_our_key(&key) || (in_servers_table && key[0] == "credmgr") {
             return Err(PlanError::DifferentEntryPresent);
         }
     }
@@ -801,7 +852,7 @@ fn toml_plan_disconnect(existing: &str) -> Result<Plan, PlanError> {
     // read back from the table so a connect from another install location is still removable.
     let binary = existing
         .lines()
-        .skip_while(|l| toml_header(l).as_deref() != Some("mcp_servers.credmgr"))
+        .skip_while(|l| !toml_header(l).is_some_and(|h| h.len() == 2 && is_our_key(&h)))
         .skip(1)
         .take_while(|l| toml_header(l).is_none())
         .find_map(|l| {
@@ -1313,6 +1364,60 @@ pub fn plan_skill_file(existing: Option<&str>) -> Plan {
     Plan {
         unchanged: existing == Some(new_text.as_str()),
         new_text,
+    }
+}
+
+#[cfg(test)]
+mod toml_key_tests {
+    use super::*;
+
+    const BIN: &str = "/usr/local/bin/credmgr";
+
+    /// Codex review of the 2.9.1 source: an entry under a key CredMgr did not recognise was read as absent, and a second
+    /// `credmgr` table was appended, which no TOML parser loads. Every spelling of the key is an entry that is there.
+    #[test]
+    fn every_spelling_of_an_existing_entry_is_seen() {
+        for text in [
+            "[mcp_servers]\n'credmgr' = { command = \"/other\" }\n",
+            "[mcp_servers]\n\"credmgr\" = { command = \"/other\" }\n",
+            "[mcp_servers]\ncredmgr = { command = \"/other\" }\n",
+            "[mcp_servers]\n\"cred\\u006dgr\" = { command = \"/other\" }\n",
+            "[mcp_servers]\n'credmgr'.command = \"/other\"\n",
+            "mcp_servers.'credmgr' = { command = \"/other\" }\n",
+            "'mcp_servers' . 'credmgr'.command = \"/other\"\n",
+            "['mcp_servers'.'credmgr']\ncommand = \"/other\"\n",
+            "[mcp_servers.'credmgr'] # mine\ncommand = \"/other\"\n",
+            "[mcp_servers.'credmgr'.env]\nA = \"1\"\n",
+        ] {
+            assert_eq!(
+                toml_plan_connect(Some(text), BIN).map(|p| p.new_text),
+                Err(PlanError::DifferentEntryPresent),
+                "{text}"
+            );
+        }
+        for inline in ["'mcp_servers' = {}\n", "mcp_servers = {}\n"] {
+            assert!(matches!(
+                toml_plan_connect(Some(inline), BIN),
+                Err(PlanError::TomlLayout(_))
+            ));
+        }
+    }
+
+    /// A key that only looks like ours does not block connecting.
+    #[test]
+    fn other_servers_are_left_alone() {
+        for text in [
+            "[mcp_servers]\ncredmgr2 = { command = \"/x\" }\n",
+            "[mcp_servers.\"credmgr.old\"]\ncommand = \"/x\"\n",
+            "[other]\ncredmgr = 1\nlist = [\n  [\"a\"],\n]\n",
+        ] {
+            let plan = toml_plan_connect(Some(text), BIN).expect(text);
+            assert!(plan.new_text.starts_with(text));
+            assert_eq!(
+                toml_plan_disconnect(&plan.new_text).map(|p| p.new_text.trim_end().to_string()),
+                Ok(text.trim_end().to_string())
+            );
+        }
     }
 }
 

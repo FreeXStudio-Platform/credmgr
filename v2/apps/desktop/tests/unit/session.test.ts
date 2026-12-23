@@ -223,9 +223,9 @@ describe("first-run and recovery actions", () => {
     expect(session.slugOf("  --My  App!! v2 ")).toBe("my-app-v2");
     expect(session.slugOf("日本語")).toBe("project");
     expect(session.slugOf("")).toBe("project");
-    expect(session.slugOf("Global")).toBe("global-project");
-    expect(session.slugOf("orphan")).toBe("orphan-project");
-    expect(session.slugOf("x".repeat(80)).length).toBe(40);
+    expect(session.slugOf("Global")).toBe("global-2");
+    expect(session.slugOf("orphan")).toBe("orphan-2");
+    expect(session.slugOf("x".repeat(80)).length).toBe(16); // the broker refuses a longer one
   });
 
   it("createFirstProjects skips blanks, suffixes a taken id, and on a failure says exactly what was made and stops", async () => {

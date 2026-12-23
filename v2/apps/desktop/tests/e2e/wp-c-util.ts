@@ -75,7 +75,7 @@ export async function openSettingsNodes(app: App): Promise<Locator> {
   await app.page.getByRole("button", { name: "settings", exact: true }).click();
   const settings = app.screen("S12 Settings");
   await expect(settings).toBeVisible();
-  await settings.getByRole("button", { name: "Nodes", exact: true }).click();
+  await settings.getByRole("button", { name: "Projects", exact: true }).click();
   return settings;
 }
 

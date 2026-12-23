@@ -335,6 +335,7 @@ fn realistic(op: &str) -> Value {
             json!({ "node": "acme", "recoveryCodes": ["aaaa-bbbb", "cccc-dddd"] })
         }
         "node.gate_verify" => json!({ "node": "acme", "elevated": true, "expiresIn": 300 }),
+        "vault.gate_remove" => json!({ "removed": true }),
         "node.gate_remove" => json!({ "node": "acme", "removed": true }),
         // ADR-164 (`ops/agent_tokens.rs`): issue and rotate carry the bearer once, which the
         // shell must take off the answer before the webview sees it.
@@ -2180,6 +2181,10 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     sweep!(
         "node_gate_verify",
         commands::node_gate_verify_at(&s, socket.clone(), "n".into(), "c".into())
+    );
+    sweep!(
+        "vault_gate_remove",
+        commands::vault_gate_remove_at(&s, socket.clone())
     );
     sweep!(
         "node_gate_remove",

@@ -222,7 +222,7 @@ test.describe("seal and restore", () => {
     });
     const before = await reads();
     await dlg.getByRole("button", { name: "Seal node" }).click();
-    await expect(notice(app)).toContainText("Node “beacon” sealed. Restore it from Settings → Nodes within 7 days.");
+    await expect(notice(app)).toContainText("Node “beacon” sealed. Restore it from Settings → Projects within 7 days.");
 
     expect(await broker.calls("node_seal")).toEqual([{ cmd: "node_seal", args: { node: "beacon" } }]);
     const after = await reads();
@@ -236,7 +236,7 @@ test.describe("seal and restore", () => {
     expect((await broker.state()).entries.orphaned.map((e) => e.name)).toContain("registry-token");
   });
 
-  test("a sealed node is restored from Settings → Nodes with node_restore, and its entries come back", async ({ app }) => {
+  test("a sealed node is restored from Settings → Projects with node_restore, and its entries come back", async ({ app }) => {
     const { page } = app;
     const broker = (await app.open({ broker: { locked: false } }))!;
     await expect(app.screen("S1 Main")).toBeVisible();

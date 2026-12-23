@@ -182,7 +182,7 @@ test.describe("#27 cosmetic findings", () => {
     const settings = app.screen("S12 Settings");
     const grant = page.locator('[data-screen-label="S11 Grant"]').first();
     await page.getByRole("button", { name: "settings", exact: true }).click();
-    await settings.getByRole("button", { name: "Grants", exact: true }).click();
+    await settings.getByRole("button", { name: "Projects", exact: true }).click();
     await settings.getByRole("button", { name: "+ New grant" }).click();
     await expect(grant).toBeVisible();
     await grant.getByLabel("reason for the grant").fill("a reason I typed first");
@@ -194,19 +194,9 @@ test.describe("#27 cosmetic findings", () => {
     await page.keyboard.press("Escape");
     expect(await page.evaluate(() => (window as any).__cm.state.dialog)).toBe(null); // Escape closes Settings with it
     await page.getByRole("button", { name: "settings", exact: true }).click();
-    await settings.getByRole("button", { name: "Grants", exact: true }).click();
+    await settings.getByRole("button", { name: "Projects", exact: true }).click();
     await settings.getByRole("button", { name: "+ New grant" }).click();
     await expect(grant.getByLabel("reason for the grant")).toHaveValue("");
-  });
-
-  test("F-13: Settings → Advanced names the real socket", async ({ app }) => {
-    const { page } = app;
-    await opened(app);
-    await page.getByRole("button", { name: "settings", exact: true }).click();
-    const settings = app.screen("S12 Settings");
-    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
-    await expect(settings).toContainText("run/broker.sock");
-    await expect(settings).not.toContainText("credmgrd.sock");
   });
 
   test("F-14: the concealed-clipboard pill stays one line at a narrow width", async ({ app }) => {
@@ -216,6 +206,7 @@ test.describe("#27 cosmetic findings", () => {
     await page.getByRole("button", { name: "settings", exact: true }).click();
     const settings = app.screen("S12 Settings");
     await settings.getByRole("button", { name: "Security", exact: true }).click();
+    await settings.locator("[data-set-more]").click();
     const pill = settings.getByText("Concealed clipboard", { exact: true }).locator("xpath=ancestor::div[2]").locator(".k-chip");
     await expect(pill).toBeVisible();
     const box = (await pill.boundingBox())!;

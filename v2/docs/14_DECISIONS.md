@@ -6649,3 +6649,40 @@ they merged together as one bundle (PR 103), and one merge is one batch under ru
 **Consequence.** `v2/Cargo.toml`, the crates, the desktop manifests, both lockfiles and the pinned tests read `2.9.0`;
 `31_FORMAT_VERSIONING_AND_UPGRADE.md §8` names the row `2.9.0`; README, SUPPORT, SECURITY and RELEASE name `2.9.0` as
 this tree. Roadmap names ("planned for 2.0.0", "2.1") in older documents are milestones under ADR-189 rule 3.
+
+## ADR-191 · Two-factor login can be turned off; Settings has six sections and no modes; a project id always fits (2026-12-23)
+
+**Status:** Accepted (2026-12-23, the owner's instruction in the live session: "The 2fa login should be able to be turned
+off", and Settings is "very noisy ... too many sections and options. Manage them. Merge them. Make them all automated").
+Supersedes the Lite and Pro modes of `09_UI_UX_SPEC.md §5` (`ADR-015`'s UI half, where it names them).
+
+**Context.** A confirmed vault gate could be replaced, or reset through the last door with the root recovery code, but not
+simply turned off by its owner. Settings had thirteen entries in two modes, and several controls that nobody should have to
+think about.
+
+**Decision.**
+
+1. **A new owner-only broker op, `vault.gate_remove {}`** (111 → 112 ops). It takes `Admin` at the vault's root from the owner's
+   login, a fresh second factor (`two_factor_required` otherwise) and, where a presence key is enrolled, a presence proof. It
+   removes the gate, its recovery codes and any staged replacement, persists the registry and closes the elevation window. It
+   answers `malformed_request` when no gate is enrolled. A project's own gate (ADR-135) is not touched. Agents never reach it: it
+   is on the MCP forbidden list. It runs alone, as `keystore.unbind` does, and the registry write is its commit point: a failure
+   before it leaves the gate in force. The app offers it in Settings › Security, the CLI as `credmgr gate remove`. With the
+   authenticator lost, `vault.gate_recover` stays the way.
+2. **Settings has six sections**: Security, Agents, Projects (projects, sealed projects, grants), Appearance, Backup, Activity
+   (the audit trail and its report). Each shows its everyday controls; the rest wait under one "More options" button. A control
+   that needs the owner's attention (screen capture allowed, a machine lock that needs repair, a live agent token, a request from
+   an agent) is always in plain sight.
+3. **Lite and Pro are gone.** Everyone has every control. `app.mode` stays in the settings registry through 2.x and does
+   nothing (ADR-190 keeps SemVer: a script that sets it must not fail).
+4. **What can look after itself does.** The integrity check runs the first time Backup is opened after an unlock. Hardware
+   acceleration and the greyscale proof are shown only when something changed them from their defaults.
+5. **A project's id always fits.** An id is at most 16 characters (`NODE_ID_MAX_LEN`); the app and the V1 copy tool built longer
+   ones, which the broker refused. Both now shorten the id, never the name, and number it when two names shorten to the same id.
+   The V1 copy never puts two V1 projects into one.
+
+**Rejected.** Turning two-factor off with the owner's login alone: anything holding that login could remove the factor that
+guards it. Asking for the passphrase instead of a code: the passphrase is the factor the gate exists to back up. Removing
+safety controls to shorten Settings: they moved, none was removed.
+
+**Consequence.** `2.10.0`. No format change: an absent gate is what every 2.x build already reads as "no gate".

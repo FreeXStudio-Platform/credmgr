@@ -41,7 +41,9 @@ test("settings survive a reload through credmgr_prefs, and only the changed ones
   await page.getByRole("button", { name: "on", exact: true }).first().click(); // colour: on
   await page.getByLabel("contrast").selectOption("high");
   await page.getByLabel("motion").selectOption("reduced");
-  await page.getByRole("button", { name: "greyscale off" }).click();
+  await expect(page.getByRole("button", { name: "greyscale off" })).toHaveCount(0); // automatic: offered only once something turned it on
+  await page.evaluate(() => (window as any).__cm.setState({ greyscale: true }));
+  await expect(page.getByRole("button", { name: "greyscale on" })).toBeVisible();
   await openSettings(app, "Security");
   await page.getByLabel("auto-lock after").selectOption("5");
   await page.getByLabel("reveal window").selectOption("10");
@@ -85,20 +87,18 @@ test("the storage holds only documented keys and no node or entry name, hashed o
   for (const v of Object.values(await storedJson(app))) expect(["string", "number", "boolean"]).toContain(typeof v);
 });
 
-test("Lite mode is remembered, and keeps revoking a grant reachable", async ({ app }) => {
+test("Settings has six sections, and the less-used controls wait under More options", async ({ app }) => {
   const { page } = app;
   await open(app);
-  await openSettings(app, "Mode");
-  await page.getByRole("button", { name: "Lite", exact: true }).click();
-  expect((await storedJson(app)).mode).toBe("lite");
-  await reload(app);
   await page.getByRole("button", { name: "settings", exact: true }).click();
   const nav = page.locator(".cm-settings > div:first-child > button");
-  const names = (await nav.allTextContents()).map((t) => t.trim());
-  expect(names).toContain("Grants");
-  expect(names).not.toContain("Nodes");
-  expect(names).not.toContain("Audit");
-  expect(names).not.toContain("Advanced");
+  expect((await nav.allTextContents()).map((t) => t.trim())).toEqual(["Security", "Agents", "Projects", "Appearance", "Backup", "Activity"]);
+  await expect(page.getByLabel("auto-lock after")).toBeVisible();
+  await expect(page.getByLabel("reveal window")).toHaveCount(0);
+  await page.getByRole("button", { name: "More options" }).click();
+  await expect(page.getByLabel("reveal window")).toBeVisible();
+  await page.getByRole("button", { name: "Fewer options" }).click();
+  await expect(page.getByLabel("reveal window")).toHaveCount(0);
 });
 
 test("a damaged or hostile stored value cannot break the app or smuggle anything in", async ({ app }) => {
