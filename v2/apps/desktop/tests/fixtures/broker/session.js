@@ -403,7 +403,7 @@
 
   // The shell's own commands.
   H["plugin:app|version"] = function () {
-    return "2.11.0";
+    return "2.12.0";
   };
 
   // Events: @tauri-apps/api/event's listen() registers a callback with the shell and gets an event id back.  B.emit(event, payload)

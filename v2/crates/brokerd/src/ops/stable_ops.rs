@@ -3,7 +3,7 @@
 //! in here, so the authorisation helpers they share with every other op (`resolve_capability`,
 //! `require_presence`, …) stay private to `ops`; this is a child module of it and sees them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
@@ -422,6 +422,8 @@ pub(super) fn node_export(
             .unwrap_or_default();
         (label, rows)
     };
+    // ADR-193: what the owner wrote about each entry, the note included: the file is encrypted and is the owner's own.
+    let memory = super::node_memory::read_memory(state, target_node);
     let mut omitted_seeds = 0usize;
     let mut out_entries = Vec::with_capacity(rows.len());
     for entry in &rows {
@@ -440,11 +442,13 @@ pub(super) fn node_export(
             }
             field_rows.push(row);
         }
-        out_entries.push(json!({
+        let mut row = json!({
             "id": entry.id, "name": entry.name, "type": entry.entry_type,
             "sensitivity": entry.sensitivity, "modified": entry.modified,
             "fields": field_rows,
-        }));
+        });
+        super::node_memory::add_about(&mut row, &memory, &entry.id, true);
+        out_entries.push(row);
     }
     let mut document = json!({
         "format": "credmgr-export", "version": 1, "exportedAt": now,
@@ -516,12 +520,145 @@ fn top_rows(map: BTreeMap<String, Tally>, key: &str) -> Vec<Value> {
         .collect()
 }
 
+/// ADR-194 point 6 — how often each entry was opened, counted from the local audit log and stored nowhere. A use is an
+/// allowed `entry.reveal` or `totp.code` that names the entry; an id stays with an entry when it moves, so it is the key.
+pub(super) struct Usage {
+    /// The first moment this count covers: `from`, or the log's oldest record when that is later. `None`: no record.
+    pub(super) since: Option<i64>,
+    /// The log is whole from `since` to the end of the period: what is not counted here did not happen.
+    pub(super) intact: bool,
+    /// Entry id → (uses, last used).
+    pub(super) uses: HashMap<String, (u64, i64)>,
+}
+
+impl Usage {
+    pub(super) fn read(
+        state: &BrokerState,
+        from: i64,
+        to: i64,
+        now: i64,
+    ) -> Result<Usage, OpError> {
+        let read = |from| {
+            credmgr_store::audit::range(&state.paths, from, to)
+                .map_err(|e| OpError::Internal(format!("reading the audit log: {e}")))
+        };
+        let records = read(from)?;
+        // Whether the log reaches back to `from` shows only in what came before it.
+        let reaches_back =
+            records.first().is_some_and(|r| r.timestamp <= from) || log_starts_before(state, from)?;
+        let since = if reaches_back {
+            Some(from)
+        } else {
+            records.iter().map(|r| r.timestamp).min()
+        };
+        let mut usage = Usage {
+            since,
+            // The log has no months after this one, whatever the period asks for.
+            intact: log_is_whole(state, since.unwrap_or(from), (to - 1).min(now)),
+            uses: HashMap::new(),
+        };
+        for r in records {
+            if !matches!(r.action.as_str(), "entry.reveal" | "totp.code")
+                || r.decision.as_deref() != Some("allow")
+            {
+                continue;
+            }
+            if let Some(entry) = r.entry_id {
+                let seen = usage.uses.entry(entry).or_insert((0, r.timestamp));
+                seen.0 += 1;
+                seen.1 = seen.1.max(r.timestamp);
+            }
+        }
+        Ok(usage)
+    }
+
+    /// The report's `usage`: the entries still in the vault, most used first, on the node that holds each now.
+    fn json(&self, state: &BrokerState, from: i64, only_node: Option<&str>) -> Value {
+        let mut rows: Vec<(u64, i64, String, String)> = {
+            let manifests = state.manifests.read().expect("manifests poisoned");
+            manifests
+                .iter()
+                .filter(|(node, _)| {
+                    node.as_str() != ORPHAN_ID && only_node.is_none_or(|n| n == node.as_str())
+                })
+                .flat_map(|(node, m)| {
+                    m.entries.iter().filter_map(|e| {
+                        self.uses
+                            .get(&e.id)
+                            .map(|(n, last)| (*n, *last, node.clone(), e.id.clone()))
+                    })
+                })
+                .collect()
+        };
+        rows.sort_by(|a, b| {
+            (b.0, b.1)
+                .cmp(&(a.0, a.1))
+                .then_with(|| (&a.2, &a.3).cmp(&(&b.2, &b.3)))
+        });
+        let entries: Vec<Value> = rows
+            .into_iter()
+            .map(|(uses, last, node, entry)| {
+                json!({ "node": node, "entry": entry, "uses": uses, "lastUsedAt": last })
+            })
+            .collect();
+        json!({
+            "since": self.since,
+            "truncated": !self.intact || self.since != Some(from),
+            "entries": entries,
+        })
+    }
+}
+
+/// Whether the log holds a record from before `at`.
+fn log_starts_before(state: &BrokerState, at: i64) -> Result<bool, OpError> {
+    let failed = |e| OpError::Internal(format!("reading the audit log: {e}"));
+    let boundary = credmgr_store::audit::year_month_for(at);
+    let months = credmgr_store::audit::year_months(&state.paths).map_err(failed)?;
+    if months.iter().any(|m| *m < boundary) {
+        return Ok(true);
+    }
+    Ok(!credmgr_store::audit::range(&state.paths, 0, at)
+        .map_err(failed)?
+        .is_empty())
+}
+
+/// The monthly logs that `from <= t < to` touches, oldest first.
+fn months_between(state: &BrokerState, from: i64, to: i64) -> Result<Vec<String>, OpError> {
+    let first = credmgr_store::audit::year_month_for(from);
+    let last = credmgr_store::audit::year_month_for(to - 1);
+    Ok(credmgr_store::audit::year_months(&state.paths)
+        .map_err(|e| OpError::Internal(format!("listing the audit logs: {e}")))?
+        .into_iter()
+        .filter(|m| *m >= first && *m <= last)
+        .collect())
+}
+
+/// Whether every month from `from` to `to` is in the log and verifies (`walk_window`).
+fn log_is_whole(state: &BrokerState, from: i64, to: i64) -> bool {
+    use credmgr_store::audit::{walk_window, Window};
+    state.reauth_root_key("audit report").is_ok_and(|rk| {
+        walk_window(&state.paths, rk.expose_secret(), from, to, &mut |_| {
+            std::ops::ControlFlow::Continue(())
+        }) == Window::Whole
+    })
+}
+
+/// The hash chain of each of `months`, verified under the root key now.
+fn chain_verifies(state: &BrokerState, months: &[String]) -> bool {
+    state.reauth_root_key("audit report").is_ok_and(|rk| {
+        months
+            .iter()
+            .all(|m| credmgr_store::audit::verify(&state.paths, rk.expose_secret(), m).is_ok())
+    })
+}
+
 pub(super) fn audit_report(
     state: &BrokerState,
     scope: &BrokerScope,
     from: i64,
     to: i64,
     only_node: Option<&str>,
+    with_usage: bool,
     now: i64,
 ) -> Result<Value, OpError> {
     owner_session(state, scope)?;
@@ -608,21 +745,10 @@ pub(super) fn audit_report(
     presence_by_op.sort_by(|a, b| b["count"].as_u64().cmp(&a["count"].as_u64()));
 
     // The hash chain of every month the period touches, verified under the root key now.
-    let first = credmgr_store::audit::year_month_for(from);
-    let last = credmgr_store::audit::year_month_for(to - 1);
-    let months: Vec<String> = credmgr_store::audit::year_months(&state.paths)
-        .map_err(|e| OpError::Internal(format!("listing the audit logs: {e}")))?
-        .into_iter()
-        .filter(|m| *m >= first && *m <= last)
-        .collect();
-    let chain_ok = match state.reauth_root_key("audit report") {
-        Ok(rk) => months
-            .iter()
-            .all(|m| credmgr_store::audit::verify(&state.paths, rk.expose_secret(), m).is_ok()),
-        Err(_) => false,
-    };
+    let months = months_between(state, from, to)?;
+    let chain_ok = chain_verifies(state, &months);
 
-    Ok(json!({
+    let mut body = json!({
         "from": from, "to": to, "node": only_node,
         "records": total,
         "decisions": { "allow": by_decision.0, "deny": by_decision.1, "other": by_decision.2 },
@@ -632,5 +758,9 @@ pub(super) fn audit_report(
         "denials": { "total": by_decision.1, "reasons": reasons, "recent": recent_denials },
         "presence": { "uses": presence_uses, "byOp": presence_by_op, "refused": presence_refused },
         "chain": { "months": months, "verified": chain_ok },
-    }))
+    });
+    if with_usage {
+        body["usage"] = Usage::read(state, from, to, now)?.json(state, from, only_node);
+    }
+    Ok(body)
 }

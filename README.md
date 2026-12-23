@@ -40,7 +40,7 @@ has explicit commands that may contact a server *you* choose; its
 
 | | Version in this tree | What it is |
 |---|---|---|
-| **[V2](v2/)** — start here | `2.11.0` ([`v2/Cargo.toml`](v2/Cargo.toml)) | A Rust rewrite. Each project is a real cryptographic boundary. Ships a command line (`credmgr`), a broker daemon (`credmgrd`) and an MCP server (`credmgr mcp`), and a desktop app wired to the broker. macOS (Apple Silicon) only. The current release is `2.11.0`, a [GitHub pre-release](https://github.com/FreeXStudio-Platform/credmgr/releases) (unsigned); this tree holds the same product code (see `[2.11.0]` in [`v2/CHANGELOG.md`](v2/CHANGELOG.md)), and a vault beta.1 or later has written to cannot be opened by an alpha build. |
+| **[V2](v2/)** — start here | `2.12.0` ([`v2/Cargo.toml`](v2/Cargo.toml)) | A Rust rewrite. Each project is a real cryptographic boundary. Ships a command line (`credmgr`), a broker daemon (`credmgrd`) and an MCP server (`credmgr mcp`), and a desktop app wired to the broker. macOS (Apple Silicon) only. The current release is `2.12.0`, a [GitHub pre-release](https://github.com/FreeXStudio-Platform/credmgr/releases) (unsigned); this tree holds the same product code (see `[2.12.0]` in [`v2/CHANGELOG.md`](v2/CHANGELOG.md)), and a vault beta.1 or later has written to cannot be opened by an alpha build. |
 | **[V1](v1/)** — legacy | `1.9.1` ([`v1/package.json`](v1/package.json)) | The original Node.js vault: CLI, local web dashboard, Node SDK and MCP server. Installed from source. |
 
 V1 and V2 are separate products with separate vaults, and **there is no migration between them**
@@ -218,7 +218,7 @@ in [`v2/docs/PHASE8_AUDIT_REPORT.md §4`](v2/docs/PHASE8_AUDIT_REPORT.md):
 - **Checked by hand on 2026-11-08:** the 5-minute auto-lock idle timer and a real screen lock both locked the vault
   ([`v2/docs/RELEASE_VERIFICATION.md`](v2/docs/RELEASE_VERIFICATION.md) §15); the "Confirm before showing secrets" setting (ADR-150; the addendum to §15) and a VoiceOver pass (#22, closed, two defects fixed; [`v2/docs/ACCESSIBILITY.md`](v2/docs/ACCESSIBILITY.md)) were checked too. Not done by hand: the per-control press of every row and the built-app look of the 2026-11-08 design drop (§16).
 
-**From a release.** The [releases page](https://github.com/FreeXStudio-Platform/credmgr/releases) has `2.11.0` (pre-release, unsigned), the current release, and `2.10.0` and `2.9.1` before it. Older releases were removed. Releases carry a tarball, the desktop app, bills of
+**From a release.** The [releases page](https://github.com/FreeXStudio-Platform/credmgr/releases) has `2.12.0` (pre-release, unsigned), the current release, and `2.11.0` and `2.10.0` before it. Older releases were removed. Releases carry a tarball, the desktop app, bills of
 materials and a `SHA256SUMS` file. The binaries are not code-signed, so the checksum is the only
 provenance — check it against the copy published with the release, not one that came in the same
 download. `SHA256SUMS` has one line per published file, so check just the ones you downloaded:

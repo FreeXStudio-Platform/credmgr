@@ -309,6 +309,12 @@ enum Status {
     New,
     /// The name (or an alias) is already on the node, or waits in the tray.
     Exists,
+    /// `onConflict: "update"` (ADR-194): the entry with this name gets the value.
+    Updated,
+    /// `onConflict: "update"`: the entry with this name already has the value.
+    Unchanged,
+    /// `onConflict: "update"`: the entry with this name has several fields, so which one is meant is not known.
+    SeveralFields,
     /// An earlier pair of this same import has the name.
     Duplicate,
     /// The value is empty: an `.env.example` placeholder, never an entry.
@@ -322,6 +328,9 @@ impl Status {
         match self {
             Status::New => "new",
             Status::Exists => "exists",
+            Status::Updated => "updated",
+            Status::Unchanged => "unchanged",
+            Status::SeveralFields => "several_fields",
             Status::Duplicate => "duplicate",
             Status::Empty => "empty",
             Status::Invalid => "invalid",
@@ -337,8 +346,10 @@ const IMPORT_KEYS: &[&str] = &["name", "value"];
 /// names it resembles; without it the `new` pairs are written, each as its own
 /// entry with its own audit record. `onConflict` is `refuse` (the default: one
 /// conflicting pair and nothing is written) or `skip` (conflicts are reported
-/// and left out). An invalid name is always a refusal. **No answer carries a
-/// value.**
+/// and left out), or `update` (ADR-194, the owner's login only, dry run included:
+/// an existing entry with one field gets the value as `entry.rotate` would give
+/// it, history and undo included). An invalid name is always a refusal. **No
+/// answer carries a value.**
 pub(super) fn entry_import_env(
     state: &BrokerState,
     scope: &BrokerScope,
@@ -358,16 +369,40 @@ pub(super) fn entry_import_env(
         Some(Value::Bool(b)) => *b,
         Some(_) => return Err(OpError::Malformed("params.dryRun must be a boolean".into())),
     };
-    let skip_conflicts = match on_conflict {
-        None | Some(Value::Null) => false,
-        Some(Value::String(s)) if s == "refuse" => false,
-        Some(Value::String(s)) if s == "skip" => true,
+    let (skip_conflicts, update) = match on_conflict {
+        None | Some(Value::Null) => (false, false),
+        Some(Value::String(s)) if s == "refuse" => (false, false),
+        Some(Value::String(s)) if s == "skip" => (true, false),
+        Some(Value::String(s)) if s == "update" => (true, true),
         Some(_) => {
             return Err(OpError::Malformed(
-                "params.onConflict must be \"refuse\" or \"skip\"".into(),
+                "params.onConflict must be \"refuse\", \"skip\" or \"update\"".into(),
             ))
         }
     };
+    // The dry run compares values, so it is the owner's too: "unchanged" would tell anyone else what a value is.
+    if update {
+        super::owner_session(state, scope)?;
+        if !scope.holds(Capability::Update) {
+            return Err(OpError::CapabilityNotHeld {
+                capability: Capability::Update,
+            });
+        }
+        if super::node_is_locked(state, target_node) {
+            return Err(super::locked_refusal(state, target_node));
+        }
+        let decision = resolve_capability(state, scope, target_node, Capability::Update, now);
+        if !decision.is_allow() {
+            return Err(access_denied_error(
+                state,
+                scope,
+                target_node,
+                Capability::Update,
+                rule_name(decision),
+                now,
+            ));
+        }
+    }
 
     if !scope.holds(Capability::Create) {
         return Err(OpError::CapabilityNotHeld {
@@ -423,7 +458,7 @@ pub(super) fn entry_import_env(
     // ADR-110: on a `privateNames` node a name-blind caller is never told a name exists: a collision is answered like a miss and
     // `create_entry` writes it under a free name made from the typed one, as `entry.create_batch` does.
     let hidden = node_hides_names(state, scope, target_node);
-    let statuses: Vec<Status> = {
+    let mut statuses: Vec<Status> = {
         let manifests = state.manifests.read().expect("manifests poisoned");
         let pending = state.list_pending(target_node);
         let existing = manifests.get(target_node);
@@ -452,12 +487,38 @@ pub(super) fn entry_import_env(
             })
             .collect()
     };
+    // `update`: which entry each conflicting pair is for, and whether its value would change.
+    let mut updates: Vec<(usize, String)> = Vec::new();
+    if update {
+        let mut taken: HashSet<String> = HashSet::new();
+        for (i, (name, value)) in pairs.iter().enumerate() {
+            if statuses[i] != Status::Exists {
+                continue;
+            }
+            let Some(entry) = entry_named(state, target_node, name) else {
+                continue; // it waits in the review tray: that is the owner's to decide there
+            };
+            if !taken.insert(entry.id.clone()) {
+                statuses[i] = Status::Duplicate;
+                continue;
+            }
+            statuses[i] = update_status(state, target_node, &entry, value).map_err(at_index(i))?;
+            if statuses[i] == Status::Updated {
+                updates.push((i, entry.id));
+            }
+        }
+    }
     let count = |s: Status| statuses.iter().filter(|x| **x == s).count();
-    let counts = json!({
+    let mut counts = json!({
         "new": count(Status::New), "exists": count(Status::Exists),
         "duplicate": count(Status::Duplicate), "empty": count(Status::Empty),
         "invalid": count(Status::Invalid),
     });
+    if update {
+        for s in [Status::Updated, Status::Unchanged, Status::SeveralFields] {
+            counts[s.as_str()] = json!(count(s));
+        }
+    }
 
     if dry_run {
         let rows: Vec<Value> = pairs
@@ -526,10 +587,7 @@ pub(super) fn entry_import_env(
             sensitivity: fields::Override::Keep,
         }
         .into_doc()
-        .map_err(|e| match e {
-            OpError::Malformed(m) => OpError::Malformed(format!("entries[{i}]: {m}")),
-            other => other,
-        })?;
+        .map_err(at_index(i))?;
         total_bytes = total_bytes.saturating_add(entry_doc::encoded_len(&doc)?);
         if total_bytes > entry_doc::BATCH_MAX_BYTES {
             return Err(OpError::Malformed(format!(
@@ -541,9 +599,37 @@ pub(super) fn entry_import_env(
     }
 
     let mut created = Vec::with_capacity(docs.len());
+    let mut updated = Vec::with_capacity(updates.len());
     let mut generation = Value::Null;
     let mut failed = Value::Null;
-    for (i, doc) in &docs {
+    // The changes come before the new entries: only a change can ask for a confirmation (ADR-150), and asked before
+    // anything is written it is an ordinary refusal the caller answers and repeats.
+    for (i, entry) in &updates {
+        let (name, value) = pairs[*i];
+        match rotate_by_import(state, scope, now, target_node, entry, value) {
+            Ok(g) => {
+                generation = json!(g);
+                // As "entry.rotate" with the new generation, which is what `entry.undo` looks up.
+                let undo = crate::server::record_item_event(
+                    state,
+                    scope,
+                    now,
+                    "entry.rotate",
+                    target_node,
+                    entry,
+                    Some(g),
+                    "import-env",
+                );
+                updated.push(json!({ "name": name, "entry": entry, "undo": undo }));
+            }
+            Err(e) if updated.is_empty() => return Err(e),
+            Err(e) => {
+                failed = json!({ "index": i, "name": name, "error": format!("{e:?}") });
+                break;
+            }
+        }
+    }
+    for (i, doc) in docs.iter().filter(|_| failed.is_null()) {
         let name = pairs[*i].0;
         // ADR-141: an agent on a node whose security level holds creates writes to the review tray, exactly as `entry.create_batch` does.
         let hold = is_agent_caller(scope) && security_level_of(state, target_node).create_is_held();
@@ -582,7 +668,7 @@ pub(super) fn entry_import_env(
     let skipped: Vec<Value> = pairs
         .iter()
         .zip(&statuses)
-        .filter(|(_, s)| **s != Status::New)
+        .filter(|(_, s)| !matches!(s, Status::New | Status::Updated))
         .map(|((name, _), s)| json!({ "name": name, "status": s.as_str() }))
         .collect();
     let mut body = json!({
@@ -595,7 +681,91 @@ pub(super) fn entry_import_env(
         "counts": counts,
         "generation": generation,
     });
+    if update {
+        body["updated"] = Value::Array(updated);
+    }
     let typed: Vec<&str> = pairs.iter().map(|(n, _)| *n).collect();
     name_warnings(&mut body, &typed);
     Ok(body)
+}
+
+/// Name the pair a refusal is about by its index, never by its name or value.
+fn at_index(i: usize) -> impl Fn(OpError) -> OpError {
+    move |e| match e {
+        OpError::Malformed(m) => OpError::Malformed(format!("entries[{i}]: {m}")),
+        other => other,
+    }
+}
+
+/// The entry of `node` that answers to `name`, by its name or an alias.
+fn entry_named(state: &BrokerState, node: &str, name: &str) -> Option<ManifestEntry> {
+    let canon = canonical_name(name);
+    state
+        .manifests
+        .read()
+        .expect("manifests poisoned")
+        .get(node)?
+        .entries
+        .iter()
+        .find(|e| canon_taken(&canon, entry_names(e)))
+        .cloned()
+}
+
+/// What `value` would do to `entry`; the change is built here too, so one that cannot be made refuses the whole import
+/// before anything is written.
+fn update_status(
+    state: &BrokerState,
+    node: &str,
+    entry: &ManifestEntry,
+    value: &str,
+) -> Result<Status, OpError> {
+    let Some(key) = state.hot_node_key(node) else {
+        return Err(super::locked_refusal(state, node));
+    };
+    let loaded = entry_doc::load(state, node, &entry.id, &key, Some(entry))?;
+    let [only] = loaded.doc.fields.as_slice() else {
+        return Ok(Status::SeveralFields);
+    };
+    if only.value == value {
+        return Ok(Status::Unchanged);
+    }
+    let next = import_edit(value)?.apply(&loaded.doc)?;
+    entry_doc::encoded_len(&next)?;
+    Ok(Status::Updated)
+}
+
+fn import_edit(value: &str) -> Result<entry_doc::EntryEdit<'_>, OpError> {
+    entry_doc::EntryEdit::new(
+        Some(value),
+        None,
+        None,
+        None,
+        fields::Override::Keep,
+        fields::Override::Keep,
+    )
+}
+
+/// One value through `entry.rotate`'s own path, at the project's generation now: each write of the import moves it.
+/// `EntryEdit` refuses an entry that got a second field since the plan.
+fn rotate_by_import(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    now: i64,
+    node: &str,
+    entry: &str,
+    value: &str,
+) -> Result<u64, OpError> {
+    let generation = state.manifest_generation(node).unwrap_or(0);
+    let edit = import_edit(value)?;
+    let mutated = super::mutate_entry(
+        state,
+        scope,
+        now,
+        node,
+        entry,
+        generation,
+        super::Mutation::Rotate,
+        |doc| edit.apply(doc),
+    )?;
+    Ok(mutated.generation)
 }

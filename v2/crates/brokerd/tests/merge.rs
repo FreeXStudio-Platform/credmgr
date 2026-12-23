@@ -432,7 +432,20 @@ fn a_dismissed_suggestion_never_returns_and_the_memory_is_sealed_to_the_node() {
     );
     assert!(matches!(unknown, Err(OpError::NotFound(_))), "{unknown:?}");
 
+    // ADR-193: with none recorded, an older memory file put back is not read: nothing is dismissed by it.
+    std::fs::write(&file, &sealed).unwrap();
+    assert!(find(&suggestions(&state, &owner, "acme"), &k).is_some());
+    std::fs::remove_file(&file).unwrap();
+    verify_ok(&state, &owner);
     // An older memory file put back over the current one is refused, as an older note is.
+    call(
+        &state,
+        &owner,
+        NOW,
+        "merge.dismiss",
+        json!({ "node": "acme", "key": k }),
+    )
+    .unwrap();
     std::fs::write(&file, &sealed).unwrap();
     let refused = call(
         &state,
@@ -442,8 +455,73 @@ fn a_dismissed_suggestion_never_returns_and_the_memory_is_sealed_to_the_node() {
         json!({ "node": "acme" }),
     );
     assert!(matches!(refused, Err(OpError::Internal(_))), "{refused:?}");
-    std::fs::remove_file(&file).unwrap();
-    verify_ok(&state, &owner);
+}
+
+/// ADR-193: after a merge the kept entry has what its own row lacked, from the merged entry's; and a memory that cannot
+/// be read stops no merge, it is said.
+#[test]
+fn the_kept_entry_takes_the_description_and_note_it_lacked() {
+    let about = |state: &BrokerState, owner: &BrokerScope, id: &str| {
+        call(
+            state,
+            owner,
+            NOW,
+            "entry.get",
+            json!({ "node": "acme", "entry": id }),
+        )
+        .unwrap()["about"]
+            .clone()
+    };
+    for damaged in [false, true] {
+        let (v, state) = created_vault(None);
+        let owner = login(&state);
+        let p = planted(&state, &owner);
+        for (id, text) in [
+            (&p.same_a, json!({ "description": "mine" })),
+            (
+                &p.same_b,
+                json!({ "description": "theirs", "note": "theirs", "favourite": true }),
+            ),
+        ] {
+            let mut params = text;
+            params["node"] = json!("acme");
+            params["entry"] = json!(id);
+            params["generation"] = json!(generation(&state, &owner, "acme"));
+            call(&state, &owner, NOW, "entry.about_set", params).unwrap();
+        }
+        if damaged {
+            std::fs::write(v.paths().merge_env("acme"), b"damaged").unwrap();
+            let _ = std::fs::remove_file(v.paths().merge_env_prev("acme"));
+        }
+        let merged = call(
+            &state,
+            &owner,
+            NOW,
+            "merge.apply",
+            json!({ "node": "acme", "keep": p.same_a, "drop": [p.same_b],
+                    "generation": generation(&state, &owner, "acme") }),
+        )
+        .unwrap();
+        assert_eq!(
+            merged["generation"],
+            json!(generation(&state, &owner, "acme")),
+            "the generation answered is the one after the memory's write"
+        );
+        assert_eq!(
+            merged.get("aboutNotMerged"),
+            damaged.then_some(json!(true)).as_ref(),
+            "{merged}"
+        );
+        if damaged {
+            continue;
+        }
+        let (state, owner) = restart(&v, state, None);
+        let got = about(&state, &owner, &p.same_a);
+        assert_eq!(got["description"], "mine", "its own text stays: {got}");
+        assert_eq!(got["note"], "theirs");
+        assert_eq!(got["favourite"], true);
+        verify_ok(&state, &owner);
+    }
 }
 
 #[test]

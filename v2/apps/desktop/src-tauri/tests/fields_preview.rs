@@ -20,7 +20,15 @@ use serde_json::{json, Value};
 
 /// The only `credmgr_core` modules this crate may name.
 /// `dotenv` is the pure `.env` text parser behind `env_preview` (ADR-122): text in, pairs out, no key and no I/O.
-const ALLOWED_CORE_MODULES: &[&str] = &["parser", "fields", "inference", "agentcfg", "dotenv"];
+const ALLOWED_CORE_MODULES: &[&str] = &[
+    "parser",
+    "fields",
+    "inference",
+    "agentcfg",
+    "dotenv",
+    // The clipboard timer and its limits (ADR-195 item 3): names and numbers, no key.
+    "settings",
+];
 
 fn source_files() -> Vec<(String, String)> {
     fn walk(dir: &Path, out: &mut Vec<(String, String)>) {

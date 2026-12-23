@@ -407,9 +407,31 @@ pub(super) fn doctor_apply(
                         "message": wire["message"],
                     },
                     "notApplied": plan.len() - index,
+                    "undo": undo_plan(&applied, &generations),
                 }));
             }
         }
     }
-    Ok(json!({ "complete": true, "applied": applied, "notApplied": 0 }))
+    let undo = undo_plan(&applied, &generations);
+    Ok(json!({ "complete": true, "applied": applied, "notApplied": 0, "undo": undo }))
+}
+
+/// ADR-194 (doc 25 §6): the applied moves reversed, last first, as a plan [`doctor_apply`] itself takes, so undoing has
+/// the same gates as doing. Each generation is the one this plan left its project at: a project that changed since is
+/// `conflict`, and nothing moves. The access grants and the rotation history a move dropped do not come back with it.
+fn undo_plan(applied: &[Value], generations: &HashMap<String, u64>) -> Value {
+    let moves: Vec<Value> = applied
+        .iter()
+        .rev()
+        .map(|done| {
+            let now_in = done["node"].as_str().unwrap_or_default();
+            json!({
+                "node": now_in,
+                "entry": done["entry"],
+                "to": done["from"],
+                "generation": generations.get(now_in),
+            })
+        })
+        .collect();
+    json!({ "moves": moves })
 }

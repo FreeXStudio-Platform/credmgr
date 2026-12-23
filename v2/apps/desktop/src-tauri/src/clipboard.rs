@@ -22,14 +22,16 @@
 //!    **This Mac only.** The same write asks AppKit for
 //!    `NSPasteboardContentsCurrentHostOnly`, which keeps the contents out of
 //!    Universal Clipboard / Handoff. Without it a secret copied here can be
-//!    offered to every other device on the same Apple ID, where the 30 s clear
+//!    offered to every other device on the same Apple ID, where the timed clear
 //!    below cannot reach it and the nspasteboard.org markers are not an Apple
 //!    contract. Plain text ([`Clipboard::copy_plain`], a donation address) is
 //!    left free to travel: it is not a secret, and Universal Clipboard is a
 //!    feature for it. What this does not do: it cannot stop an application on
 //!    this Mac from reading the pasteboard while the secret is on it.
-//! 2. **Cleared on a clock.** [`CLEAR_AFTER`] (30 s) after the write, the
-//!    pasteboard is emptied.
+//! 2. **Cleared on a clock.** The owner chooses 10 to 90 seconds
+//!    (`app.clipboardClearSecs`, ADR-195 item 3), 30 when the setting cannot be
+//!    read. [`Clipboard::clear_after`] is where the setting becomes a duration;
+//!    whatever it says, [`CLEAR_AT_MOST`] is the end of it.
 //! 3. **Only if it is still ours.** Clearing is conditional on the pasteboard's
 //!    *change count*: the number AppKit bumps every time anything takes
 //!    ownership of the pasteboard. We remember the count our write produced; if
@@ -54,7 +56,7 @@
 //!    nothing written) if the epoch moved. The comparison and the write happen
 //!    under one lock, so there is no gap to slip through.
 //!
-//! The 30 s clock is `std::time::Instant`, which does not advance while the Mac
+//! The clock is `std::time::Instant`, which does not advance while the Mac
 //! sleeps. That is why sleep clears the clipboard itself ([`crate::autolock`])
 //! rather than relying on the clock to do it on wake.
 //!
@@ -78,8 +80,8 @@ use std::time::{Duration, Instant};
 
 use crate::error::BridgeError;
 
-/// How long a copied secret may stay on the pasteboard.
-pub const CLEAR_AFTER: Duration = Duration::from_secs(30);
+/// The longest a copied secret may stay on the pasteboard, whatever the setting says.
+pub const CLEAR_AT_MOST: Duration = Duration::from_secs(90);
 
 /// Why the pasteboard could not be written or inspected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,7 +204,8 @@ struct State {
 
 struct Shared {
     pasteboard: Arc<dyn Pasteboard>,
-    ttl: Duration,
+    /// No secret stays longer than this ([`CLEAR_AT_MOST`] in the app).
+    at_most: Duration,
     state: Mutex<State>,
     wake: Condvar,
 }
@@ -244,36 +247,38 @@ pub struct Clipboard {
 }
 
 impl Clipboard {
-    /// The production clipboard: the system pasteboard, [`CLEAR_AFTER`].
+    /// The production clipboard: the system pasteboard, [`CLEAR_AT_MOST`].
     pub fn system() -> Self {
-        Clipboard::with(system_pasteboard(), CLEAR_AFTER)
+        Clipboard::with(system_pasteboard(), CLEAR_AT_MOST)
     }
 
-    /// A clipboard over any [`Pasteboard`] with any lifetime. Tests use a short
-    /// one; production never does.
-    pub fn with(pasteboard: Arc<dyn Pasteboard>, ttl: Duration) -> Self {
+    /// A clipboard over any [`Pasteboard`] with any longest lifetime. Tests use a
+    /// short one; production never does.
+    pub fn with(pasteboard: Arc<dyn Pasteboard>, at_most: Duration) -> Self {
         Clipboard {
             shared: Arc::new(Shared {
                 pasteboard,
-                ttl,
+                at_most,
                 state: Mutex::new(State::default()),
                 wake: Condvar::new(),
             }),
         }
     }
 
-    /// How long a secret stays, for the receipt the webview is given.
-    pub fn ttl(&self) -> Duration {
-        self.shared.ttl
+    /// How long the next secret stays, given what the vault's setting says
+    /// (`None`: it could not be read). The page has no say in it.
+    pub fn clear_after(&self, stored: Option<u64>) -> Duration {
+        let secs = credmgr_core::settings::clipboard_clear_secs(stored);
+        Duration::from_secs(secs).min(self.shared.at_most)
     }
 
-    /// Put a secret on the pasteboard, concealed, and start its clock. A
-    /// previous secret (or plain text) is replaced; its clock is forgotten.
+    /// Put a secret on the pasteboard, concealed, and start its clock (the
+    /// default one). A previous secret (or plain text) is replaced; its clock is forgotten.
     ///
     /// `text` is borrowed so the caller keeps the only owned copy and can wipe
     /// it: this function stores nothing but the change count.
     pub fn copy_secret(&self, text: &str) -> Result<(), ClipboardError> {
-        self.write_secret(text, Instant::now(), None)
+        self.write_secret(text, Instant::now(), self.clear_after(None), None)
     }
 
     /// Begin a copy. Call this before asking the broker for the value and pass
@@ -286,20 +291,27 @@ impl Clipboard {
 
     /// Like [`Clipboard::copy_secret`], but refuses with
     /// [`ClipboardError::Interrupted`], writing nothing, if a lock, sleep or
-    /// quit cleared the clipboard since `ticket` was taken.
-    pub fn copy_secret_for(&self, ticket: CopyTicket, text: &str) -> Result<(), ClipboardError> {
-        self.write_secret(text, Instant::now(), Some(ticket))
+    /// quit cleared the clipboard since `ticket` was taken. `after` is what
+    /// [`Clipboard::clear_after`] answered; a longer one is cut to the limit.
+    pub fn copy_secret_for(
+        &self,
+        ticket: CopyTicket,
+        text: &str,
+        after: Duration,
+    ) -> Result<(), ClipboardError> {
+        self.write_secret(text, Instant::now(), after, Some(ticket))
     }
 
     #[cfg(test)]
     pub(crate) fn copy_secret_at(&self, text: &str, now: Instant) -> Result<(), ClipboardError> {
-        self.write_secret(text, now, None)
+        self.write_secret(text, now, self.clear_after(None), None)
     }
 
     fn write_secret(
         &self,
         text: &str,
         now: Instant,
+        after: Duration,
         ticket: Option<CopyTicket>,
     ) -> Result<(), ClipboardError> {
         let mut state = self.shared.lock();
@@ -313,7 +325,7 @@ impl Clipboard {
         let change_count = self.shared.pasteboard.replace(text, true)?;
         let owned = Owned {
             change_count,
-            expires: now + self.shared.ttl,
+            expires: now + after.min(self.shared.at_most),
         };
         // No clock, no secret: if the OS will not give us the thread that
         // clears it, the value must not be left on the pasteboard untimed.
@@ -826,10 +838,39 @@ mod tests {
     }
 
     #[test]
-    fn the_receipt_ttl_is_the_one_the_clock_uses() {
-        let (clip, _) = clipboard();
-        assert_eq!(clip.ttl(), TTL);
-        assert_eq!(CLEAR_AFTER, Duration::from_secs(30), "the documented 30 s");
+    fn the_setting_chooses_the_clock_and_the_limit_ends_it() {
+        let clip = Clipboard::with(Arc::new(FakePasteboard::default()), CLEAR_AT_MOST);
+        for (stored, secs) in [
+            (None, 30),
+            (Some(10), 10),
+            (Some(90), 90),
+            (Some(0), 10),
+            (Some(u64::MAX), 90),
+        ] {
+            assert_eq!(clip.clear_after(stored), Duration::from_secs(secs));
+        }
+        assert_eq!(
+            CLEAR_AT_MOST,
+            Duration::from_secs(90),
+            "the documented 90 s"
+        );
+    }
+
+    #[test]
+    fn a_secret_is_cleared_when_its_own_clock_ends_and_never_later_than_the_limit() {
+        let board = Arc::new(FakePasteboard::default());
+        let clip = Clipboard::with(board.clone(), CLEAR_AT_MOST);
+        for (after, ends) in [(10, 10), (60, 60), (3600, 90)] {
+            let t0 = Instant::now();
+            clip.copy_secret_for(clip.ticket(), "s3cret", Duration::from_secs(after))
+                .unwrap();
+            assert!(clip
+                .expire_due(t0 + Duration::from_secs(ends - 1))
+                .is_some());
+            // The write took its own `now`, a moment after `t0`.
+            clip.expire_due(t0 + Duration::from_secs(ends + 1));
+            assert_eq!(board.snapshot().text, None, "{after}");
+        }
     }
 
     #[test]
@@ -862,7 +903,7 @@ mod tests {
         assert!(!clip.clear_if_owned());
 
         assert_eq!(
-            clip.copy_secret_for(ticket, "s3cret"),
+            clip.copy_secret_for(ticket, "s3cret", TTL),
             Err(ClipboardError::Interrupted)
         );
         let c = board.snapshot();
@@ -875,7 +916,7 @@ mod tests {
     fn a_copy_with_no_lock_in_between_is_written_and_timed_as_usual() {
         let (clip, board) = clipboard();
         let ticket = clip.ticket();
-        clip.copy_secret_for(ticket, "s3cret").unwrap();
+        clip.copy_secret_for(ticket, "s3cret", TTL).unwrap();
         assert_eq!(board.snapshot().text.as_deref(), Some("s3cret"));
         assert!(board.snapshot().concealed);
         assert!(clip.owns_pasteboard());
@@ -888,12 +929,12 @@ mod tests {
         clip.clear_if_owned();
         clip.clear_if_owned();
         assert_eq!(
-            clip.copy_secret_for(stale, "first try"),
+            clip.copy_secret_for(stale, "first try", TTL),
             Err(ClipboardError::Interrupted)
         );
         // The user tries again after the lock: a new ticket, a new epoch.
         let fresh = clip.ticket();
-        clip.copy_secret_for(fresh, "second try").unwrap();
+        clip.copy_secret_for(fresh, "second try", TTL).unwrap();
         assert_eq!(board.snapshot().text.as_deref(), Some("second try"));
     }
 
@@ -906,7 +947,7 @@ mod tests {
         let ticket = clip.ticket();
         assert!(clip.clear_if_owned());
         assert_eq!(board.snapshot().text, None);
-        assert!(clip.copy_secret_for(ticket, "late").is_err());
+        assert!(clip.copy_secret_for(ticket, "late", TTL).is_err());
         assert_eq!(board.snapshot().text, None);
     }
 }

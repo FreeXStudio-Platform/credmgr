@@ -13,6 +13,7 @@
  *   write.js     entry_create(+batch), field add / update / remove / reorder, fields_preview, pending accept / discard
  *   admin.js     grant create / revoke, audit, maintenance
  *   switchboard.js  settings_* (ADR-155): the app.* settings, their history, agents' waiting requests
+ *   batch2.js    details, search filters, the check-up, the rare project changes (ADR-193 to 195)
  *   install.js   defines window.__TAURI_INTERNALS__ and window.__BROKER__ (the control surface the specs call)
  *
  * EVERY HANDLER NEEDS AN EXAMPLE.  Next to each handler a file registers `B.examples.<command> = [ ... ]`: one or more
@@ -131,7 +132,7 @@
     "node_create", "node_update", "node_policy", "node_set_workdirs", "node_reparent", "node_seal", "node_restore",
     "grant_create", "grant_revoke", "vault_pending_accept", "vault_pending_discard", "vault_approval_decide",
     "entry_alias", "entry_import_env", "entry_set_expiry", "entry_move",
-    "entry_tag_set", "merge_apply", "merge_auto", "merge_auto_all", "merge_dismiss", "merge_undismiss", "merge_restore_all",
+    "entry_tag_set", "entry_about_set", "merge_apply", "merge_auto", "merge_auto_all", "merge_dismiss", "merge_undismiss", "merge_restore_all",
     "vault_doctor_apply",
     "settings_set", "settings_revert", "settings_request_decide",
   ];

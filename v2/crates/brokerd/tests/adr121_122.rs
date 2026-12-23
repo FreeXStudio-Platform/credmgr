@@ -430,6 +430,123 @@ fn a_conflict_refuses_the_whole_import_unless_it_is_told_to_skip() {
     assert!(!after.contains(&"EMPTY_ONE".to_string()));
 }
 
+/// ADR-194: `onConflict: "update"` gives an existing one-field entry the value, as a rotation that can be undone.
+#[test]
+fn an_import_can_update_the_entries_it_names_and_each_change_can_be_undone() {
+    let (f, owner, api) = with_acme();
+    let value_of = |id: &str| {
+        send(
+            &f,
+            None,
+            Some(&owner),
+            "entry.reveal",
+            json!({ "node": "acme", "entry": id }),
+        )
+        .unwrap()["fields"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let before = value_of(&api);
+    let two = send(
+        &f,
+        None,
+        Some(&owner),
+        "entry.create",
+        json!({ "node": "acme", "name": "TWO_FIELDS", "fields": [
+            { "label": "user", "value": "u" }, { "label": "password", "value": "p" }] }),
+    )
+    .unwrap()["entry"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let same = create_as_owner(&f, &owner, "SAME_VALUE");
+    let same_value = value_of(&same);
+    let pairs = json!([
+        { "name": "api_key", "value": format!("{MARK}-new") },
+        { "name": "API_KEY", "value": format!("{MARK}-again") },
+        { "name": "SAME_VALUE", "value": same_value },
+        { "name": "TWO_FIELDS", "value": format!("{MARK}-x") },
+        { "name": "BRAND_NEW", "value": format!("{MARK}-y") },
+        { "name": "EMPTY_ONE", "value": "" },
+    ]);
+    let ask = |dry: bool| json!({ "onConflict": "update", "dryRun": dry });
+    let g = generation(&f, &owner);
+    let dry = import(&f, &owner, ask(true), pairs.clone()).unwrap();
+    let statuses: Vec<&str> = dry["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            "updated",
+            "duplicate",
+            "unchanged",
+            "several_fields",
+            "new",
+            "empty"
+        ]
+    );
+    assert_eq!(dry["counts"]["updated"], 1);
+    assert_eq!(generation(&f, &owner), g, "a dry run writes nothing");
+    assert_eq!(value_of(&api), before);
+    assert!(!dry.to_string().contains(MARK) && !dry.to_string().contains(&same_value));
+
+    let done = import(&f, &owner, ask(false), pairs.clone()).unwrap();
+    assert_eq!(done["complete"], true, "{done}");
+    assert_eq!(done["updated"][0]["entry"], json!(api));
+    assert_eq!(done["created"][0]["name"], "BRAND_NEW");
+    assert_eq!(done["skipped"].as_array().unwrap().len(), 4);
+    assert_eq!(done["generation"], json!(generation(&f, &owner)));
+    assert!(
+        !done.to_string().contains(MARK),
+        "a value reached the answer"
+    );
+    assert_eq!(value_of(&api), format!("{MARK}-new"));
+    assert_eq!(value_of(&two), "u");
+
+    // Again: nothing is left to do but what cannot be done.
+    let again = import(&f, &owner, ask(true), pairs).unwrap();
+    assert_eq!(again["counts"]["updated"], 0);
+    assert_eq!(again["counts"]["unchanged"], 3, "{again}");
+
+    let undone = send(
+        &f,
+        None,
+        Some(&owner),
+        "entry.undo",
+        json!({ "node": "acme", "id": done["updated"][0]["undo"],
+                "generation": generation(&f, &owner) }),
+    )
+    .expect("the change is a rotation, so it is undone as one");
+    assert_eq!(undone["ok"], true);
+    assert_eq!(value_of(&api), before);
+}
+
+/// "unchanged" would tell a caller what a value is, so the dry run is the owner's as well.
+#[test]
+fn an_import_that_updates_is_refused_to_an_agent_dry_run_included() {
+    let (f, owner, api) = with_acme();
+    let g = generation(&f, &owner);
+    for dry in [true, false] {
+        let r = as_agent(
+            &f,
+            "entry.import_env",
+            json!({ "node": "acme", "onConflict": "update", "dryRun": dry,
+                    "entries": [{ "name": "API_KEY", "value": "guess" }] }),
+        );
+        assert!(
+            matches!(r, Err(OpError::CapabilityNotHeld { .. })),
+            "{dry}: {r:?}"
+        );
+    }
+    assert_eq!(generation(&f, &owner), g);
+    let _ = api;
+}
+
 #[test]
 fn a_clean_import_writes_each_entry_and_each_gets_its_own_audit_record() {
     let (f, owner, _) = with_acme();

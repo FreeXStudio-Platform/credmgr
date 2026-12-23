@@ -134,6 +134,42 @@ export async function pushAppSetting(key: PrefKey, value: unknown): Promise<live
   return live.settingsSet(settingId(key), clean[key], APP_REASON);
 }
 
+// ─────────────────────────────── recent changes ───────────────────────────────
+
+/** One applied change of a vault setting, as the screen shows it.  `value` is text; the raw one stays with the broker. */
+export interface SettingChange {
+  change: string;
+  id: string;
+  title: string;
+  from: string;
+  to: string;
+  by: string;
+  at: number;
+  /** The setting still holds what this change set, so putting it back undoes exactly this. */
+  current: boolean;
+}
+
+/** The newest changes of the vault's own settings, by anyone, newest first (`settings.get` keeps ten per setting).  `null` with no shell. */
+export async function recentSettingChanges(limit = 10): Promise<SettingChange[] | null> {
+  if (!inShell()) return null;
+  const listed = await live.settingsList();
+  const out: SettingChange[] = [];
+  for (const s of (listed?.settings ?? []).filter((x) => x.scope === "vault")) {
+    const one = await live.settingsGet(s.id);
+    (one.recentChanges ?? []).forEach((c, i) =>
+      out.push({ change: str(c.id), id: s.id, title: str(s.title), from: valueText(c.from), to: valueText(c.to), by: str(c.by), at: num(c.at), current: i === 0 }),
+    );
+  }
+  return out.sort((a, b) => b.at - a.at).slice(0, limit);
+}
+
+/** Put a setting back to what it was before `change`.  Loosening one asks for a confirmation first (the bridge does that). */
+export async function revertSetting(change: string): Promise<{ applied: boolean }> {
+  if (!inShell()) throw new Error("changing a setting needs the CredMgr app");
+  const r = await live.settingsRevert(change, "put back in the app");
+  return { applied: r?.applied === true };
+}
+
 // ─────────────────────────────── agents' requests ───────────────────────────────
 
 /** One waiting request, as the screen shows it: every string cleaned and bounded, the values written out. */

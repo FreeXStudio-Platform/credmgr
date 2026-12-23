@@ -17,6 +17,7 @@
 
 mod agent;
 mod agent_tokens;
+mod care_cmds;
 mod clip;
 mod edit_cmd;
 mod fields;
@@ -149,6 +150,8 @@ fn run(mut args: Vec<String>) -> Result<(), String> {
         "edit" => edit_cmd::cmd_edit(args),
         // ADR-158: an entry to another node, re-encrypted to its key.
         "move" => quick_cmds::cmd_move(args),
+        // ADR-193: what the owner writes about an entry.
+        "about" => care_cmds::cmd_about(args),
         "expiring" => quick_cmds::cmd_expiring(args),
         "history" => quick_cmds::cmd_history(args),
         "ref" => quick_cmds::cmd_ref(args),
@@ -262,6 +265,10 @@ fn mas_limit(cmd: &str, args: &[String]) -> Option<String> {
              the macOS sandbox. Print the configuration and paste it yourself: credmgr mcp --print-config \
              <client>\n{WAY_ROUND}"
         )),
+        "doctor" if args.iter().any(|a| a == "--undo" || a == "--save-undo") => Some(format!(
+            "the App Store edition's CLI cannot open an undo file: it runs in the macOS sandbox. Apply \
+             without --save-undo; the commands that undo it are printed.\n{WAY_ROUND}"
+        )),
         "notes" if args.iter().any(|a| a == "--file") => Some(format!(
             "the App Store edition's CLI cannot open a --file: it runs in the macOS sandbox. Pipe the note \
              on stdin instead.\n{WAY_ROUND}"
@@ -335,23 +342,33 @@ fn print_usage() {
          \x20                                      (a one-field entry prints its value; with several\n\
          \x20                                      fields name one, or use --all / --json for every one;\n\
          \x20                                      `get ... --copy` puts one value on the macOS clipboard\n\
-         \x20                                      instead of stdout, cleared after 30 s if unchanged)\n\
+         \x20                                      instead of stdout, cleared after the time set in Settings,\n\
+         \x20                                      30 s by default, if unchanged)\n\
          \x20 credmgr totp <name> [--node <id>] [--field <label> | --field-id <id>] [--copy | --json]\n\
          \x20                                      (the current one-time code from a stored seed, and how\n\
          \x20                                      long it stays valid; the seed itself is never shown.\n\
-         \x20                                      --copy: macOS clipboard, cleared after 30 s if unchanged)\n\
-         \x20 credmgr search <term> [--node <id>] [--json]\n\
-         \x20                                      (names and aliases; --node asks one node only)\n\
+         \x20                                      --copy: macOS clipboard, cleared the same way)\n\
+         \x20 credmgr search [<term>] [--node <id>] [--tag <tag>] [--type <type>] [--favourites] [--unused] [--json]\n\
+         \x20                                      (names, aliases, tags, descriptions and addresses; --node asks\n\
+         \x20                                      one node only; give a term, a filter or both; --type,\n\
+         \x20                                      --favourites and --unused need your own login)\n\
+         \x20 credmgr about <name> [--node <id>] [--description <text>] [--url <address>] [--note-stdin]\n\
+         \x20                                      [--favourite|--no-favourite] [--clear <field>]... [--json]\n\
+         \x20                                      (what you wrote about an entry: shows it, or changes it; the\n\
+         \x20                                      note is read from stdin, never the command line)\n\
+         \x20 credmgr about <name> [--node <id>] --stdin-json [--json]\n\
+         \x20                                      (the same from one JSON object on stdin: description, url,\n\
+         \x20                                      note, favourite; no text on the command line)\n\
          \x20 credmgr ref <number> [--json]         (which entry a short reference names)\n\
          \x20 credmgr expire <name> [--node <id>] (--at <YYYY-MM-DD|unix seconds> | --in <days> | --clear)\n\
          \x20 credmgr edit <name> --node <id> [--dry-run]\n\
          \x20                                      (an entry's metadata in $VISUAL / $EDITOR / vi: aliases, expiry,\n\
          \x20                                      sensitivity, type, tags, field labels/types/masking; never a\n\
          \x20                                      value; only the changed keys are applied)\n\
-         \x20 credmgr move <name> [--node <id>] --to <id> [--reason <text>] [--json]\n\
-         \x20                                      (moves an entry to another project, re-encrypted to its key;\n\
+         \x20 credmgr move <name>... [--node <id>] --to <id> [--reason <text>] [--json]\n\
+         \x20                                      (moves entries to another project, re-encrypted to its key;\n\
          \x20                                      grants that named it are revoked; needs a fresh authenticator\n\
-         \x20                                      code and Touch ID, every time)\n\
+         \x20                                      code and Touch ID, once for all the names given)\n\
          \x20 credmgr expiring [--days N] [--node <id>] [--json]\n\
          \x20                                      (entries expiring within N days, 30 by default; expired too)\n\
          \x20 credmgr history <name> [--node <id>] [--limit N] [--json]\n\
@@ -376,6 +393,8 @@ fn print_usage() {
          \x20 credmgr undo <id> --node <id> [--mode replace|keep-both]\n\
          \x20                                      (undo a rotate, a field change or a remove by its audit id)\n\
          \x20 credmgr audit [--limit N] [--json]    (recent decisions; redacted for agent tokens)\n\
+         \x20 credmgr audit usage [--days N] [--json]\n\
+         \x20                                      (which entries are used most and when last; 90 days by default)\n\
          \x20 credmgr verify [--json]                (checks manifest/registry integrity, needs unlock)\n\
          \x20 credmgr pending [--node <id>] [--json] (writes made while locked, awaiting review)\n\
          \x20 credmgr pending accept|discard <entry> --node <id>\n\
@@ -384,20 +403,31 @@ fn print_usage() {
          \x20                                      --purge-expired-seals it also destroys the retained\n\
          \x20                                      originals of nodes sealed more than seven days ago;\n\
          \x20                                      --dry-run only lists them)\n\
+         \x20 credmgr doctor --check [--json]\n\
+         \x20                                      (the check-up: the installation, the integrity of the vault and\n\
+         \x20                                      what is in it; changes nothing. Exit 0: nothing to act on, 1:\n\
+         \x20                                      something is, 2: a part could not run. The installation part\n\
+         \x20                                      needs no unlock)\n\
          \x20 credmgr doctor --scan [--stale-days N] [--expiring-days N] [--json]\n\
          \x20                                      (the tidy-up scan: shared values, near-identical names,\n\
          \x20                                      misfiled, weak, mistyped, expired and stale entries,\n\
          \x20                                      each with what to do; changes nothing, shows no value)\n\
-         \x20 credmgr doctor --scan --apply [--yes] [--json]\n\
+         \x20 credmgr doctor --scan --apply [--yes] [--save-undo <file>] [--json]\n\
          \x20                                      (the scan, then every move it proposes in one step:\n\
          \x20                                      lists each move and asks first (--yes: do not ask);\n\
          \x20                                      one code and one Touch ID for the whole plan; stops\n\
-         \x20                                      at the first move that fails and says what moved)\n\
-         \x20 credmgr generate [--length <n>] [--no-symbols] [--pronounceable | --hex] [--copy | --json]\n\
-         \x20                                      (a password made by the broker, 8-128 characters,\n\
+         \x20                                      at the first move that fails and says what moved; prints how to\n\
+         \x20                                      undo, and --save-undo keeps the undo plan, ids only)\n\
+         \x20 credmgr doctor --undo <file> [--yes] [--json]\n\
+         \x20 credmgr doctor --set-aside-memory <project id> [--apply] [--json]\n\
+         \x20                                      (for descriptions and notes that can no longer be read:\n\
+         \x20                                      a dry run unless --apply; the files are renamed, nothing\n\
+         \x20                                      is deleted, credentials are not touched)\n\
+         \x20 credmgr generate [--length <n>] [--no-symbols] [--pronounceable | --hex | --base64url] [--copy | --json]\n\
+         \x20                                      (a password made by the broker, 8-1024 characters,\n\
          \x20                                      printed to stdout; its strength goes to stderr.\n\
          \x20                                      --hex: lower-case hex only. --copy: macOS clipboard\n\
-         \x20                                      instead of stdout, cleared after 30 s if unchanged)\n\
+         \x20                                      instead of stdout)\n\
          \x20 credmgr approve <request> [--deny] [--code-on-argv <n>]\n\
          \x20                                      (decide an agent's waiting request while the vault\n\
          \x20                                      stays locked: the passphrase is the first stdin line;\n\
@@ -416,6 +446,9 @@ fn print_usage() {
          \x20                                      entries, notes, sealed nodes, removed and rotated\n\
          \x20                                      history, the audit log and the generation counter;\n\
          \x20                                      backup passphrase from stdin)\n\
+         \x20 credmgr backup --check [<file name>] [--json]\n\
+         \x20                                      (can the newest backup, or the named one, be restored? backup\n\
+         \x20                                      passphrase from the terminal or stdin; writes nothing)\n\
          \x20 credmgr restore <archive> [--to <empty dir>] [--state-dir <dir>]\n\
          \x20                                      (rebuilds a vault from a backup archive, backup\n\
          \x20                                      passphrase from stdin; --to defaults to the vault\n\
@@ -428,11 +461,12 @@ fn print_usage() {
          \x20                                      `-` reads stdin; values are never printed. A .json file\n\
          \x20                                      (or --format json) is an array of\n\
          \x20                                      name+value entries or name+fields (label, value, type))\n\
-         \x20 credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip] [--json]\n\
+         \x20 credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip|update] [--yes] [--json]\n\
          \x20                                      (like `import`, but it previews every name first: new,\n\
          \x20                                      already there, repeated, empty, resembling another. Each\n\
          \x20                                      entry is written on its own with its own audit record;\n\
-         \x20                                      a conflict writes nothing unless you say `skip`)\n\
+         \x20                                      a conflict writes nothing unless you say `skip`, or `update`,\n\
+         \x20                                      which shows the values it would replace and asks first)\n\
          \x20 credmgr alias <name> [--node <id>] [--add <alias>]... [--remove <alias>]... [--clear] [--json]\n\
          \x20                                      (other names an entry answers to; lists them when no\n\
          \x20                                      change is asked; needs a login, `credmgr unlock`)\n\
@@ -771,10 +805,27 @@ fn call(op: &str, params: Value) -> Result<Value, String> {
 /// did"). `credmgr field rm` prints it, because it is what `credmgr undo` takes.
 /// `None` when the broker sent none - best effort on its side.
 fn call_audited(op: &str, params: Value) -> Result<(Value, Option<String>), String> {
+    call_marked(op, params, &std::cell::Cell::new(false))
+}
+
+/// [`call_audited`], setting `unanswered` when `op` itself was sent and no usable reply came: the broker may have
+/// carried it out. A refusal, and a failure to connect, leave it unset.
+fn call_marked(
+    op: &str,
+    params: Value,
+    unanswered: &std::cell::Cell<bool>,
+) -> Result<(Value, Option<String>), String> {
     let token = std::env::var("CREDMGR_TOKEN").ok();
+    let asked = op;
     let send = |op: &str, params: Value| -> Result<(Value, Option<String>), String> {
-        let response = transport::call(op, token.as_deref(), params)
-            .map_err(|e: TransportError| e.to_string())?;
+        let response =
+            transport::call(op, token.as_deref(), params).map_err(|e: TransportError| {
+                let sent = matches!(e, TransportError::Io(_) | TransportError::Malformed(_));
+                if sent && op == asked {
+                    unanswered.set(true);
+                }
+                e.to_string()
+            })?;
         let audit = response["audit"].as_str().map(str::to_string);
         unwrap_ok(response).map(|value| (value, audit))
     };
@@ -1781,21 +1832,55 @@ fn cmd_search(mut args: Vec<String>) -> Result<(), String> {
     // ADR-132: `--deep` looks inside field values (names and ids come back, never a value).
     let deep = take_bool_flag(&mut args, "--deep");
     let node = take_flag_value(&mut args, "--node");
-    let term = args
-        .first()
-        .cloned()
-        .ok_or("usage: credmgr search <term> [--node <id>] [--deep] [--json]")?;
+    // ADR-193: filters. `--type`, `--favourites` and `--unused` are answered to the owner's login only.
+    let favourites = take_bool_flag(&mut args, "--favourites");
+    let unused = take_bool_flag(&mut args, "--unused");
+    let tag = take_flag_value(&mut args, "--tag");
+    let entry_type = take_flag_value(&mut args, "--type");
+    let filtered = favourites || unused || tag.is_some() || entry_type.is_some();
+    let term = args.first().cloned();
+    if term.is_none() && !filtered || deep && (filtered || term.is_none()) {
+        return Err(
+            "usage: credmgr search [<term>] [--node <id>] [--tag <tag>] [--type <type>] [--favourites] [--unused] [--json]\n  \
+             give a term, a filter, or both; --deep takes a term and no filter"
+                .to_string(),
+        );
+    }
     if deep {
-        return stable::cmd_search_content(&term, node, as_json);
+        return stable::cmd_search_content(&term.unwrap_or_default(), node, as_json);
+    }
+    let mut params = json!({});
+    if let Some(term) = term {
+        params["term"] = json!(term);
+    }
+    if let Some(tag) = tag {
+        params["tag"] = json!(tag);
+    }
+    if let Some(t) = entry_type {
+        params["type"] = json!(t);
+    }
+    if favourites {
+        params["favourite"] = json!(true);
+    }
+    if unused {
+        params["unused"] = json!(true);
     }
     // ADR-156: `--node` on a name search asks that one node (`entry.search`).
     let value = match &node {
-        Some(node) => call("entry.search", json!({ "node": node, "term": term }))?,
-        None => call("search", json!({ "term": term }))?,
+        Some(node) => {
+            params["node"] = json!(node);
+            call("entry.search", params)?
+        }
+        None => call("search", params)?,
     };
     if as_json {
         println!("{value}");
         return Ok(());
+    }
+    if value["usageUnknown"] == true {
+        eprintln!(
+            "the audit log is too short or failed its check, so which entries are unused is not known; none are listed as unused"
+        );
     }
     if let Some(results) = value["results"].as_array() {
         for r in results {
@@ -1861,6 +1946,23 @@ fn resolve_name(name: &str, node: Option<&str>) -> Result<(String, String), Stri
     }
 }
 
+/// How long a copied secret stays on the clipboard: the owner's setting (ADR-195), or 30 seconds when it
+/// cannot be read. Never a prompt: a copy must not stop to ask about a preference.
+fn clipboard_secs() -> u64 {
+    let token = std::env::var("CREDMGR_TOKEN").ok();
+    let stored = transport::call(
+        "settings.get",
+        token.as_deref(),
+        json!({ "id": "app.clipboardClearSecs" }),
+    )
+    .ok()
+    .and_then(|r| {
+        let v = &r["value"]["value"];
+        v.as_u64().or_else(|| v.as_str()?.parse().ok())
+    });
+    credmgr_core::settings::clipboard_clear_secs(stored)
+}
+
 /// `credmgr get <name> [--node] [--field <label> | --field-id <id> | --all] [--json]`.
 ///
 /// A one-field entry prints its value, exactly as before. An entry with several
@@ -1891,6 +1993,8 @@ fn cmd_get(mut args: Vec<String>) -> Result<(), String> {
         return Err("--copy copies one field's value and prints nothing; it cannot be combined with --json or --all".to_string());
     }
     let (node, entry) = resolve_name(name, node.as_deref())?;
+    // Read before the value is, so nothing waits on the broker while the secret is in hand.
+    let clear_after = copy.then(clipboard_secs);
 
     let mut params = json!({ "node": node, "entry": entry });
     if selector.is_some() {
@@ -1903,14 +2007,11 @@ fn cmd_get(mut args: Vec<String>) -> Result<(), String> {
     let answer = call("entry.reveal", params)?;
     let shown = fields::revealed(&answer);
 
-    if copy {
+    if let Some(secs) = clear_after {
         return match shown.as_slice() {
             [only] => {
-                clip::copy_secret(only["value"].as_str().unwrap_or(""))?;
-                eprintln!(
-                    "copied; the clipboard clears in {} seconds if still unchanged",
-                    clip::CLEAR_AFTER_SECS
-                );
+                clip::copy_secret(only["value"].as_str().unwrap_or(""), secs)?;
+                eprintln!("copied; the clipboard clears in {secs} seconds if still unchanged");
                 Ok(())
             }
             _ => Err(selection_error(format!(
@@ -1968,19 +2069,19 @@ fn cmd_totp(mut args: Vec<String>) -> Result<(), String> {
         };
         params["field"] = json!(id);
     }
+    let clear_after = copy.then(clipboard_secs);
     let answer = call("totp.code", params)?;
     let code = answer["code"]
         .as_str()
         .ok_or("the broker answered without a code")?;
-    if copy {
-        clip::copy_secret(code)?;
+    if let Some(secs) = clear_after {
+        clip::copy_secret(code, secs)?;
         eprintln!(
-            "copied the code{}; the clipboard clears in {} seconds if still unchanged",
+            "copied the code{}; the clipboard clears in {secs} seconds if still unchanged",
             answer["validForSeconds"]
                 .as_u64()
                 .map(|s| format!(" (valid for {s} more seconds)"))
-                .unwrap_or_default(),
-            clip::CLEAR_AFTER_SECS
+                .unwrap_or_default()
         );
     } else if as_json {
         let mut out = json!({ "code": code });
@@ -2203,6 +2304,10 @@ fn cmd_audit(mut args: Vec<String>) -> Result<(), String> {
         args.remove(0);
         return stable::cmd_audit_report(args);
     }
+    if args.first().map(String::as_str) == Some("usage") {
+        args.remove(0);
+        return care_cmds::cmd_audit_usage(args);
+    }
     let as_json = take_bool_flag(&mut args, "--json");
     let limit: u64 = take_flag_value(&mut args, "--limit")
         .map(|s| {
@@ -2351,6 +2456,17 @@ fn cmd_pending(mut args: Vec<String>) -> Result<(), String> {
 }
 
 fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
+    // ADR-194: the check-up and the undo of an applied plan, each with its own flags.
+    if take_bool_flag(&mut args, "--check") {
+        return care_cmds::cmd_doctor_check(args);
+    }
+    if args.iter().any(|a| a == "--undo") {
+        take_bool_flag(&mut args, "--scan");
+        return care_cmds::cmd_doctor_undo(args);
+    }
+    if args.iter().any(|a| a == "--set-aside-memory") {
+        return care_cmds::cmd_doctor_set_aside(args);
+    }
     // ADR-161: the tidy-up scan is read-only and a different op; it shares the command, not its flags.
     if take_bool_flag(&mut args, "--scan") {
         return quick_cmds::cmd_doctor_scan(args);
@@ -2399,7 +2515,8 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
     if let Some(fixes) = value["fixes"].as_array() {
         for f in fixes {
             println!(
-                "fixed  {}: {}",
+                "{}  {}: {}",
+                if dry_run { "to fix" } else { "fixed" },
                 f["node"],
                 f["type"].as_str().unwrap_or("?")
             );
@@ -2412,6 +2529,12 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
                 u["node"],
                 u["detail"].as_str().unwrap_or("?")
             );
+            if u["type"] == "about_unreadable" {
+                println!(
+                    "       repair: restore a backup, or see `credmgr doctor --set-aside-memory {}`",
+                    u["node"].as_str().unwrap_or("?")
+                );
+            }
         }
     }
     if let Some(warnings) = value["warnings"].as_array() {
@@ -2438,12 +2561,13 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
 /// goes to stdout alone so it pipes (`credmgr generate | credmgr set NAME --node n`);
 /// the strength goes to stderr. It is never put in argv by this command.
 fn cmd_generate(mut args: Vec<String>) -> Result<(), String> {
-    const USAGE: &str = "usage: credmgr generate [--length <8-128>] [--no-symbols] [--pronounceable | --hex] [--copy | --json]";
+    const USAGE: &str = "usage: credmgr generate [--length <8-1024>] [--no-symbols] [--pronounceable | --hex | --base64url] [--copy | --json]";
     let as_json = take_bool_flag(&mut args, "--json");
     let copy = take_bool_flag(&mut args, "--copy");
     let no_symbols = take_bool_flag(&mut args, "--no-symbols");
     let pronounceable = take_bool_flag(&mut args, "--pronounceable");
     let hex = take_bool_flag(&mut args, "--hex");
+    let base64url = take_bool_flag(&mut args, "--base64url");
     let length = take_flag_value(&mut args, "--length");
     reject_flags(&args, USAGE)?;
     if !args.is_empty() {
@@ -2452,6 +2576,12 @@ fn cmd_generate(mut args: Vec<String>) -> Result<(), String> {
     if hex && pronounceable {
         return Err("--hex and --pronounceable are different alphabets; give one".to_string());
     }
+    if base64url && (hex || pronounceable) {
+        return Err(
+            "--base64url is its own alphabet; do not give --hex or --pronounceable with it"
+                .to_string(),
+        );
+    }
     if copy && as_json {
         return Err("--copy puts the value on the clipboard and prints nothing; it cannot be combined with --json".to_string());
     }
@@ -2459,10 +2589,13 @@ fn cmd_generate(mut args: Vec<String>) -> Result<(), String> {
     if hex {
         params["hex"] = json!(true);
     }
+    if base64url {
+        params["base64url"] = json!(true);
+    }
     if let Some(l) = length {
         params["length"] = json!(l
             .parse::<u64>()
-            .map_err(|_| format!("--length takes a number from 8 to 128 - got '{l}'"))?);
+            .map_err(|_| format!("--length takes a number from 8 to 1024 - got '{l}'"))?);
     }
     if no_symbols {
         params["symbols"] = json!(false);
@@ -2470,14 +2603,14 @@ fn cmd_generate(mut args: Vec<String>) -> Result<(), String> {
     if pronounceable {
         params["pronounceable"] = json!(true);
     }
+    let clear_after = copy.then(clipboard_secs);
     let value = call("util.generate", params)?;
-    if copy {
-        clip::copy_secret(value["value"].as_str().unwrap_or_default())?;
+    if let Some(secs) = clear_after {
+        clip::copy_secret(value["value"].as_str().unwrap_or_default(), secs)?;
         eprintln!(
-            "copied {} characters (about {} bits of entropy); the clipboard clears in {} seconds if still unchanged",
+            "copied {} characters (about {} bits of entropy); the clipboard clears in {secs} seconds if still unchanged",
             value["length"].as_u64().unwrap_or(0),
-            value["entropyBits"].as_u64().unwrap_or(0),
-            clip::CLEAR_AFTER_SECS
+            value["entropyBits"].as_u64().unwrap_or(0)
         );
     } else if as_json {
         println!("{value}");
@@ -2618,6 +2751,9 @@ fn cmd_approvals(mut args: Vec<String>) -> Result<(), String> {
 }
 
 fn cmd_backup(mut args: Vec<String>) -> Result<(), String> {
+    if take_bool_flag(&mut args, "--check") {
+        return care_cmds::cmd_backup_check(args);
+    }
     let retain: u64 = take_flag_value(&mut args, "--retain")
         .map(|s| {
             s.parse()

@@ -1,5 +1,5 @@
 {
-  "_comment": "Per-operation metadata for the broker's 111 operations. tools/gen_help.py holds this key set equal to the operations ops.rs dispatches, so a new operation without a row here fails the generator's --check. agent_reach: mcp = exposed as an MCP tool; capability_only = an agent-origin caller that holds the capability could send it to the broker socket, there is no MCP tool and an agent must not use it; human_only = needs Admin, the owner's login or presence, which an agent scope never carries; bootstrap = vault setup, unlock, step-up and lock operations any local process may send, which an agent never needs.",
+  "_comment": "Per-operation metadata for the broker's operations. tools/gen_help.py holds this key set equal to the operations ops.rs dispatches, so a new operation without a row here fails the generator's --check. agent_reach: mcp = exposed as an MCP tool; capability_only = an agent-origin caller that holds the capability could send it to the broker socket, there is no MCP tool and an agent must not use it; human_only = needs Admin, the owner's login or presence, which an agent scope never carries; bootstrap = vault setup, unlock, step-up and lock operations any local process may send, which an agent never needs.",
   "ops": {
     "agent.token_issue": {
       "capability": "admin",
@@ -195,6 +195,11 @@
       "capability": "admin",
       "agent_reach": "human_only",
       "summary": "Turn the machine lock off: the passphrase file goes back to its plain form; the device key stays. A fresh second factor and Touch ID when they are set up. Refused to agents."
+    },
+    "maintenance.backup_check": {
+      "capability": "admin",
+      "agent_reach": "human_only",
+      "summary": "Say whether a backup can be restored: opens it with its passphrase and runs the restore's own checks in memory, writing nothing (ADR-194). Signatures and the vault passphrase are not checked."
     },
     "maintenance.backup": {
       "capability": "admin",
@@ -520,6 +525,11 @@
       "capability": "none",
       "agent_reach": "human_only",
       "summary": "Mark the anomaly alarm as seen, so vault.status stops counting it in anomaliesUnseen. Owner only."
+    },
+    "entry.about_set": {
+      "capability": "update",
+      "agent_reach": "human_only",
+      "summary": "Set or clear what the owner writes about one entry: description, address, note and favourite (ADR-193). Only the keys sent change. The owner's login only; no value is read or rewritten."
     },
     "entry.tag_set": {
       "capability": "update",

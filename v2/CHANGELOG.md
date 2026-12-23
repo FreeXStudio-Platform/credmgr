@@ -26,7 +26,8 @@ The table is newest first (the version sections below run oldest first, with `[U
 
 | When | Version | What landed |
 |---|---|---|
-| 2026-12-23 | `2.11.0` (this tree, unsigned; not released yet) | Everything that can be turned on can be turned off or put back (ADR-192): a lost Touch ID key can be removed, project options change after creation, dismissed Tidy up suggestions stay away and can return, the doctor names missing secrets, and an update restarts the background service. |
+| 2026-12-24 | `2.12.0` (this tree, unsigned) | One Check-up instead of Verify, Doctor and Tidy up (ADR-194); a description, address, note and star on every credential (ADR-193); a backup can be tested; the remaining V1 features (ADR-195); a crash in the middle of a large save no longer locks the vault (ADR-196). |
+| 2026-12-23 | `2.11.0` (published as a GitHub pre-release, unsigned) | Everything that can be turned on can be turned off or put back (ADR-192): a lost Touch ID key can be removed, project options change after creation, dismissed Tidy up suggestions stay away and can return, the doctor names missing secrets, and an update restarts the background service. |
 | 2026-12-23 | `2.10.0` (published as a GitHub pre-release, unsigned) | Two-factor login can be turned off (ADR-191). Settings has six sections instead of thirteen, one "More options" button in each and no Lite or Pro mode; the integrity check runs by itself. Long project names work. Rotating an agent token keeps its agent connected. |
 | 2026-12-15 | `2.9.1` (published as a GitHub pre-release, unsigned) | A dependency patch to the desktop app: two advisories fixed (cookie, url) and a yanked crate replaced; the desktop app's dependencies are now checked in CI like the rest. No change to the vault, the broker or any file format. |
 | 2026-12-04 | `2.9.0` (published 2026-12-15 as a GitHub pre-release, unsigned) | One minor version per feature batch (ADR-189, ADR-190). `credmgr unlock` stops printing a login: `credmgr session -- <command>` or `unlock --export`, bound to this terminal (X08, ADR-184); agent tokens can be kept on disk once format 3 lands (X07, ADR-184); a locked Mac screen locks the vault (X09, ADR-188, macOS helper); the IPC crate, one folder-rules crate, per-OS clipboard and machine-lock seams, a Windows and Linux arm64 compile check, older-vault upgrade fixtures and a cross-OS journey harness (X03, X04, X05, X06, X13, X14, T12). |
@@ -53,6 +54,44 @@ The table is newest first (the version sections below run oldest first, with `[U
 ## [Unreleased]
 
 Nothing yet since `2.11.0`.
+
+## [2.12.0] — 2026-12-24 (unsigned, not notarised)
+
+One Check-up for the whole vault, the things from V1 that were still missing, and a repair for a fault that could lock you out (ADR-193 to
+ADR-196).
+
+### Fixed
+
+- **A crash or power cut in the middle of a large save could leave a vault that no longer opened.** It needed a save of several entries at once
+  (an import, a merge) or a save after one that had failed. The vault now opens again with nothing lost but the unfinished change, and the
+  doctor, Verify and the backup complete what was interrupted. Earlier versions have this fault: update before importing many entries.
+
+### Added
+
+- **Details on every credential:** a description, a web address, a private note and a favourite star. They are encrypted with the project. An
+  agent that can read a project can read the description and the address; only you can read the note. Command: `credmgr about`. Older 2.x
+  versions keep these texts untouched but do not show them.
+- **Check-up** replaces Verify integrity, Doctor and Tidy up. It looks at three things: this installation (two versions installed, a stopped or
+  outdated background service, leftover files, wrong permissions, low disk space, the age of the last backup), the vault's integrity, and your
+  entries (never used, no description, incomplete wallets, empty or placeholder values, notes that look like secrets, the same recovery phrase in
+  several entries). Moves it makes can be undone. Command: `credmgr doctor --check`.
+- **"Never used" is claimed only when the activity log is whole.** If a month is missing or was cut, CredMgr says it does not know.
+- **Test a backup** without restoring it: `credmgr backup --check`, or "Test a backup…" in Check-up.
+- **Search** finds descriptions, addresses, notes and tags, and filters by favourites, expiring, unused, `tag:` and `type:`. ⌘K opens it, and it
+  also lists commands.
+- **Generate** when adding an entry, up to 1,024 characters, with a letters, digits, `-` and `_` choice.
+- **Move several entries at once**, and see how often and when a credential was last used (counted on this Mac, never sent).
+- **Import can update existing entries**, after a preview; drop a `.env` file on the window to start.
+- **The clipboard timer can be changed:** 10 to 90 seconds.
+- Work folders, parent project, a project's own second factor and a new key for a project are in Project options → More options; a changed
+  setting can be put back from its history.
+
+### Changed
+
+- The scan compares values before names, has a time limit for each part, and skips projects that did not change.
+- Copying a V1 vault now brings descriptions, addresses and notes along. An address or description that looks like it holds a secret goes into the
+  private note instead.
+- 115 broker operations (`entry.about_set` and `maintenance.backup_check` are new); an AI agent can use neither. The vault format number is unchanged.
 
 ## [2.11.0] — 2026-12-23 (unsigned, not notarised)
 

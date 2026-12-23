@@ -367,6 +367,14 @@ impl BrokerState {
         // own earlier commit, so a crash anywhere below leaves it in place.
         self.persist_with_root(rk, now)
             .map_err(|e| internal(format!("saving the vault before sealing: {e}")))?;
+        // ADR-193: the archive holds one memory file, the committed one.
+        {
+            let held = self.lock_persist();
+            self.settle_memories_locked(&held, rk, Some(target))
+                .map_err(|e| {
+                    internal(format!("settling the project memory before sealing: {e}"))
+                })?;
+        }
 
         // --- S1 ----------------------------------------------------------------
         let live_node = self

@@ -251,6 +251,14 @@ fn opens_and_reads_back(release: &str) {
                 assert_eq!(&got[key], want, "{release}: {key} of {}", entry["name"]);
             }
         }
+        // ADR-193: an older vault has no descriptions, and says so; a 2.12.0 fixture lists what it was given.
+        let nothing = json!({ "description": null, "url": null, "note": null, "favourite": false });
+        assert_eq!(
+            &got["about"],
+            entry.get("about").unwrap_or(&nothing),
+            "{release}: about of {}",
+            entry["name"]
+        );
     }
     // The listing holds exactly the live entries of each node.
     for node in ["fxproj", "fxother"] {
@@ -349,6 +357,28 @@ fn an_rc2_vault_opens_and_reads_back() {
 #[test]
 fn an_rc3_vault_opens_and_reads_back() {
     opens_and_reads_back("rc3");
+}
+
+/// ADR-193: a vault whose project memory has shape 2, made by the real 2.12.0 (`scripts/make-vault-fixture.py` from that
+/// release's own `credmgrd`, with `about` on at least one entry). The fixture is made at the release, so until then
+/// there is nothing to open and the test says it did not run.
+#[test]
+fn a_2_12_0_vault_with_descriptions_opens_and_reads_back() {
+    let made = fixtures_dir().join("2.12.0/fixture.json");
+    if !made.exists() {
+        eprintln!("skipped: fixtures/vaults/2.12.0 is made when 2.12.0 is released");
+        return;
+    }
+    let meta: Value = serde_json::from_slice(&std::fs::read(made).unwrap()).unwrap();
+    assert!(
+        meta["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["about"]["note"].is_string()),
+        "the fixture has an entry with a note, or it proves nothing about shape 2"
+    );
+    opens_and_reads_back("2.12.0");
 }
 
 /// One request line over the real socket, one answer line back.

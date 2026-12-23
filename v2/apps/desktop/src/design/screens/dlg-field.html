@@ -35,9 +35,10 @@
         <textarea aria-label="field value" value="{{fdValue}}" onChange="{{onFdValue}}" readOnly="{{fdGenOn}}" rows="{{fdValueRows}}" style="font-family:var(--f-mono);font-size:var(--fs-sm);resize:vertical" placeholder="value (grows, multi-line)"></textarea>
       </div>
       <div role="group" aria-label="generate a value" style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-family:var(--f-mono);font-size:var(--fs-sm)">
-        <label style="display:flex;gap:6px;align-items:center">length <input type="number" aria-label="generated length" min="8" max="128" value="{{fdGl}}" onChange="{{onFdGl}}" style="width:72px;font-family:var(--f-mono)"></label>
-        <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{fdGs}}" onChange="{{onFdGs}}" style="width:auto">symbols</label>
+        <label style="display:flex;gap:6px;align-items:center">length <input type="number" aria-label="generated length" min="8" max="1024" value="{{fdGl}}" onChange="{{onFdGl}}" style="width:72px;font-family:var(--f-mono)"></label>
+        <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{fdGs}}" disabled="{{fdGsOff}}" onChange="{{onFdGs}}" style="width:auto">symbols</label>
         <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{fdGp}}" onChange="{{onFdGp}}" style="width:auto">pronounceable</label>
+      <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{fdGb}}" onChange="{{onFdGb}}" style="width:auto">letters, digits, - and _</label>
         <button class="k-btn" onClick="{{fdGenerate}}" title="util.generate">Generate</button>
         <sc-if value="{{fdGenOn}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{fdGenClear}}" style="border:none;color:var(--mute)">Clear</button></sc-if>
       </div>

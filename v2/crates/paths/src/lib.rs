@@ -13,6 +13,7 @@ use std::env;
 use std::path::{Path, PathBuf};
 
 pub mod agent_token_file;
+pub mod install;
 pub mod state;
 
 /// The folder inside a vault folder that holds runtime state: the broker socket and the rotation lock.

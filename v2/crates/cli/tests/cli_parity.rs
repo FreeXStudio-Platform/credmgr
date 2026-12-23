@@ -1924,7 +1924,7 @@ fn help_documents_every_new_command_and_policy_flag() {
         "credmgr notes show <id>",
         "credmgr notes set <id> [--file <path>]",
         "credmgr notes clear <id>",
-        "credmgr generate [--length <n>] [--no-symbols] [--pronounceable | --hex] [--copy | --json]",
+        "credmgr generate [--length <n>] [--no-symbols] [--pronounceable | --hex | --base64url] [--copy | --json]",
         "credmgr approve <request> [--deny] [--code-on-argv <n>]",
         "credmgr gate verify [--code-on-argv <n>]",
         "credmgr approvals [<request>] [--json]",
@@ -1996,7 +1996,7 @@ fn generate_refuses_a_bad_length_and_a_stray_argument_without_calling_for_a_valu
     let owner = fx.owner();
     for args in [
         &["generate", "--length", "7"][..],
-        &["generate", "--length", "129"],
+        &["generate", "--length", "1025"],
         &["generate", "--length", "many"],
     ] {
         let out = run(&fx, &fx.acme_workdir, args, Some(&owner), None);
@@ -2007,7 +2007,7 @@ fn generate_refuses_a_bad_length_and_a_stray_argument_without_calling_for_a_valu
             out.stdout
         );
         assert!(
-            out.stderr.contains('8') && out.stderr.contains("128"),
+            out.stderr.contains('8') && out.stderr.contains("1024"),
             "{}",
             out.stderr
         );

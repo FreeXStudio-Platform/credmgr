@@ -195,7 +195,7 @@ export const inspectorMethods = {
     this.setState(st=>({reveals:{...st.reveals,[key]:until}}));
   },
   /**
-   * Copy one field.  The shell reveals ONLY that field Rust-side and writes the concealed clipboard (cleared after 30 s, on lock and
+   * Copy one field.  The shell reveals ONLY that field Rust-side and writes the concealed clipboard (cleared after the time in Settings, on lock and
    * on quit); the value never enters this page.  If this build has no such command nothing is copied and the user is told.
    * A secret is never written with navigator.clipboard.
    */
@@ -271,6 +271,7 @@ export const inspectorMethods = {
     // inspector
     const inspEntriesArr=isOrphan?v.orphans.map(orphanEntry):(sel?(v.entries[sel.id]||[]):[]);
     const tagOn=isOrphan?'':activeTagFilter(s.tagFilter,nodeId,inspEntriesArr); // the tag filter on this node's list (ADR-167); the empty and open-entry checks below keep reading the whole list
+    const picking=!!(s.picking&&nodeId&&!isOrphan&&s.picking.node===nodeId&&inspEntriesArr.length>1&&!(sel&&sel.gate.locked)); // the list is being ticked for a move (move.js)
     const openE=s.openEntry?inspEntriesArr.find(x=>x.id===s.openEntry):null;
     // The one place that knows which entry is open: whatever route opened it (graph dot, list, search, keyboard), the previous entry's values go.
     if(!this._openingOrphan)this.model.retainSecretsFor(openE&&nodeId?nodeId:null,openE?openE.id:null); // (not while an orphaned item is being opened: its reveal is in flight before openEntry is set)
@@ -311,7 +312,7 @@ export const inspectorMethods = {
         revealAria:counting?'hide, re-masks in '+Math.round(span/1000)+' seconds':(totp?'show code':'reveal'),
         revealTitle:totp?'the current code, valid until the next 30 s step':'visible '+(s.revealWindowSecs||20)+' s, then re-masks',
         reveal:()=>this.toggleReveal(nodeId,openE,f,i),
-        canCopy:!totp&&!isOrphan, copyLabel:(s.copied[key]&&s.copied[key]>now)?'copied':'copy', copy:()=>this.copyField(nodeId,openE,f,i),
+        canCopy:!totp&&!isOrphan, copyLabel:(s.copied[key]&&s.copied[key]>now)?'copied':'copy', copyTitle:'concealed clipboard · cleared after '+(s.clipboardClearSecs||30)+' s', copy:()=>this.copyField(nodeId,openE,f,i),
         isTotp:totp, showSeed:()=>this.showTotpSeed(nodeId,openE,f),
         seedLabel:seedLive?'hide seed':'show seed', seedTitle:seedLive?'hide the seed only; a code shown beside it stays':'showing a seed needs Touch ID',
         seedHint:!isOrphan&&!totp&&f.possibleSeed===true, // ADR-111: the broker says this could be a 2FA seed that is typed as something else
@@ -341,7 +342,7 @@ export const inspectorMethods = {
       inspTfGive:()=>{ if(sel)this.askSecondFactor({node:sel.id,give:true}); },
       inspTf:tfOn, inspTfLabel:tfOn?'second factor given · '+tfLab:'', // the window is vault-wide, so the countdown shows on every node that asks
       inspNameHidden:!!(sel&&sel.nameHidden), // ADR-083: this login is the owner and still sees the name; everyone else gets an opaque row
-      inspEntries:isOrphan?[]:filterByTag(inspEntriesArr,tagOn).map(en=>({name:en.name,type:en.type,totp:en.totp,sens:en.sensitivity==='critical'?'3px solid var(--danger)':en.sensitivity==='high'?'3px solid var(--bone)':en.sensitivity==='medium'?'2px solid var(--mute)':'1px solid var(--faint)',open:()=>this.openEntryDetail(nodeId,en)})),
+      inspEntries:isOrphan?[]:filterByTag(inspEntriesArr,tagOn).map(en=>({pick:picking,notPick:!picking,picked:picking&&s.picking.ids.includes(en.id),toggle:()=>this.togglePick(en.id),name:en.name,type:en.type,totp:en.totp,sens:en.sensitivity==='critical'?'3px solid var(--danger)':en.sensitivity==='high'?'3px solid var(--bone)':en.sensitivity==='medium'?'2px solid var(--mute)':'1px solid var(--faint)',open:()=>this.openEntryDetail(nodeId,en)})),
       inspEmpty:!!sel&&!inspEntriesArr.length&&!unreadable,
       inspUnreadable:!!unreadable,
       inspUnreadableCode:unreadable||'',

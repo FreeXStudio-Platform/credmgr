@@ -187,6 +187,8 @@ export type BridgeLocalCode =
    * 500 pairs, or more than 4 MiB.
    */
   | "invalid_env"
+  /** ADR-194: `installCheck` was asked for a repair it does not have. Nothing was changed. */
+  | "unknown_repair"
   /** `appIconSet` was given an id outside {@link APP_ICON_IDS}. Nothing changed. */
   | "unknown_icon"
   /** `appIconSet`: the OS or the window refused the icon. */
@@ -406,6 +408,19 @@ export interface EntryListRow {
   aliases?: string[];
   /** ADR-167: the entry's tags (lower-cased labels). Absent when it has none. */
   tags?: string[];
+  /** ADR-193: the entry's description. This and the next two are absent when the project's sealed memory was not read (locked, or {@link EntryList.aboutUnreadable}). */
+  description?: string | null;
+  favourite?: boolean;
+  /** There is a private note; its text comes with {@link entryGet} only. */
+  hasNote?: boolean;
+}
+
+/** ADR-193: the details of an entry. `note` and `favourite` only for the owner's login; agents may read the other two. */
+export interface EntryAbout {
+  description: string | null;
+  url: string | null;
+  note?: string | null;
+  favourite?: boolean;
 }
 
 export interface EntryList {
@@ -420,6 +435,8 @@ export interface EntryList {
   entries: EntryListRow[];
   /** Keep it: every later mutation of an entry here must echo it (F-9). */
   generation: number;
+  /** ADR-193: the project's details could not be read. Nothing is known about them; it does not mean there are none. */
+  aboutUnreadable?: boolean;
 }
 
 // --- Fields (ADR-078) --------------------------------------------------------
@@ -528,6 +545,9 @@ export interface EntryMeta {
   aliases?: string[];
   /** ADR-167: the entry's tags. Absent when it has none (and when the node hides its names from this caller). */
   tags?: string[];
+  /** ADR-193: the entry's details; `null` when they could not be read (`aboutUnreadable`). Absent from an older broker. */
+  about?: EntryAbout | null;
+  aboutUnreadable?: boolean;
 }
 
 /** One revealed field. The value is the plaintext: do not log, cache, or retain it. */
@@ -825,10 +845,7 @@ export const nodeList = () => invoke<{ nodes: string[] }>("node_list");
 export const nodeCreate = (id: string, label: string, parentId: string, workdirs?: string[]) =>
   invoke<{ node: string; created: true; audit?: string; warnings?: NameWarning[] }>("node_create", { id, label, parentId, workdirs });
 
-/**
- * Replaces a node's bound directories — absolute, existing, one directory to one node. `[]` clears.
- * @no-ui-caller no screen yet (register row F35): a node's work folders are set when it is created (node_create); changing them later is `credmgr node workdir`.
- */
+/** Replaces a node's bound directories — absolute, existing, one directory to one node. `[]` clears. */
 export const nodeSetWorkdirs = (node: string, workdirs: string[]) =>
   invoke<{ node: string; workdirs: string[]; audit?: string }>("node_set_workdirs", { node, workdirs });
 
@@ -915,10 +932,7 @@ export const nodeSeal = (node: string) =>
 export const nodeRestore = (node: string) =>
   invoke<{ node: string; restored: true; audit?: string }>("node_restore", { node });
 
-/**
- * Needs a Touch ID proof (F-8, ADR-098), which the shell attaches itself on `presence_required`. `reason` must be ≥ 8 characters.
- * @no-ui-caller no screen yet: moving a node under another parent is `credmgr node reparent` (Touch ID, ADR-098).
- */
+/** Needs a Touch ID proof (F-8, ADR-098), which the shell attaches itself on `presence_required`. `reason` must be ≥ 8 characters. */
 export const nodeReparent = (node: string, newParent: string, reason: string) =>
   invoke<Record<string, unknown>>("node_reparent", { node, newParent, reason });
 
@@ -1065,24 +1079,36 @@ export interface EnvPair {
 }
 
 /** What one pair of an import would become (ADR-122). */
-export type ImportStatus = "new" | "exists" | "duplicate" | "empty" | "invalid";
+export type ImportStatus =
+  | "new"
+  | "exists"
+  | "duplicate"
+  | "empty"
+  | "invalid"
+  /** ADR-195, only with `onConflict: "update"`: the entry has another value now / the same value / several fields (so it is left alone). */
+  | "updated"
+  | "unchanged"
+  | "several_fields";
 
 /**
  * A parsed `.env` file into one node (ADR-122). `dryRun: true` writes nothing and says, for every pair, what it would become and which
  * existing names it resembles; without it the `new` pairs are written, each as its own entry with its own audit record. `onConflict`
- * is `"refuse"` (the default: one conflicting pair and nothing is written) or `"skip"`. No answer carries a value.
+ * is `"refuse"` (the default: one conflicting pair and nothing is written), `"skip"`, or `"update"` (ADR-195, the owner's login only, its dry run
+ * included): an existing one-field entry with another value gets the new one, each with its own `undo` id. No answer carries a value.
  */
-export const entryImportEnv = (node: string, entries: EnvPair[], dryRun?: boolean, onConflict?: "refuse" | "skip") =>
+export const entryImportEnv = (node: string, entries: EnvPair[], dryRun?: boolean, onConflict?: "refuse" | "skip" | "update") =>
   invoke<{
     node: string;
     dryRun?: boolean;
     total: number;
-    counts: Record<ImportStatus, number>;
+    counts: Partial<Record<ImportStatus, number>>;
     /** Dry run only. */
     items?: { name: string; status: ImportStatus; similar?: NearName[] }[];
     /** Write only. */
     created?: { name: string; entry: string; pending: boolean; fieldCount: number }[];
     skipped?: { name: string; status: ImportStatus }[];
+    /** `"update"` only: `undo` is the id {@link entryUndo} takes; `null` when no record could be written. */
+    updated?: { name: string; entry: string; undo: string | null }[];
     complete?: boolean;
     failed?: { index: number; name: string; error: string } | null;
     generation?: number | null;
@@ -1258,9 +1284,28 @@ export const totpCode = (node: string, entry: string, field?: string) =>
 export const totpSeed = (node: string, entry: string, field?: string) =>
   invoke<Record<string, unknown>>("totp_seed", { node, entry, field });
 
-/** Results the caller may not see are omitted silently — never a denial. */
-export const search = (term: string) =>
-  invoke<{ results: Array<{ node: string; id: string; name: string }> }>("search", { term });
+/** What narrows a search (ADR-195). `type`, `favourite` and `unused` are the owner's login only. */
+export interface SearchFilter {
+  tag?: string;
+  type?: string;
+  favourite?: boolean;
+  unused?: boolean;
+}
+
+/** One hit. `matched` says what the words were found in; absent when only a filter was given. */
+export interface SearchHit {
+  node: string;
+  id: string;
+  name: string;
+  matched?: string;
+}
+
+/**
+ * Results the caller may not see are omitted silently — never a denial. `term` may be empty beside a filter.
+ * `usageUnknown`: the audit log cannot say what is unused, so `unused` lists nothing; that is not "nothing is unused".
+ */
+export const search = (term: string, { tag, type, favourite, unused }: SearchFilter = {}) =>
+  invoke<{ results: SearchHit[]; usageUnknown?: boolean }>("search", { term, tag, type, favourite, unused });
 
 /** `limit` defaults to 50 broker-side, clamped to 1…500. */
 export const auditTail = (limit?: number) =>
@@ -1282,23 +1327,49 @@ export const maintenanceVerify = () =>
  * `apply` defaults to true broker-side; `rebuildRegistry` needs `passphrase` and Admin.
  * `purgeExpiredSeals` (ADR-089) destroys the retained originals of nodes sealed more than seven days
  * ago - the fixes then say `purged-expired-seal`; with `apply: false` it lists `would-purge-expired-seal`.
+ * `setAsideMemory` (ADR-193; `apply` must be given with it): moves that project's unreadable descriptions aside, so that new ones can be written.
  */
 export const maintenanceDoctor = (
   apply?: boolean,
   rebuildRegistry?: boolean,
   passphrase?: string,
   purgeExpiredSeals?: boolean,
+  setAsideMemory?: string,
 ) =>
   invoke<{
     applied: boolean;
     fixCount: number;
     fixes: Array<Record<string, unknown>>;
-    unfixable: NodeProblem[];
+    /** `type: "about_unreadable"` (ADR-193): that project's descriptions cannot be read; `setAsideMemory` or a backup is the way on. */
+    unfixable: Array<NodeProblem & { type?: string }>;
     /** ADR-192: nothing is left to fix. Absent from a broker older than 2.11.0, whose doctor did not read the secret files. */
     healthy?: boolean;
     nodesChecked?: number;
     warnings?: NodeProblem[];
-  }>("maintenance_doctor", { apply, rebuildRegistry, passphrase, purgeExpiredSeals });
+    /** ADR-194: the newest backup (Unix seconds, `null` for none) and how many there are. */
+    backup?: { newestAt: number | null; count: number };
+  }>("maintenance_doctor", { apply, rebuildRegistry, passphrase, purgeExpiredSeals, setAsideMemory });
+
+/** What {@link maintenanceBackupCheck} answers. Counts and plain reasons, never a name or a value. */
+export interface BackupCheck {
+  file: string;
+  createdAt: number | null;
+  /** Every step of a restore up to writing would work with this passphrase. */
+  restorable: boolean;
+  problems: string[];
+  /** What a restore would go through with and the person should know first. Absent from a broker that does not say. */
+  warnings?: string[];
+  /** The backup holds everything a restore needs. */
+  complete: boolean;
+  projects: number;
+  entries: number;
+  /** Always true: the check cannot know whether the owner still has the vault passphrase of that day. */
+  needsVaultPassphrase: true;
+}
+
+/** Whether a restore of this backup would go through (ADR-194), in the broker's memory: nothing is written. It does not test signatures or that each entry opens. `file` is a backup's name; without it, the newest. */
+export const maintenanceBackupCheck = (passphrase: string, file?: string) =>
+  invoke<BackupCheck>("maintenance_backup_check", { passphrase, file });
 
 /**
  * `retain` defaults to 14 broker-side. `pruned` is the NAMES of the older archives removed (an
@@ -1424,10 +1495,7 @@ export interface ExpiringEntry {
   expired: boolean;
 }
 
-/**
- * Entries that expire within `days` (the broker's 30 when absent), already expired included, soonest first; one node or every one.
- * @no-ui-caller no screen yet (register row F35): each entry's expiry chip and Tidy up's expired and expiring findings cover it in the app; the due list is `credmgr expiring`.
- */
+/** Entries that expire within `days` (the broker's 30 when absent), already expired included, soonest first; one node or every one. */
 export const entryExpiring = (node?: string, days?: number) =>
   invoke<{ days: number; now: number; entries: ExpiringEntry[] }>("entry_expiring", { node, days });
 
@@ -1535,8 +1603,15 @@ export const agentTokenRevoke = (id: string) =>
   invoke<{ revoked: true; id: string; label: string; node: string }>("agent_token_revoke", { id });
 
 /** Names and aliases on one node that contain `term` (case-insensitive), only those carrying `tag` when given (ADR-167). Never values. */
-export const entrySearch = (node: string, term: string, tag?: string) =>
-  invoke<{ node: string; results: Array<{ id: string; name: string; alias?: string }> }>("entry_search", { node, term, tag });
+export const entrySearch = (node: string, term: string, { tag, type, favourite, unused }: SearchFilter = {}) =>
+  invoke<{ node: string; results: Array<{ id: string; name: string; alias?: string; matched?: string }>; usageUnknown?: boolean }>("entry_search", {
+    node,
+    term,
+    tag,
+    type,
+    favourite,
+    unused,
+  });
 
 /** Which entry a vault-global short reference names; `not_found` for one the caller could not list. */
 export const entryGetByRef = (reference: number) =>
@@ -1584,8 +1659,8 @@ export interface DoctorEntry {
 
 /** What a finding proposes. `op` is `"entry.move"` only for a move the app can apply, with `move` holding that call's params. */
 export interface DoctorProposal {
-  action: "move_to_parent" | "move_to_project" | "share" | "merge" | "remove_copies" | "rename_or_merge";
-  op: "entry.move" | null;
+  action: "move_to_parent" | "move_to_project" | "share" | "merge" | "remove_copies" | "rename_or_merge" | "group_as_wallet" | "revoke";
+  op: "entry.move" | "entry.tag_set" | "agent.token_revoke" | null;
   to?: string;
   toLabel?: string | null;
   move?: { node: string; entry: string; to: string; generation: number };
@@ -1594,7 +1669,24 @@ export interface DoctorProposal {
 }
 
 /** The kinds a report carries, in the order the app shows them. */
-export type DoctorKind = "duplicate_value" | "misfiled" | "similar_names" | "weak" | "mistyped" | "expired" | "expiring" | "stale";
+export type DoctorKind =
+  | "duplicate_value"
+  | "misfiled"
+  | "similar_names"
+  | "weak"
+  | "mistyped"
+  | "expired"
+  | "expiring"
+  | "stale"
+  // ADR-194
+  | "same_seed"
+  | "placeholder"
+  | "note_as_secret"
+  | "empty"
+  | "incomplete_wallet"
+  | "never_used"
+  | "unused_agent_token"
+  | "undescribed";
 
 /** One finding of {@link vaultDoctorScan}. Which optional keys are present depends on `kind`. */
 export interface DoctorFinding {
@@ -1609,7 +1701,26 @@ export interface DoctorFinding {
   field?: string;
   fieldLabel?: string;
   reasons?: string[];
-  reason?: "otpauth_uri" | "live_key_in_test" | "test_key_in_live";
+  /** mistyped, or incomplete_wallet (`no_key`, `no_address`). */
+  reason?: "otpauth_uri" | "live_key_in_test" | "test_key_in_live" | "no_key" | "no_address";
+  /** same_seed: the tags every entry of the group already shares. The finding stays after they are grouped. */
+  sharedTags?: string[];
+  /** never_used: since when the audit log can say so. */
+  since?: number;
+  /** undescribed: one finding per project. `count` is how many entries have no description; `entries` may be fewer. */
+  node?: string;
+  nodeLabel?: string | null;
+  count?: number;
+  /** unused_agent_token: the token, by its public id and label; `entries` is empty. */
+  token?: {
+    id: string;
+    node: string;
+    nodeLabel: string | null;
+    label: string;
+    createdAt: number;
+    lastUsedAt: number | null;
+    expiresAt: number | null;
+  };
   /** expired / expiring: the date, from the manifest or from a JWT's own `exp`. */
   expiresAt?: number;
   source?: "manifest" | "jwt";
@@ -1630,10 +1741,14 @@ export interface DoctorReport {
   entriesScanned: number;
   valuesChecked: number;
   /** Nodes not read (`what: "all"`) or read by name only (`what: "values"`), and why. */
-  skipped: { node: string; nodeLabel: string; reason: "locked" | "second_factor" | "not_listed"; what: "all" | "values" }[];
+  skipped: { node: string; nodeLabel: string; reason: "locked" | "second_factor" | "not_listed" | "about_unreadable"; what: "all" | "values" | "descriptions" }[];
   /** The scan stopped at its entry, time or findings limit. */
   truncated: boolean;
-  counts: Record<DoctorKind, number>;
+  /** ADR-194: which part was cut short. */
+  truncatedPhases?: { metadata: boolean; values: boolean; names: boolean; usage: boolean };
+  /** ADR-194: projects unchanged since the last check, whose values were not read again. */
+  cachedProjects?: number;
+  counts: Partial<Record<DoctorKind, number>>;
   /** ADR-192: how many dismissed groups the scan met (left out of `findings` unless asked for). Absent from an older broker. */
   dismissed?: number;
   findings: DoctorFinding[];
@@ -1644,8 +1759,8 @@ export interface DoctorReport {
  * none carries a value, a digest or a part of one. A move proposal carries the exact `entry.move` params, applied one by one through the
  * entry inspector's Move dialog (which asks for its own second factor and Touch ID).
  */
-export const vaultDoctorScan = (staleDays?: number, expiringDays?: number, includeDismissed?: boolean) =>
-  invoke<DoctorReport>("vault_doctor_scan", { staleDays, expiringDays, includeDismissed });
+export const vaultDoctorScan = (staleDays?: number, expiringDays?: number, includeDismissed?: boolean, fresh?: boolean) =>
+  invoke<DoctorReport>("vault_doctor_scan", { staleDays, expiringDays, includeDismissed, fresh });
 
 /** One move of a doctor plan, exactly as the scan's proposal carried it (`DoctorProposal.move`). */
 export type DoctorMove = { node: string; entry: string; to: string; generation: number };
@@ -1660,6 +1775,8 @@ export interface DoctorApplied {
   stopped?: { index: number; node: string; entry: string; to: string; code: string; message: string | null };
   /** How many moves of the plan were not applied. */
   notApplied: number;
+  /** ADR-194: the moves that put back what was applied, for this same command with a new proof; `conflict` once a project changed. */
+  undo?: { moves: DoctorMove[] };
   audit?: string;
 }
 
@@ -1683,6 +1800,26 @@ export const entryTagSet = (node: string, entry: string, generation: number, tag
     entry,
     generation,
     tags,
+  });
+
+/**
+ * Changes an entry's details (ADR-193): only the keys given change, `""` clears one. The owner's login only, no second factor; metadata,
+ * so no value is read. At most 200 characters of description, 2 000 of address (http or https), 4 000 of note.
+ */
+export const entryAboutSet = (
+  node: string,
+  entry: string,
+  generation: number,
+  { description, url, note, favourite }: { description?: string; url?: string; note?: string; favourite?: boolean },
+) =>
+  invoke<{ node: string; entry: string; about: EntryAbout; generation: number; audit?: string }>("entry_about_set", {
+    node,
+    entry,
+    generation,
+    description,
+    url,
+    note,
+    favourite,
   });
 
 /** One entry of a merge suggestion (ADR-168). Never a value. */
@@ -1735,6 +1872,8 @@ export interface MergeResult {
   generation: number;
   key?: string;
   audit?: string;
+  /** ADR-193: the merge is done, but the descriptions and notes of the removed entries could not be carried over. */
+  aboutNotMerged?: boolean;
 }
 
 /** Merge suggestions inside one node (ADR-168). The owner's login only; read-only. */
@@ -1751,14 +1890,14 @@ export const mergeApply = (node: string, keep: string, drop: string[], generatio
 
 /**
  * Merge one suggestion, only when its values are all identical (ADR-168). A fresh second factor.
- * @no-ui-caller no screen yet (ADR-168): the app offers Merge and Dismiss in Tidy up; this one is the command line's `credmgr merge auto`.
+ * @no-ui-caller the check-up offers the same per group, with the entries in view before they are merged; this one serves `credmgr merge auto`.
  */
 export const mergeAuto = (node: string, key: string, generation: number) =>
   invoke<MergeResult>("merge_auto", { node, key, generation });
 
 /**
  * Every open identical suggestion (ADR-168): a dry run unless `apply` is `true` (then `generation` and a fresh second factor).
- * @no-ui-caller no screen yet (ADR-168): the app offers Merge and Dismiss in Tidy up; this one is the command line's `credmgr merge auto-all`.
+ * @no-ui-caller the check-up offers the same per group, with the entries in view before they are merged; this one serves `credmgr merge auto-all`.
  */
 export const mergeAutoAll = (node: string, apply?: boolean, generation?: number) =>
   invoke<{
@@ -1775,13 +1914,13 @@ export const mergeAutoAll = (node: string, apply?: boolean, generation?: number)
 export const mergeDismiss = (node: string, key: string) =>
   invoke<{ node: string; key: string; dismissed: true; generation: number; audit?: string }>("merge_dismiss", { node, key });
 
-/** Forget one dismissal (ADR-168): Tidy up's "Put back". */
+/** Forget one dismissal (ADR-168): the check-up's "Put back". */
 export const mergeUndismiss = (node: string, key: string) =>
   invoke<{ node: string; key: string; restored: boolean; generation: number; audit?: string }>("merge_undismiss", { node, key });
 
 /**
  * What the node remembers as dismissed (ADR-168), newest first; `name` is `null` for an entry no longer in the node.
- * @no-ui-caller no screen yet (ADR-168): the app offers Merge and Dismiss in Tidy up; this one is the command line's `credmgr merge dismissed`.
+ * @no-ui-caller the check-up lists dismissed groups from its own scan, each with "Put back"; this one serves `credmgr merge dismissed`.
  */
 export const mergeDismissedList = (node: string) =>
   invoke<{ node: string; dismissed: Array<{ key: string; entries: Array<{ entry: string; name: string | null }>; dismissedAt: number }> }>(
@@ -1789,10 +1928,7 @@ export const mergeDismissedList = (node: string) =>
     { node },
   );
 
-/**
- * Forget every dismissal on the node (ADR-168).
- * @no-ui-caller no screen yet (ADR-168): the app offers Merge and Dismiss in Tidy up; this one is the command line's `credmgr merge restore-all`.
- */
+/** Forget every dismissal on the node (ADR-168): the check-up's "Put all back". */
 export const mergeRestoreAll = (node: string) =>
   invoke<{ node: string; restored: number; generation: number; audit?: string }>("merge_restore_all", { node });
 
@@ -1803,14 +1939,16 @@ export type GeneratedPassword = {
   length: number;
   symbols: boolean;
   pronounceable: boolean;
+  /** Letters, digits, `-` and `_` only (ADR-195). Absent from an older broker. */
+  base64url?: boolean;
   /** An estimate: length × log₂ of the pool (pronounceable counts consonants and vowels separately). */
   entropyBits: number;
 };
 
 /**
- * Makes a password in the broker, never in page JavaScript. Every option is optional: `length` 8-128
+ * Makes a password in the broker, never in page JavaScript. Every option is optional: `length` 8-1024
  * (default 20), `symbols` (default on), `pronounceable` (default off), `hex` (default off; lower-case hex,
- * refused with `pronounceable` or `symbols: true`). Needs `create` or `update`.
+ * refused with `pronounceable` or `symbols: true`), `base64url` (letters, digits, `-` and `_`; alone, like `hex`). Needs `create` or `update`.
  * Not an MCP tool.
  */
 export const utilGenerate = (
@@ -1818,7 +1956,8 @@ export const utilGenerate = (
   symbols?: boolean,
   pronounceable?: boolean,
   hex?: boolean,
-) => invoke<GeneratedPassword>("util_generate", { length, symbols, pronounceable, hex });
+  base64url?: boolean,
+) => invoke<GeneratedPassword>("util_generate", { length, symbols, pronounceable, hex, base64url });
 
 // ---------------------------------------------------------------------------
 // The shell's own commands and events
@@ -1840,7 +1979,7 @@ export interface CopyReceipt {
  * webview**. The shell reveals it Rust-side (the same audited, token-bearing path
  * as `entryReveal`, so every denial arrives unchanged), writes it with the
  * concealed and transient pasteboard markers that clipboard managers honour, and
- * empties the clipboard after `clearAfterSeconds` (30) only if it still holds
+ * empties the clipboard after `clearAfterSeconds` (the owner's setting, 10 to 90; the page cannot pass one) only if it still holds
  * this copy. The clipboard is also emptied, on the same condition, when the vault
  * locks (including on sleep and screen lock) and when the app quits. It is not
  * emptied when the window loses focus: that would make pasting into the app you
@@ -2015,9 +2154,7 @@ export const settingsList = (node?: string) =>
 export const settingsGet = (id: string, node?: string) => invoke<SettingView>("settings_get", { id, node });
 export const settingsSet = (id: string, value: unknown, reason: string, node?: string) =>
   invoke<SettingSetResult>("settings_set", { id, value, reason, node });
-/**
- * @no-ui-caller no screen yet (register row F35): the switchboard shows each setting and its history; a revert is `credmgr settings revert` or the MCP tool credmgr_settings_revert.
- */
+/** Puts a setting back to what it was before `change`: "Put back" on a row of the switchboard's history. */
 export const settingsRevert = (change: string, reason?: string) => invoke<SettingSetResult>("settings_revert", { change, reason });
 /**
  * @no-ui-caller the app lists waiting setting requests with settings_request_list, which carries each request whole; settings_request_get serves the CLI and MCP.
@@ -2504,10 +2641,7 @@ export const agentPrompt = (node: string, reachable: string[], level: SecurityLe
 
 // -- 2.0.0 broker features (ADR-130…134) ---------------------------------------------------------
 
-/**
- * Replace a node's key and re-seal everything sealed to the old one. Costs a fresh second factor and Touch ID.
- * @no-ui-caller no screen yet (register row F35): a new key for a node is `credmgr node rekey` (ADR-130).
- */
+/** Replace a node's key and re-seal everything sealed to the old one. Costs a fresh second factor and Touch ID. */
 export const nodeRekey = (node: string) =>
   invoke<{ node: string; publicKey: string; entries: number; note: boolean; history: number; removed: number }>(
     "node_rekey",
@@ -2532,7 +2666,7 @@ export const orphanDestroy = (confirm: string, count: number, entries?: string[]
 
 /**
  * Entries whose field VALUES contain `term`: node, id and name only - never a value. Needs `reveal`; rate limited.
- * @no-ui-caller no screen yet (register row F35): a search of values needs the reveal capability and is rate limited; `credmgr search --content`.
+ * @no-ui-caller it reads every value and is rate limited, and beside the ordinary search it would be pressed by mistake; `credmgr search --content`.
  */
 export const searchContent = (term: string, node?: string) =>
   invoke<{ results: Array<{ node: string; id: string; name: string }>; truncated: boolean }>("search_content", {
@@ -2543,7 +2677,7 @@ export const searchContent = (term: string, node?: string) =>
 /**
  * An age-encrypted archive of a node, built inside the broker (base64). Give a passphrase (12+ characters)
  * or age recipients. Costs a fresh second factor and Touch ID. 2FA seeds are left out and counted.
- * @no-ui-caller no screen yet (register row F35): the archive comes back as base64 and the app has no save-to-file path (no file plugin, ADR-166 §7); `credmgr node export`.
+ * @no-ui-caller the app has no way to save a file (ADR-166 §7), and this archive comes back as text; `credmgr node export`.
  */
 export const nodeExport = (node: string, passphrase?: string, recipients?: string[]) =>
   invoke<{ node: string; format: "age-v1"; entries: number; omittedSeeds: number; archive: string }>(
@@ -2553,17 +2687,11 @@ export const nodeExport = (node: string, passphrase?: string, recipients?: strin
 
 // -- A node's own second factor (ADR-135) ----------------------------------------------------
 
-/**
- * Begin giving a project a second factor of its own. Not for `global` (use the vault's own `vaultGateEnroll*`).
- * @no-ui-caller no screen yet (register row F35): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
- */
+/** Begin giving a project a second factor of its own. Not for `global` (use the vault's own `vaultGateEnroll*`). */
 export const nodeGateEnrollBegin = (node: string) =>
   invoke<{ node: string; otpauthUri: string }>("node_gate_enroll_begin", { node });
 
-/**
- * Confirm it with one valid code; the project's own ten recovery codes come back once.
- * @no-ui-caller no screen yet (register row F35): a project's own second factor (ADR-135) is set up with `credmgr node gate enroll`.
- */
+/** Confirm it with one valid code; the project's own ten recovery codes come back once. */
 export const nodeGateEnrollConfirm = (node: string, code: string) =>
   invoke<{ node: string; recoveryCodes: string[] }>("node_gate_enroll_confirm", { node, code });
 
@@ -2574,7 +2702,6 @@ export const nodeGateVerify = (node: string, code: string) =>
 /**
  * Remove a project's own second factor. With neither optional it needs its fresh code and Touch ID; with
  * the vault `passphrase` and the root `recoveryCode` together it is the last door for a lost authenticator.
- * @no-ui-caller no screen yet (register row F35): removing a project's own second factor (ADR-135) is `credmgr node gate remove`.
  */
 export const nodeGateRemove = (node: string, passphrase?: string, recoveryCode?: string) =>
   invoke<{ node: string; removed: boolean }>("node_gate_remove", { node, passphrase, recoveryCode });
@@ -2595,8 +2722,33 @@ export interface AuditReport {
   };
   presence: { uses: number; byOp: Array<{ op: string; count: number }>; refused: number };
   chain: { months: string[]; verified: boolean };
+  /** ADR-194, only when asked for: how often each entry was used, from the local audit log. An entry not in it was not used in that time. */
+  usage?: { since: number; truncated: boolean; entries: Array<{ node: string; entry: string; uses: number; lastUsedAt: number }> };
 }
 
 /** A summary of the audit log for `[from, to)` (unix seconds). No values, no entry names. */
-export const auditReport = (from: number, to: number, node?: string) =>
-  invoke<AuditReport>("audit_report", { from, to, node });
+export const auditReport = (from: number, to: number, node?: string, usage?: boolean) =>
+  invoke<AuditReport>("audit_report", { from, to, node, usage });
+
+// -- The check-up, part A: this installation (ADR-194). Not a broker op: the shell reads the Mac itself. --------------
+
+export type InstallRepair = "permissions" | "leftovers" | "restart_service" | "reinstall_service";
+
+export interface InstallFinding {
+  id: "two_commands" | "version_mismatch" | "service_stopped" | "service_missing_program" | "service_slow" | "permissions" | "leftovers" | "disk_low";
+  severity: "error" | "warn" | "info";
+  text: string;
+  items: Array<{ path: string; note: string }>;
+  repair: InstallRepair | null;
+}
+
+export interface InstallReport {
+  findings: InstallFinding[];
+  /** What could not be looked at. Never counts as "nothing found". */
+  skipped: Array<{ id: string; reason: "sandbox" | "platform" | "no_answer" | "unreadable" }>;
+  /** Only after a repair: what it did, beside the new report. */
+  repaired?: { done: string[]; failed: Array<{ path: string; reason: string }> };
+}
+
+/** Without `repair` it only looks. `leftovers` removes exactly what the last report listed; the page names no path. */
+export const installCheck = (repair?: "permissions" | "leftovers") => invoke<InstallReport>("install_check", { repair });

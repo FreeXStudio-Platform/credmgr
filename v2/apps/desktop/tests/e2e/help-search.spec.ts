@@ -50,7 +50,7 @@ test("typing filters the list live, ranks a title match first, and hides the sho
   expect(n).toBeGreaterThan(2);
   expect(n).toBeLessThan(TOTAL);
   await expect(topics(app)).toHaveCount(n); // the announced number is the number shown
-  await expect(topics(app).first()).toContainText(/Backup retention|Restore a backup/); // a title match (either title says backup) outranks one that only has the word in its search terms
+  await expect(topics(app).first()).toContainText(/Backup retention|Restore a backup|Test a backup/); // a title match (each of these titles says backup) outranks one that only has the word in its search terms
   await expect(topics(app).filter({ hasText: "Back up the vault" })).toHaveCount(1); // found through its search terms
   await expect(help(app)).not.toContainText("reading the graph"); // the short sections give way to the results
   await expect(help(app)).not.toContainText("Shortcut: T toggle graph and tree");

@@ -17,7 +17,7 @@ import test from "node:test";
 import { LOCAL_CODES_USED } from "./shim/bridge-error.mjs";
 import { BRIDGE_TS, COMMANDS_RS, OPS_RS, readBridgeInvokes, readBrokerOps, readShellSurface } from "./shim/commands-rs.mjs";
 import { compareSurfaces } from "./shim/drift.mjs";
-import { BROKER_COMMANDS, CLIPBOARD_CLEAR_AFTER_SECONDS, COPY_TEXT_MAX_BYTES, SESSION_ENDED_CODES, SHELL_COMMANDS, VAULT_STATE_OPS } from "./shim/table.mjs";
+import { BROKER_COMMANDS, CLIPBOARD_CLEAR_AT_MOST_SECONDS, COPY_TEXT_MAX_BYTES, SESSION_ENDED_CODES, SHELL_COMMANDS, VAULT_STATE_OPS } from "./shim/table.mjs";
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
@@ -27,7 +27,7 @@ const shimSide = () => ({
   vaultStateOps: [...VAULT_STATE_OPS],
   sessionEndedCodes: [...SESSION_ENDED_CODES],
   copyTextMaxBytes: COPY_TEXT_MAX_BYTES,
-  clipboardTtlSeconds: CLIPBOARD_CLEAR_AFTER_SECONDS,
+  clipboardTtlSeconds: CLIPBOARD_CLEAR_AT_MOST_SECONDS,
   localCodesUsed: [...LOCAL_CODES_USED],
 });
 
@@ -40,20 +40,20 @@ test("the shim's command table agrees with commands.rs, ops.rs and bridge.ts", (
   assert.deepEqual(findings, [], `the shim has drifted from the Tauri shell:\n  - ${findings.join("\n  - ")}`);
 });
 
-test("the table is the size the shell says it is: 113 broker commands + 21 shell commands, 113 dispatched ops", () => {
+test("the table is the size the shell says it is: 115 broker commands + 22 shell commands, 115 dispatched ops", () => {
   // Pinned so that a lost row cannot hide behind a parser that quietly reads fewer rows on both sides.
-  // 113 = 11 hand-written + 102 generated (commands.rs asserts the same in its own unit test; 76 before ADR-155's eight settings
+  // 115 = 11 hand-written + 104 generated (commands.rs asserts the same in its own unit test; 76 before ADR-155's eight settings
   // commands, 84 before ADR-156's seven, then ADR-158's entry_move, ADR-161's vault_doctor_scan, ADR-163's hand-written
   // vault_recover, ADR-164's four agent_token_* (issue and rotate hand-written, for the clipboard hand-over), ADR-165's three
   // keystore_*, ADR-167's entry_tag_set, ADR-168's eight merge_* and ADR-169's vault_doctor_apply). The shell commands add no op:
   // entry_copy wraps entry.reveal, which entry_reveal already carries, and the rest are local (window_state, ADR-156's three
-  // login_agent_* among them); the typed client invokes every command once: 113 + 21 (ADR-192 added presence_recover and, local, login_agent_restart; ADR-191 added vault_gate_remove; ADR-166 added backup_restore, local; two more connect an assistant to a project).
-  assert.equal(BROKER_COMMANDS.length, 113);
-  assert.equal(SHELL_COMMANDS.length, 21);
-  assert.equal(rustSide().broker.length, 113);
-  assert.equal(rustSide().shell.length, 21);
-  assert.equal(brokerOps().length, 113);
-  assert.equal(invokes().length, 134);
+  // login_agent_* among them); the typed client invokes every command once: 115 + 22 (ADR-193 added entry_about_set, ADR-194 maintenance_backup_check and, local, install_check; ADR-192 added presence_recover and, local, login_agent_restart; ADR-191 added vault_gate_remove; ADR-166 added backup_restore, local; two more connect an assistant to a project).
+  assert.equal(BROKER_COMMANDS.length, 115);
+  assert.equal(SHELL_COMMANDS.length, 22);
+  assert.equal(rustSide().broker.length, 115);
+  assert.equal(rustSide().shell.length, 22);
+  assert.equal(brokerOps().length, 115);
+  assert.equal(invokes().length, 137);
 });
 
 test("the shim's six app icons are the shell's six (src-tauri/src/icon.rs MARK_IDS)", async () => {
@@ -120,7 +120,7 @@ mustObject("a shell command renamed", ({ shim }) => {
 }, "copy_text");
 mustObject("the clipboard clock changed", ({ shim }) => {
   shim.clipboardTtlSeconds = 31;
-}, "CLEAR_AFTER");
+}, "CLEAR_AT_MOST");
 mustObject("a session-ending code added", ({ shim }) => {
   shim.sessionEndedCodes.push("node_locked");
 }, "SESSION_ENDED_CODES");

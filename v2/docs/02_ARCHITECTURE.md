@@ -86,7 +86,7 @@ last_reviewed: 2026-08-19
 Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
 
 <!-- counts:begin -->
-broker ops: 113 · MCP tools: 22 · error codes: 28 · highest ADR: 192
+broker ops: 115 · MCP tools: 22 · error codes: 28 · highest ADR: 196
 <!-- counts:end -->
 
 ---
@@ -94,7 +94,7 @@ broker ops: 113 · MCP tools: 22 · error codes: 28 · highest ADR: 192
 ## 1. The central change: one enforcement point — **built**
 
 **Evidence.** `crates/brokerd/src/server.rs` (`serve_connection`, `handle_request`),
-`crates/brokerd/src/ops.rs` (113 dispatched ops), `crates/core/src/access.rs` (the one resolver);
+`crates/brokerd/src/ops.rs` (115 dispatched ops), `crates/core/src/access.rs` (the one resolver);
 proven end to end over a real socket by `crates/cli/tests/broker_integration.rs` and by the
 isolation suite `crates/brokerd/tests/isolation.rs` (I-1…I-25, I-10 closed by ADR-156, and I-27…I-32).
 
@@ -218,7 +218,7 @@ is committed to the running state. A **missing** rollback counter is refused, un
 was started with `CREDMGR_ACCEPT_MISSING_ROLLBACK_COUNTER=1` for a vault moved between machines.
 A write interrupted between its manifests and its registry is recovered from the previous signed
 registry pair (`registry.json.prev`/`registry.sig.prev`, §7) and a manifest exactly one
-generation ahead of its binding; the counter only moves forward. Vault files that are symlinks
+generation ahead of its binding, or further ahead when a signed intent names it (ADR-196); the counter only moves forward. Vault files that are symlinks
 or FIFOs are refused (`crates/store/src/atomic.rs`). Only then is the gate consulted. The
 passphrase keystore is dropped at once — the passphrase is never resident — and the unwrapped
 **root key stays resident until `lock()`** (`04_CRYPTO_AND_KEYS.md §6`), which is what every

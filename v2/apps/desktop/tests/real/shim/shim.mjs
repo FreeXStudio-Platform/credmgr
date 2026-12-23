@@ -16,7 +16,7 @@
  * What is NOT real, and is said so:
  *   - the clipboard is an in-memory object. The real shell writes the macOS pasteboard; a test must never overwrite the developer's
  *     clipboard, so {@link FakeClipboard} keeps what the shell would have written where a test can read it, and models the same
- *     rules (concealed, cleared after 30 s, cleared on lock, a lock racing a copy refuses the write).
+ *     rules (concealed, cleared after the time the owner chose, cleared on lock, a lock racing a copy refuses the write).
  *   - `fields_preview` is a Node port (preview.mjs) of the shell's local Rust command, which runs credmgr-core's parser and
  *     inference. Nothing it answers is trusted by the vault: the page sends the previewed fields to the real broker, which validates
  *     and stores them with the real code.
@@ -29,7 +29,7 @@ import { daemonBinary } from "../daemon.mjs";
 import { bridgeError, protocolError } from "./bridge-error.mjs";
 import { preview } from "./preview.mjs";
 import { Session } from "./session.mjs";
-import { APP_ICON_IDS, BY_COMMAND, CLIPBOARD_CLEAR_AFTER_SECONDS, COPY_TEXT_MAX_BYTES } from "./table.mjs";
+import { APP_ICON_IDS, BY_COMMAND, CLIPBOARD_CLEAR_AT_MOST_SECONDS, COPY_TEXT_MAX_BYTES } from "./table.mjs";
 import { callAudited as transportCall } from "./transport.mjs";
 
 /**
@@ -78,7 +78,7 @@ export const AUDIT_PASSTHROUGH = new Set([
   "node.create", "node.update", "node.policy", "node.set_workdirs", "node.reparent", "node.seal", "node.restore",
   "grant.create", "grant.revoke", "vault.pending_accept", "vault.pending_discard", "vault.approval_decide",
   "entry.alias", "entry.import_env", "entry.set_expiry", "entry.move",
-  "entry.tag_set", "merge.apply", "merge.auto", "merge.auto_all", "merge.dismiss", "merge.undismiss", "merge.restore_all",
+  "entry.about_set", "entry.tag_set", "merge.apply", "merge.auto", "merge.auto_all", "merge.dismiss", "merge.undismiss", "merge.restore_all",
   "vault.doctor_apply",
   "settings.set", "settings.revert", "settings.request_decide",
 ]);
@@ -131,11 +131,17 @@ export class FakeClipboard {
     return this.#epoch;
   }
 
-  copySecretFor(ticket, text) {
+  /** `clipboard.rs` `clear_after`: the stored seconds inside 10 to 90, 30 when unknown, never past the limit. */
+  clearAfterMs(stored) {
+    const secs = Number.isSafeInteger(stored) && stored >= 0 ? Math.min(90, Math.max(10, stored)) : 30;
+    return Math.min(secs * 1000, this.ttlMs);
+  }
+
+  copySecretFor(ticket, text, afterMs) {
     if (ticket !== this.#epoch) throw bridgeError("clipboard_failed", "the vault locked while the value was being copied; nothing was written");
     this.#write(text, true);
     this.history.push({ kind: "secret", length: text.length });
-    this.#timer = setTimeout(() => this.clearIfOwned(), this.ttlMs);
+    this.#timer = setTimeout(() => this.clearIfOwned(), Math.min(afterMs, this.ttlMs));
     this.#timer.unref?.();
   }
 
@@ -193,7 +199,7 @@ export class Shim {
   constructor(options) {
     this.socketPath = options.socketPath;
     this.session = new Session();
-    this.clipboard = new FakeClipboard(options.clipboardTtlMs ?? CLIPBOARD_CLEAR_AFTER_SECONDS * 1000);
+    this.clipboard = new FakeClipboard(options.clipboardTtlMs ?? CLIPBOARD_CLEAR_AT_MOST_SECONDS * 1000);
     this.readTimeoutMs = options.readTimeoutMs;
     /** `{cmd, args}` for every command the page invoked, oldest first (copies). */
     this.calls = [];
@@ -260,6 +266,17 @@ export class Shim {
     return value;
   }
 
+  /** `commands::clear_after`: the setting is asked before the secret is; only a login that ended with the question stops the copy. */
+  async #clearAfter() {
+    const loggedIn = this.session.isAuthenticated();
+    try {
+      return this.clipboard.clearAfterMs((await this.#dispatch("settings.get", { id: "app.clipboardClearSecs" }))?.value);
+    } catch (error) {
+      if (loggedIn && !this.session.isAuthenticated()) throw error;
+      return this.clipboard.clearAfterMs(undefined);
+    }
+  }
+
   #authState(value) {
     const state = {
       locked: typeof value?.locked === "boolean" ? value.locked : true, // an unreadable flag reads as locked, never as ready
@@ -300,6 +317,7 @@ export class Shim {
         // ADR-164 (`commands::hand_agent_token_to_clipboard`): the bearer is taken off the answer and copied as a secret;
         // the page gets the metadata, `copied` and the clock. One that cannot be copied is revoked, never shown.
         const ticket = this.clipboard.ticket();
+        const after = await this.#clearAfter();
         const value = await this.#dispatch(row.op, params);
         if (!value || typeof value !== "object" || Array.isArray(value)) throw protocolError("the agent token answer was not an object; nothing was copied");
         const { token, shownOnce: _shownOnce, ...rest } = value;
@@ -308,12 +326,12 @@ export class Shim {
           throw protocolError("the agent token answer carried no text token; nothing was copied");
         }
         try {
-          this.clipboard.copySecretFor(ticket, token);
+          this.clipboard.copySecretFor(ticket, token, after);
         } catch {
           const revoked = typeof rest.id === "string" && (await this.#dispatch("agent.token_revoke", { id: rest.id }).then(() => true, () => false));
           return { ...rest, copied: false, revoked };
         }
-        return { ...rest, copied: true, clearAfterSeconds: Math.round(this.clipboard.ttlMs / 1000) };
+        return { ...rest, copied: true, clearAfterSeconds: Math.floor(after / 1000) };
       }
 
       case "vault_lock": {
@@ -331,6 +349,7 @@ export class Shim {
 
       case "entry_copy": {
         const ticket = this.clipboard.ticket();
+        const after = await this.#clearAfter();
         // The shell builds this frame itself: `field` goes out as `fieldIds: [field]` (commands.rs `entry_copy_at`; SHELL_COMMANDS.op_params).
         const frame = { node: params.node, entry: params.entry };
         if (params.field !== undefined) frame.fieldIds = [params.field];
@@ -338,8 +357,8 @@ export class Shim {
           throw withoutValue(error);
         });
         const secret = takeRevealedValue(revealed);
-        this.clipboard.copySecretFor(ticket, secret);
-        return { copied: true, clearAfterSeconds: Math.round(this.clipboard.ttlMs / 1000) };
+        this.clipboard.copySecretFor(ticket, secret, after);
+        return { copied: true, clearAfterSeconds: Math.floor(after / 1000) };
       }
 
       case "copy_text": {
@@ -368,6 +387,15 @@ export class Shim {
 
       case "backup_restore":
         return runRestore(this.socketPath, params);
+
+      case "install_check":
+        // Local in the shell (crates/paths/src/install.rs). The shim looks at nothing, and says so; it finds nothing to repair either.
+        if (params.repair !== undefined && !["permissions", "leftovers"].includes(params.repair)) throw bridgeError("unknown_repair", "install_check repairs permissions or leftovers");
+        return {
+          findings: [],
+          skipped: ["two_commands", "service_stopped", "version_mismatch", "service_slow", "permissions", "leftovers", "disk_low"].map((id) => ({ id, reason: "platform" })),
+          ...(params.repair === undefined ? {} : { repaired: { done: [], failed: [] } }),
+        };
 
       case "agent_detect":
         // Local: the shim has no home folder, so it finds no assistant (the shell reads real config files).

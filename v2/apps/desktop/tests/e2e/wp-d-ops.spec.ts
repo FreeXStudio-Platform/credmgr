@@ -21,23 +21,14 @@ async function open(app: App) {
 
 const result = (app: App) => app.page.locator('[data-ops-result="true"]');
 
-test("Verify integrity sends maintenance.verify and renders the broker's answer, including a problem", async ({ app }) => {
+test("the integrity check in Settings -> Backup names a problem", async ({ app }) => {
   const { page } = app;
   const broker = await open(app);
-  await openOps(app);
-
-  await page.getByRole("button", { name: "Verify integrity" }).click();
-  await expect(result(app)).toContainText("Verify integrity");
-  await expect(result(app)).toContainText("ok · 6 nodes checked");
-  expect(await broker.calls("maintenance_verify")).toEqual([{ cmd: "maintenance_verify", args: {} }]);
-
   await broker.script("maintenance_verify", {
     result: { ok: false, nodesChecked: 3, errors: [{ node: "atlas", detail: "manifest checksum does not match" }], warnings: [{ node: null, detail: "3 old archives could be removed" }] },
   });
-  await page.getByRole("button", { name: "Verify integrity" }).click();
-  await expect(result(app)).toContainText("1 problem in 3 nodes checked");
-  await expect(result(app)).toContainText("atlas: manifest checksum does not match");
-  await expect(result(app)).toContainText("warning · vault: 3 old archives could be removed");
+  await openSettings(app, "Backup");
+  await expect(page.locator(".k-chip", { hasText: "1 problem" })).toBeVisible();
 });
 
 test("Verify, in Settings -> Backup, shows the same answer as a chip", async ({ app }) => {
@@ -49,8 +40,6 @@ test("Verify, in Settings -> Backup, shows the same answer as a chip", async ({ 
   await openSettings(app, "Security");
   await openSettings(app, "Backup"); // and only the first
   expect(await broker.calls("maintenance_verify")).toHaveLength(1);
-  await page.getByRole("button", { name: "Verify now" }).click();
-  await expect.poll(async () => (await broker.calls("maintenance_verify")).length).toBe(2);
 });
 
 test("a verify the broker refuses is shown and leaves the chip as it was", async ({ app }) => {
@@ -62,44 +51,37 @@ test("a verify the broker refuses is shown and leaves the chip as it was", async
   await expect(page.locator(".k-chip", { hasText: "not checked yet" })).toBeVisible();
 });
 
-test("Doctor: a dry run first, the fixes listed, and Apply sends apply:true and reads the graph again", async ({ app }) => {
+test("Check-up: a dry run first, what is safe listed, and Fix sends apply:true and reads the graph again", async ({ app }) => {
   const { page } = app;
   const broker = await open(app);
   await openOps(app);
-  await broker.script("maintenance_doctor", { result: { applied: false, fixCount: 1, fixes: [{ node: "atlas", type: "cross-binding-resync", generation: 4 }], unfixable: [] } });
+  const FIX = { fixCount: 1, fixes: [{ node: "atlas", type: "cross-binding-resync", generation: 4 }], unfixable: [] };
+  await broker.script("maintenance_doctor", { result: { applied: false, ...FIX } });
+  await page.getByRole("button", { name: "Check-up" }).click();
+  const check = app.screen("S22 Check-up");
+  await expect(check.locator("[data-check-answer]")).toContainText("attention");
+  expect(await broker.calls("maintenance_doctor")).toEqual([{ cmd: "maintenance_doctor", args: { apply: false } }]); // a plain check never asks for the purge
+  expect((await broker.calls("graph_snapshot")).length).toBe(1); // a check changes nothing, so nothing is reloaded
 
-  await page.getByRole("button", { name: "Doctor", exact: true }).click();
-  expect(await broker.calls("maintenance_doctor")).toEqual([{ cmd: "maintenance_doctor", args: { apply: false } }]); // the dry run: a plain run never asks for the purge
-  await expect(result(app)).toContainText("Doctor · checked");
-  await expect(result(app)).toContainText("1 fix would be applied");
-  await expect(result(app)).toContainText("atlas · cross-binding-resync");
-  expect((await broker.calls("graph_snapshot")).length).toBe(1); // a dry run changes nothing, so nothing is reloaded
-
-  await broker.script("maintenance_doctor", { result: { applied: true, fixCount: 1, fixes: [{ node: "atlas", type: "cross-binding-resync", generation: 4 }], unfixable: [] } });
-  await result(app).getByRole("button", { name: "Apply 1 fix" }).click();
-  await expect(result(app)).toContainText("Doctor · applied");
-  await expect(result(app)).toContainText("1 fix applied");
-  expect((await broker.calls("maintenance_doctor")).map((c) => c.args)).toEqual([{ apply: false }, { apply: true }]);
+  await check.getByRole("button", { name: "Fix what is safe…" }).click();
+  const ask = check.getByRole("group", { name: "Fix what is safe?" });
+  await expect(ask).toContainText("atlas: cross binding resync");
+  await broker.script("maintenance_doctor", { result: { applied: true, ...FIX } });
+  await ask.getByRole("button", { name: "Fix", exact: true }).click();
+  await expect(notice(app)).toContainText("Fixed 1 thing");
+  expect((await broker.calls("maintenance_doctor")).map((c) => c.args).slice(0, 2)).toEqual([{ apply: false }, { apply: true }]);
   expect((await broker.calls("graph_snapshot")).length).toBe(2); // an applied fix can change what the graph shows
 });
 
-test("Doctor with nothing to fix says so, and offers nothing to apply", async ({ app }) => {
-  const { page } = app;
-  await open(app);
-  await openOps(app);
-  await page.getByRole("button", { name: "Doctor", exact: true }).click();
-  await expect(result(app)).toContainText("nothing needs fixing");
-  await expect(result(app).getByRole("button")).toHaveCount(0);
-});
-
-test("Doctor: a problem it cannot fix offers a registry rebuild, which asks for the backup passphrase and meets presence_required", async ({ app }) => {
+test("Check-up: a registry that cannot be read offers a rebuild, which asks for the backup passphrase and meets presence_required", async ({ app }) => {
   const { page } = app;
   const broker = await open(app);
   await openOps(app);
   await broker.script("maintenance_doctor", { result: { applied: false, fixCount: 0, fixes: [], unfixable: [{ node: null, detail: "the registry file cannot be read" }] } });
-  await page.getByRole("button", { name: "Doctor", exact: true }).click();
-  await expect(result(app)).toContainText("cannot fix · vault: the registry file cannot be read");
-  await result(app).getByRole("button", { name: "Rebuild registry…" }).click();
+  await page.getByRole("button", { name: "Check-up" }).click();
+  const check = app.screen("S22 Check-up");
+  await expect(check).toContainText("The vault: the registry file cannot be read");
+  await check.getByRole("button", { name: "Rebuild registry…" }).click();
 
   const prompt = app.screen("Passphrase prompt");
   await expect(prompt).toBeVisible();
@@ -311,10 +293,10 @@ test("losing the login during an operation goes to the lock screen and drops wha
   const { page } = app;
   const broker = await open(app);
   await openOps(app);
-  await page.getByRole("button", { name: "Verify integrity" }).click();
+  await page.getByRole("button", { name: "Audit report" }).click();
   await expect(result(app)).toBeVisible();
-  await broker.script("maintenance_verify", { error: { code: "vault_locked" } });
-  await page.getByRole("button", { name: "Verify integrity" }).click();
+  await broker.script("maintenance_doctor", { error: { code: "vault_locked" } });
+  await page.getByRole("button", { name: "Check-up" }).click();
   await expect(app.screen("S16 Lock screen")).toBeVisible();
   expect(await page.evaluate(() => (window as any).__cm.state.admin ?? null)).toBeNull(); // the results are gone with the session
 });
@@ -347,8 +329,6 @@ test("in a browser with no broker, Operations says so instead of pretending", as
   await app.open({ broker: false });
   await expect(app.screen("S1 Main")).toBeVisible();
   await openOps(app);
-  await page.getByRole("button", { name: "Verify integrity" }).click();
-  await expect(notice(app)).toContainText("This browser preview has no broker.");
   await page.getByRole("button", { name: "Back up vault" }).click();
   await expect(app.screen("Passphrase prompt")).toHaveCount(0);
   await expect(notice(app)).toContainText("This browser preview has no broker.");

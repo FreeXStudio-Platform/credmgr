@@ -161,26 +161,37 @@ fn status_word(s: &str) -> &'static str {
         "duplicate" => "duplicate",
         "empty" => "empty    ",
         "invalid" => "invalid  ",
+        // ADR-194: `--on-conflict update`.
+        "updated" => "update   ",
+        "unchanged" => "unchanged",
+        "several_fields" => "several fields, not changed:",
         _ => "?        ",
     }
 }
 
-/// ADR-122: `credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip]
-/// [--json]`. Reads the file here, previews every name against the node (`entry.import_env`
+/// ADR-122: `credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip|update]
+/// [--yes] [--json]`. Reads the file here, previews every name against the node (`entry.import_env`
 /// with `dryRun`), and only then - if nothing conflicts, or `--on-conflict skip` was given -
 /// writes: each pair its own entry with its own audit record. Values are never printed.
+/// ADR-194: `update` also writes a new value to an entry that has another one. It shows the plan and
+/// asks before replacing anything (`--yes` answers); every replaced value can be undone.
 pub fn cmd_import_env(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str = "usage: credmgr import-env <file|-> --node <id> [--dry-run] \
-         [--on-conflict refuse|skip] [--json]";
+         [--on-conflict refuse|skip|update] [--yes] [--json]";
     let as_json = take_bool_flag(&mut args, "--json");
     let dry_run = take_bool_flag(&mut args, "--dry-run");
+    let yes = take_bool_flag(&mut args, "--yes");
     let node = take_flag_value(&mut args, "--node").ok_or(USAGE)?;
     let on_conflict =
         take_flag_value(&mut args, "--on-conflict").unwrap_or_else(|| "refuse".into());
-    if on_conflict != "refuse" && on_conflict != "skip" {
+    if !["refuse", "skip", "update"].contains(&on_conflict.as_str()) {
         return Err(format!(
-            "--on-conflict takes refuse or skip, not '{on_conflict}'\n{USAGE}"
+            "--on-conflict takes refuse, skip or update, not '{on_conflict}'\n{USAGE}"
         ));
+    }
+    let update = on_conflict == "update";
+    if yes && !update {
+        return Err(format!("--yes goes with --on-conflict update\n{USAGE}"));
     }
     reject_flags(&args, USAGE)?;
     let [source] = args.as_slice() else {
@@ -225,10 +236,12 @@ pub fn cmd_import_env(mut args: Vec<String>) -> Result<(), String> {
         .collect();
 
     // The preview comes first, always: the names and what each would become.
-    let plan = call(
-        "entry.import_env",
-        json!({ "node": node, "entries": pairs, "dryRun": true }),
-    )?;
+    let mut preview = json!({ "node": node, "entries": pairs, "dryRun": true });
+    // Which values would change is compared by the broker, so the preview has to say the mode.
+    if update {
+        preview["onConflict"] = json!("update");
+    }
+    let plan = call("entry.import_env", preview)?;
     print_name_warnings(&plan);
     let conflicts: Vec<String> = plan["items"]
         .as_array()
@@ -256,10 +269,17 @@ pub fn cmd_import_env(mut args: Vec<String>) -> Result<(), String> {
                 println!("{} {name}", status_word("empty"));
             }
             let c = &plan["counts"];
-            println!(
-                "{} new, {} already there, {} repeated in the file, {} empty - nothing written (dry run)",
-                c["new"], c["exists"], c["duplicate"], c["empty"]
-            );
+            if update {
+                println!(
+                    "{} new, {} to update, {} unchanged, {} with several fields, {} repeated in the file, {} empty - nothing written (dry run)",
+                    c["new"], c["updated"], c["unchanged"], c["several_fields"], c["duplicate"], c["empty"]
+                );
+            } else {
+                println!(
+                    "{} new, {} already there, {} repeated in the file, {} empty - nothing written (dry run)",
+                    c["new"], c["exists"], c["duplicate"], c["empty"]
+                );
+            }
         }
         return Ok(());
     }
@@ -270,6 +290,25 @@ pub fn cmd_import_env(mut args: Vec<String>) -> Result<(), String> {
             conflicts.len(),
             conflicts.join(", ")
         ));
+    }
+
+    // Replacing a value is the one thing asked about first.
+    let replacing = plan["counts"]["updated"].as_u64().unwrap_or(0);
+    if update && replacing > 0 {
+        for i in plan["items"].as_array().into_iter().flatten() {
+            eprintln!(
+                "{} {}",
+                status_word(i["status"].as_str().unwrap_or("?")),
+                i["name"].as_str().unwrap_or("?")
+            );
+        }
+        let question = format!("Replace {replacing} stored value(s)? [y/N] ");
+        if !yes && !crate::ask_at_terminal(&question) {
+            return Err(
+                "nothing written. Answer y at the prompt, or pass --yes to apply the plan shown without asking"
+                    .to_string(),
+            );
+        }
     }
 
     let mut value = call(
@@ -295,6 +334,13 @@ pub fn cmd_import_env(mut args: Vec<String>) -> Result<(), String> {
             } else {
                 println!("created  {name}");
             }
+        }
+        for u in value["updated"].as_array().into_iter().flatten() {
+            println!(
+                "updated  {} (undo with `credmgr undo {}`)",
+                u["name"].as_str().unwrap_or("?"),
+                u["undo"].as_str().unwrap_or("?")
+            );
         }
         for s in value["skipped"].as_array().into_iter().flatten() {
             println!(

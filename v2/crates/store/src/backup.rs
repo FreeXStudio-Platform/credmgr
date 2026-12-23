@@ -252,6 +252,23 @@ pub enum UnpackError {
 }
 
 pub fn unpack(bytes: &[u8]) -> std::result::Result<Vec<BundleEntry>, UnpackError> {
+    Ok(unpack_borrowed(bytes)?
+        .into_iter()
+        .map(|f| BundleEntry {
+            relative_path: f.relative_path,
+            contents: f.contents.to_vec(),
+        })
+        .collect())
+}
+
+/// One file of a decrypted archive, borrowed from it: whoever holds the plaintext can wipe it and no copy is left.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BundleFile<'a> {
+    pub relative_path: String,
+    pub contents: &'a [u8],
+}
+
+fn unpack_borrowed(bytes: &[u8]) -> std::result::Result<Vec<BundleFile<'_>>, UnpackError> {
     let mut entries = Vec::new();
     let mut i = 0usize;
     while i < bytes.len() {
@@ -277,10 +294,10 @@ pub fn unpack(bytes: &[u8]) -> std::result::Result<Vec<BundleEntry>, UnpackError
         {
             return Err(UnpackError::Truncated);
         }
-        let contents = bytes[i..i + content_len].to_vec();
+        let contents = &bytes[i..i + content_len];
         i += content_len;
 
-        entries.push(BundleEntry {
+        entries.push(BundleFile {
             relative_path,
             contents,
         });
@@ -334,6 +351,14 @@ pub fn create_backup_with_ticket_and_pass_wrap(
         .ok_or_else(|| refused("the vault has no registry.json to back up"))?;
     let ticket = crate::restore_marker::ticket_bytes(root_key, &registry.contents, issued_at)
         .ok_or_else(|| refused("the registry carries no vaultGeneration; nothing was backed up"))?;
+    // ADR-196: the archive carries no write intent, so one over manifests that only the intent makes acceptable would
+    // not open. The broker levels the disk first; if it could not, no archive is better than that one.
+    if crate::write_intent::needed(paths, root_key, &registry.contents) {
+        return Err(refused(
+            "the last change is not completely saved yet; nothing was backed up. Free some disk space or restart \
+             CredMgr, then try again",
+        ));
+    }
     let manifest_at = entries
         .iter()
         .position(|e| e.relative_path == MANIFEST_PATH)
@@ -414,29 +439,52 @@ fn safe_vault_path(p: &str) -> bool {
     }
 }
 
-/// Turn a decrypted archive back into a vault directory at `target` and, when the
-/// archive carries one and `state_dir` has none, the generation counter.
-///
-/// All or nothing. The bundle is validated first (every path safe and known, the
-/// manifest matching what is there, a registry and the passphrase wrap present);
-/// the vault is then written into a sibling staging directory and moved into place
-/// with one rename, so a failure leaves `target` as it was. `target` must not
-/// exist, or be an empty directory, and must not sit inside a git working tree
-/// (V1 parity): a restore never merges into, or overwrites, a vault.
-pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Result<RestoreReport> {
-    let entries = unpack(plaintext).map_err(|_| refused("the archive is truncated or damaged"))?;
+/// What [`validate_bundle`] read: the archive's vault files, and what a restore does with the rest.
+#[derive(Debug)]
+pub struct BundleReport<'a> {
+    /// Every vault file, at a path that is safe to write.
+    pub files: Vec<BundleFile<'a>>,
+    /// The archive carried a manifest and matched it (see [`RestoreReport::complete`]).
+    pub complete: bool,
+    counter: Option<&'a [u8]>,
+    ticket: Option<crate::restore_marker::Ticket>,
+}
 
-    // ---- validate everything before touching the disk ----
+impl BundleReport<'_> {
+    /// The contents of one vault file.
+    pub fn file(&self, relative_path: &str) -> Option<&[u8]> {
+        self.files
+            .iter()
+            .find(|f| f.relative_path == relative_path)
+            .map(|f| f.contents)
+    }
+
+    /// Whether the archive carries a restore ticket made for another registry than the one it holds. Such an archive
+    /// restores, but the first unlock then refuses the marker made from it.
+    pub fn ticket_is_for_another_registry(&self) -> bool {
+        match (&self.ticket, self.file("registry.json")) {
+            (Some(t), Some(registry)) => !t.names_registry(registry),
+            _ => false,
+        }
+    }
+}
+
+/// The validation half of [`restore_bundle`], which `maintenance.backup_check` also runs (ADR-194): every path safe
+/// and known, the manifest matching what is there, a registry and the passphrase wrap present. In memory only.
+pub fn validate_bundle(plaintext: &[u8]) -> Result<BundleReport<'_>> {
+    let entries =
+        unpack_borrowed(plaintext).map_err(|_| refused("the archive is truncated or damaged"))?;
+
     let mut manifest: Option<ArchiveManifest> = None;
-    let mut vault_entries: Vec<&BundleEntry> = Vec::new();
-    let mut state_entries: Vec<&BundleEntry> = Vec::new();
-    for e in &entries {
+    let mut vault_entries: Vec<BundleFile<'_>> = Vec::new();
+    let mut state_entries: Vec<BundleFile<'_>> = Vec::new();
+    for e in entries {
         if e.relative_path == MANIFEST_PATH {
             if manifest.is_some() {
                 return Err(refused("the archive holds two manifests"));
             }
             manifest = Some(
-                serde_json::from_slice(&e.contents)
+                serde_json::from_slice(e.contents)
                     .map_err(|_| refused("the archive's manifest does not parse"))?,
             );
         } else if let Some(name) = e.relative_path.strip_prefix(STATE_PREFIX) {
@@ -508,7 +556,7 @@ pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Resu
     }) {
         None => None,
         Some(e) => Some(
-            crate::restore_marker::parse_ticket(&e.contents).ok_or_else(|| {
+            crate::restore_marker::parse_ticket(e.contents).ok_or_else(|| {
                 refused("the archive's restore ticket is damaged; nothing was restored")
             })?,
         ),
@@ -520,6 +568,36 @@ pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Resu
             )));
         }
     }
+
+    let counter = state_entries
+        .iter()
+        .find(|e| e.relative_path.ends_with(&counter_file_name()))
+        .map(|e| e.contents);
+    Ok(BundleReport {
+        files: vault_entries,
+        complete,
+        counter,
+        ticket,
+    })
+}
+
+/// Turn a decrypted archive back into a vault directory at `target` and, when the
+/// archive carries one and `state_dir` has none, the generation counter.
+///
+/// All or nothing. The bundle is validated first (every path safe and known, the
+/// manifest matching what is there, a registry and the passphrase wrap present);
+/// the vault is then written into a sibling staging directory and moved into place
+/// with one rename, so a failure leaves `target` as it was. `target` must not
+/// exist, or be an empty directory, and must not sit inside a git working tree
+/// (V1 parity): a restore never merges into, or overwrites, a vault.
+pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Result<RestoreReport> {
+    // ---- validate everything before touching the disk ----
+    let BundleReport {
+        files: vault_entries,
+        complete,
+        counter: archived_counter,
+        ticket,
+    } = validate_bundle(plaintext)?;
 
     // ---- the target ----
     if is_inside_git_working_tree(target) {
@@ -562,7 +640,7 @@ pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Resu
         atomic::ensure_dir(&stage)?;
         let mut bytes = 0u64;
         for e in &vault_entries {
-            atomic::write(&stage.join(&e.relative_path), &e.contents)?;
+            atomic::write(&stage.join(&e.relative_path), e.contents)?;
             bytes += e.contents.len() as u64;
         }
         atomic::sync_tree(&stage)?;
@@ -589,16 +667,13 @@ pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Resu
     atomic::sync_dir(parent)?;
 
     // ---- the generation counter ----
-    let archived_counter = state_entries
-        .iter()
-        .find(|e| e.relative_path.ends_with(&counter_file_name()));
     let dest = StatePaths::new(state_dir.to_path_buf()).legacy_generation_counter();
     let counter = match (archived_counter, ticket) {
         // An existing counter is kept and decides, whatever the archive carries.
         (Some(_), _) | (None, Some(_)) if dest.exists() => CounterOutcome::KeptExisting,
         // An archive made before the ADR-148 amendment: its counter, as before.
-        (Some(e), _) => {
-            atomic::write(&dest, &e.contents)?;
+        (Some(bytes), _) => {
+            atomic::write(&dest, bytes)?;
             CounterOutcome::Restored
         }
         // ADR-148 amendment: the one-shot marker the first unlock of `target` consumes.

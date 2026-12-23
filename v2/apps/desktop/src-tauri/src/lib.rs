@@ -22,6 +22,7 @@
 //! | [`agents`] | Settings -> Agents: detect the agent clients, show their config, write the credmgr entry on a click |
 //! | [`fields_preview`] | the live preview of a bulk paste (`fields_preview`) - local, no broker call |
 //! | [`env_preview`] | a `.env` text read into pairs (`env_preview`, ADR-122) - local, no broker call |
+//! | [`install_check`] | part A of the check-up: what is wrong with this installation (ADR-194) - its rules are `credmgr_paths::install` |
 //! | [`login_agent`] | start `credmgrd` at login: write and load the launchd user agent (macOS, ADR-156) - local, no broker call |
 //! | [`autolock`] | lock the vault on sleep, screen lock and session switch |
 //! | [`shell`] | window-inactive events and the clear on quit |
@@ -72,6 +73,7 @@ pub mod env_preview;
 pub mod error;
 pub mod fields_preview;
 pub mod icon;
+pub mod install_check;
 pub mod login_agent;
 pub mod presence;
 pub mod restore;
@@ -100,6 +102,8 @@ pub fn configure<R: tauri::Runtime>(
         // One clipboard owner, so "clear only if it is still ours" has exactly
         // one definition of "ours".
         .manage(clipboard)
+        // What the last installation check listed as leftovers: only those may be removed.
+        .manage(install_check::Listed::default())
         .setup(|app| {
             autolock::observers::install(app.handle());
             shell::apply_content_protection(app.handle());
@@ -123,6 +127,8 @@ pub fn configure<R: tauri::Runtime>(
             commands::login_agent_restart,
             commands::login_agent_uninstall,
             commands::backup_restore,
+            // ADR-194, the check-up (commands::SHELL_COMMANDS).
+            commands::install_check,
             // ADR-098, Touch ID (commands::SHELL_COMMANDS).
             commands::presence_probe,
             commands::presence_key_create,
@@ -258,6 +264,9 @@ pub fn configure<R: tauri::Runtime>(
             commands::merge_restore_all,
             // ADR-169
             commands::vault_doctor_apply,
+            // ADR-193, ADR-194
+            commands::entry_about_set,
+            commands::maintenance_backup_check,
         ])
 }
 

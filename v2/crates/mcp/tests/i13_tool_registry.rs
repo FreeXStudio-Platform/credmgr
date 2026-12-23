@@ -483,6 +483,8 @@ fn the_fifteen_human_only_ops_the_wiring_audit_found_unlisted_are_forbidden() {
         "grant.list",
         "entry.alias",
         "entry.tag_set",
+        "entry.about_set",
+        "maintenance.backup_check",
         "notes.write",
     ] {
         assert!(FORBIDDEN_OPS.contains(&op), "{op} must be forbidden");

@@ -77,7 +77,7 @@ export function compareSurfaces(shim, rust, brokerOps, bridgeInvokes) {
   if (!same(shim.vaultStateOps, rust.vaultStateOps)) out.push(`VAULT_STATE_OPS: shim [${shim.vaultStateOps}] vs session.rs [${rust.vaultStateOps}]`);
   if (!same(shim.sessionEndedCodes, rust.sessionEndedCodes)) out.push(`SESSION_ENDED_CODES: shim [${shim.sessionEndedCodes}] vs error.rs [${rust.sessionEndedCodes}]`);
   if (shim.copyTextMaxBytes !== rust.copyTextMaxBytes) out.push(`COPY_TEXT_MAX_BYTES: shim ${shim.copyTextMaxBytes} vs commands.rs ${rust.copyTextMaxBytes}`);
-  if (shim.clipboardTtlSeconds !== rust.clipboardTtlSeconds) out.push(`CLEAR_AFTER: shim ${shim.clipboardTtlSeconds} s vs clipboard.rs ${rust.clipboardTtlSeconds} s`);
+  if (shim.clipboardTtlSeconds !== rust.clipboardTtlSeconds) out.push(`CLEAR_AT_MOST: shim ${shim.clipboardTtlSeconds} s vs clipboard.rs ${rust.clipboardTtlSeconds} s`);
   for (const code of shim.localCodesUsed) if (!rust.bridgeLocalCodes.includes(code)) out.push(`the shim raises the bridge-local code ${code}, which error.rs does not define`);
   for (const code of rust.sessionEndedCodes) if (!rust.brokerErrorCodes.includes(code)) out.push(`error.rs: session-ending code ${code} is not a broker error code`);
 

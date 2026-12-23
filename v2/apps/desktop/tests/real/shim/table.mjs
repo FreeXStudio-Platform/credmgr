@@ -76,16 +76,16 @@ const BROKER_ROWS = [
   // stored TOTP, search, audit
   ["totp_code", "totp.code", [["node", "string", true], ["entry", "string", true], ["field", "string", false]]],
   ["totp_seed", "totp.seed", [["node", "string", true], ["entry", "string", true], ["field", "string", false]]],
-  ["search", "search", [["term", "string", true]]],
+  ["search", "search", [["term", "string", true], ["tag", "string", false], ["type", "string", false], ["favourite", "bool", false], ["unused", "bool", false]]],
   ["audit_tail", "audit.tail", [["limit", "u64", false]]],
   ["audit_get", "audit.get", [["id", "string", true]]],
   // maintenance
   ["maintenance_verify", "maintenance.verify", []],
-  ["maintenance_doctor", "maintenance.doctor", [["apply", "bool", false], ["rebuildRegistry", "bool", false], ["passphrase", "string", false], ["purgeExpiredSeals", "bool", false]]],
+  ["maintenance_doctor", "maintenance.doctor", [["apply", "bool", false], ["rebuildRegistry", "bool", false], ["passphrase", "string", false], ["purgeExpiredSeals", "bool", false], ["setAsideMemory", "string", false]]],
   ["maintenance_backup", "maintenance.backup", [["passphrase", "string", true], ["retain", "u64", false]]],
   ["maintenance_rotate_root", "maintenance.rotate_root", [["passphrase", "string", true]]],
   // ADR-087: the generator lives in the broker; nothing is made in page JavaScript.
-  ["util_generate", "util.generate", [["length", "u64", false], ["symbols", "bool", false], ["pronounceable", "bool", false], ["hex", "bool", false]]],
+  ["util_generate", "util.generate", [["length", "u64", false], ["symbols", "bool", false], ["pronounceable", "bool", false], ["hex", "bool", false], ["base64url", "bool", false]]],
   // ADR-121 / ADR-122: aliases, near-duplicate names, the .env import.
   ["entry_alias", "entry.alias", [["node", "string", true], ["entry", "string", true], ["generation", "u64", true], ["aliases", "json", true]]],
   ["entry_similar", "entry.similar", [["node", "string", true], ["name", "string", true], ["entry", "string", false]]],
@@ -105,17 +105,20 @@ const BROKER_ROWS = [
   ["entry_set_expiry", "entry.set_expiry", [["node", "string", true], ["entry", "string", true], ["generation", "u64", true], ["expiresAt", "i64", false], ["clear", "bool", false]]],
   ["entry_expiring", "entry.expiring", [["node", "string", false], ["days", "u64", false]]],
   ["entry_history", "entry.history", [["node", "string", true], ["entry", "string", true], ["limit", "u64", false]]],
-  ["entry_search", "entry.search", [["node", "string", true], ["term", "string", true], ["tag", "string", false]]],
+  ["entry_search", "entry.search", [["node", "string", true], ["term", "string", true], ["tag", "string", false], ["type", "string", false], ["favourite", "bool", false], ["unused", "bool", false]]],
   ["entry_get_by_ref", "entry.get_by_ref", [["reference", "u64", true]]],
   // ADR-158: move an entry to another node.
   ["entry_move", "entry.move", [["node", "string", true], ["entry", "string", true], ["to", "string", true], ["generation", "u64", true], ["reason", "string", false]]],
   // ADR-161: the doctor's tidy-up scan.
-  ["vault_doctor_scan", "vault.doctor_scan", [["staleDays", "u64", false], ["expiringDays", "u64", false], ["includeDismissed", "bool", false]]],
+  ["vault_doctor_scan", "vault.doctor_scan", [["staleDays", "u64", false], ["expiringDays", "u64", false], ["includeDismissed", "bool", false], ["fresh", "bool", false]]],
   // ADR-164: node-scoped agent tokens, metadata only.
   ["agent_token_status", "agent.token_status", [["node", "string", false]]],
   ["agent_token_revoke", "agent.token_revoke", [["id", "string", true]]],
   // ADR-167: tags. ADR-168: merge suggestions and merges inside one node.
   ["entry_tag_set", "entry.tag_set", [["node", "string", true], ["entry", "string", true], ["generation", "u64", true], ["tags", "json", true]]],
+  // ADR-193: an entry's details. ADR-194: testing a backup.
+  ["entry_about_set", "entry.about_set", [["node", "string", true], ["entry", "string", true], ["generation", "u64", true], ["description", "string", false], ["url", "string", false], ["note", "string", false], ["favourite", "bool", false]]],
+  ["maintenance_backup_check", "maintenance.backup_check", [["passphrase", "string", true], ["file", "string", false]]],
   ["merge_suggestions", "merge.suggestions", [["node", "string", true], ["includeDismissed", "bool", false]]],
   ["merge_apply", "merge.apply", [["node", "string", true], ["keep", "string", true], ["drop", "json", true], ["generation", "u64", true]]],
   ["merge_auto", "merge.auto", [["node", "string", true], ["key", "string", true], ["generation", "u64", true]]],
@@ -145,7 +148,7 @@ const BROKER_ROWS = [
   ["orphan_destroy", "orphan.destroy", [["confirm", "string", true], ["count", "u64", true], ["entries", "string[]", false]]],
   ["search_content", "search.content", [["term", "string", true], ["node", "string", false]]],
   ["node_export", "node.export", [["node", "string", true], ["passphrase", "string", false], ["recipients", "string[]", false]]],
-  ["audit_report", "audit.report", [["from", "u64", true], ["to", "u64", true], ["node", "string", false]]],
+  ["audit_report", "audit.report", [["from", "u64", true], ["to", "u64", true], ["node", "string", false], ["usage", "bool", false]]],
   ["node_gate_enroll_begin", "node.gate_enroll_begin", [["node", "string", true]]],
   ["node_gate_enroll_confirm", "node.gate_enroll_confirm", [["node", "string", true], ["code", "string", true]]],
   ["node_gate_verify", "node.gate_verify", [["node", "string", true], ["code", "string", true]]],
@@ -192,6 +195,8 @@ const SHELL_ROWS = [
   // ADR-166: restore a backup. Local - the shell runs the bundled `credmgr restore --json`; the shim runs the built `credmgr` the same way,
   // pointed at the daemon's throwaway vault, so a journey sees the real command's real refusal while the real broker answers.
   ["backup_restore", null, [["archive", "string", true], ["passphrase", "string", true], ["target", "string", false]], []],
+  // ADR-194: part A of the check-up.
+  ["install_check", null, [["repair", "string", false]], []],
 ];
 
 /** The six app icons `app_icon_set` accepts (src-tauri/src/icon.rs MARK_IDS; the drift guard reads both). */
@@ -215,4 +220,5 @@ export const BY_COMMAND = new Map([...BROKER_COMMANDS, ...SHELL_COMMANDS].map((r
 export const VAULT_STATE_OPS = ["vault.status", "vault.unlock", "vault.gate_verify", "vault.recover", "vault.lock"];
 export const SESSION_ENDED_CODES = ["vault_locked", "session_expired"];
 export const COPY_TEXT_MAX_BYTES = 4096;
-export const CLIPBOARD_CLEAR_AFTER_SECONDS = 30;
+/** No secret stays on the clipboard longer; the owner's setting (`app.clipboardClearSecs`) chooses less. */
+export const CLIPBOARD_CLEAR_AT_MOST_SECONDS = 90;

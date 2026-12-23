@@ -13,9 +13,10 @@
       <textarea aria-label="new value" value="{{rtValue}}" onChange="{{onRtValue}}" readOnly="{{rtGenOn}}" rows="2" autocomplete="off" style="font-family:var(--f-mono);font-size:var(--fs-sm);resize:vertical" placeholder="type the new value, or generate one"></textarea>
     </div>
     <div role="group" aria-label="generate a value" style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-family:var(--f-mono);font-size:var(--fs-sm)">
-      <label style="display:flex;gap:6px;align-items:center">length <input type="number" aria-label="generated length" min="8" max="128" value="{{rtGl}}" onChange="{{onRtGl}}" style="width:72px;font-family:var(--f-mono)"></label>
-      <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{rtGs}}" onChange="{{onRtGs}}" style="width:auto">symbols</label>
+      <label style="display:flex;gap:6px;align-items:center">length <input type="number" aria-label="generated length" min="8" max="1024" value="{{rtGl}}" onChange="{{onRtGl}}" style="width:72px;font-family:var(--f-mono)"></label>
+      <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{rtGs}}" disabled="{{rtGsOff}}" onChange="{{onRtGs}}" style="width:auto">symbols</label>
       <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{rtGp}}" onChange="{{onRtGp}}" style="width:auto">pronounceable</label>
+      <label style="display:flex;min-height:24px;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{rtGb}}" onChange="{{onRtGb}}" style="width:auto">letters, digits, - and _</label>
       <button class="k-btn" onClick="{{rtGenerate}}" title="util.generate">Generate</button>
       <sc-if value="{{rtGenOn}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{rtGenClear}}" style="border:none;color:var(--mute)">Clear</button></sc-if>
     </div>

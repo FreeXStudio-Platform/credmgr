@@ -8,6 +8,7 @@ use std::io::{IsTerminal, Write};
 use secrecy::zeroize::Zeroizing;
 use serde_json::{json, Value};
 
+use super::care_cmds;
 use super::stable::with_second_factor_hint;
 use super::{call, read_stdin_line, reject_flags, take_bool_flag, take_flag_value};
 
@@ -325,19 +326,25 @@ pub(crate) fn cmd_expire(mut args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// `credmgr move` — move an entry to another node (`entry.move`, ADR-158). The broker re-encrypts it to the
+/// `credmgr move` — move entries to another node. One is `entry.move` (ADR-158); several are one plan
+/// (`vault.doctor_apply`), so they ask for the code and Touch ID once. The broker re-encrypts each to the
 /// destination's key; this prints where it went and what changed with it, never a value. The owner's
 /// login only; a fresh authenticator code and Touch ID every time (proved automatically when enrolled).
 pub(crate) fn cmd_move(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str =
-        "usage: credmgr move <name> [--node <id>] --to <id> [--reason <text>] [--json]";
+        "usage: credmgr move <name>... [--node <id>] --to <id> [--reason <text>] [--json]";
     let as_json = take_bool_flag(&mut args, "--json");
     let node = take_flag_value(&mut args, "--node");
     let to = take_flag_value(&mut args, "--to");
     let reason = take_flag_value(&mut args, "--reason");
     reject_flags(&args, USAGE)?;
-    let ([name], Some(to)) = (args.as_slice(), to) else {
+    let Some(to) = to else {
         return Err(USAGE.to_string());
+    };
+    let name = match args.as_slice() {
+        [] => return Err(USAGE.to_string()),
+        [name] => name,
+        names => return move_several(names, node.as_deref(), &to, reason, as_json),
     };
     let (node, entry) = super::resolve_name(name, node.as_deref())?;
     if node == to {
@@ -374,6 +381,40 @@ pub(crate) fn cmd_move(mut args: Vec<String>) -> Result<(), String> {
         eprintln!("note: {warning}");
     }
     Ok(())
+}
+
+/// `credmgr move <name> <name>... --to <id>`: everything is resolved and checked before the one request,
+/// so a name that is not there moves nothing.
+fn move_several(
+    names: &[String],
+    node: Option<&str>,
+    to: &str,
+    reason: Option<String>,
+    as_json: bool,
+) -> Result<(), String> {
+    let mut plan: Vec<(Value, String)> = Vec::new();
+    let mut generations = std::collections::HashMap::new();
+    for name in names {
+        let (from, entry) = super::resolve_name(name, node)?;
+        if from == to {
+            return Err(format!("'{name}' is already in '{to}'; nothing was moved"));
+        }
+        let generation = match generations.get(&from) {
+            Some(g) => *g,
+            None => {
+                let g = call("entry.list", json!({ "node": from }))?["generation"]
+                    .as_u64()
+                    .ok_or("credmgrd did not return the node's generation")?;
+                generations.insert(from.clone(), g);
+                g
+            }
+        };
+        plan.push((
+            json!({ "node": from, "entry": entry, "to": to, "generation": generation }),
+            name.clone(),
+        ));
+    }
+    send_plan(&plan, reason, as_json, None)
 }
 
 /// `credmgr expiring` — entries that expire within N days (`entry.expiring`). Names and dates only.
@@ -500,15 +541,17 @@ pub(crate) fn cmd_ref(mut args: Vec<String>) -> Result<(), String> {
 pub(crate) fn cmd_doctor_scan(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str =
         "usage: credmgr doctor --scan [--stale-days N] [--expiring-days N] [--dismissed] [--json]\n\
-         \x20      credmgr doctor --scan --apply [--yes] [--json]";
+         \x20      credmgr doctor --scan --apply [--yes] [--save-undo <file>] [--json]\n\
+         \x20      credmgr doctor --undo <file> [--yes] [--json]";
     let as_json = take_bool_flag(&mut args, "--json");
     let apply = take_bool_flag(&mut args, "--apply");
     let yes = take_bool_flag(&mut args, "--yes");
     let dismissed = take_bool_flag(&mut args, "--dismissed");
     let stale = take_flag_value(&mut args, "--stale-days");
     let expiring = take_flag_value(&mut args, "--expiring-days");
+    let save_undo = take_flag_value(&mut args, "--save-undo");
     reject_flags(&args, USAGE)?;
-    if !args.is_empty() || (yes && !apply) {
+    if !args.is_empty() || ((yes || save_undo.is_some()) && !apply) {
         return Err(USAGE.to_string());
     }
     let mut params = json!({});
@@ -534,7 +577,7 @@ pub(crate) fn cmd_doctor_scan(mut args: Vec<String>) -> Result<(), String> {
         print!("{}", render_scan(&value));
         return Ok(());
     }
-    cmd_doctor_apply(&value, yes, as_json)
+    cmd_doctor_apply(&value, yes, as_json, save_undo.as_deref())
 }
 
 /// ADR-169: `credmgr doctor --scan --apply` — every move the scan just proposed, in one request
@@ -542,7 +585,12 @@ pub(crate) fn cmd_doctor_scan(mut args: Vec<String>) -> Result<(), String> {
 /// generation the scan showed. Nothing moves until the person says yes at the terminal (or passed `--yes`);
 /// the broker then asks for its code and Touch ID once for the whole plan and stops at the first move that
 /// fails, saying what moved.
-fn cmd_doctor_apply(report: &Value, yes: bool, as_json: bool) -> Result<(), String> {
+fn cmd_doctor_apply(
+    report: &Value,
+    yes: bool,
+    as_json: bool,
+    save_undo: Option<&str>,
+) -> Result<(), String> {
     let plan = apply_plan(report);
     if plan.is_empty() {
         if as_json {
@@ -574,22 +622,53 @@ fn cmd_doctor_apply(report: &Value, yes: bool, as_json: bool) -> Result<(), Stri
                 .to_string(),
         );
     }
+    send_plan(&plan, None, as_json, save_undo)
+}
+
+/// Sends a plan of moves, says what moved and how to put it back. `plan` pairs each move with the
+/// entry's name. The undo file is made before anything moves, so a path that cannot be written stops
+/// here and not after the change.
+fn send_plan(
+    plan: &[(Value, String)],
+    reason: Option<String>,
+    as_json: bool,
+    save_undo: Option<&str>,
+) -> Result<(), String> {
+    let file = save_undo.map(care_cmds::UndoFile::create).transpose()?;
     let moves: Vec<Value> = plan.iter().map(|(m, _)| m.clone()).collect();
-    let value = with_second_factor_hint(call("vault.doctor_apply", json!({ "moves": moves })))?;
+    let mut params = json!({ "moves": &moves });
+    if let Some(reason) = reason {
+        params["reason"] = json!(reason);
+    }
+    let unanswered = std::cell::Cell::new(false);
+    let answer = super::call_marked("vault.doctor_apply", params, &unanswered);
+    let value = match with_second_factor_hint(answer.map(|(value, _)| value)) {
+        Ok(value) => value,
+        // The file goes only when it is known that nothing moved: a refusal, or a request never sent.
+        Err(e) => {
+            return Err(match file {
+                Some(file) if unanswered.get() => {
+                    format!("{e}\n  {}", file.keep_unanswered(&moves))
+                }
+                Some(file) => {
+                    file.discard();
+                    e
+                }
+                None if unanswered.get() => {
+                    format!("{e}\n  no answer came back, so some entries may have moved: check with `credmgr doctor --scan`")
+                }
+                None => e,
+            });
+        }
+    };
     if as_json {
         println!("{value}");
     } else {
-        for a in value["applied"].as_array().cloned().unwrap_or_default() {
-            println!(
-                "moved {} from {} to {}",
-                shell_quote(a["name"].as_str().unwrap_or("?")),
-                a["from"].as_str().unwrap_or("?"),
-                a["node"].as_str().unwrap_or("?"),
-            );
-            if let Some(warning) = a["cleanupWarning"].as_str() {
-                eprintln!("note: {warning}");
-            }
-        }
+        print_applied(&value);
+        print_how_to_undo(&value, plan);
+    }
+    if let Some(file) = file {
+        file.keep(&value["undo"]["moves"], as_json)?;
     }
     if value["complete"].as_bool() == Some(true) {
         if !as_json {
@@ -613,6 +692,57 @@ fn cmd_doctor_apply(report: &Value, yes: bool, as_json: bool) -> Result<(), Stri
             .unwrap_or_default(),
         if left == 1 { "" } else { "s" },
     ))
+}
+
+/// The applied rows of a `vault.doctor_apply` answer, one line each.
+pub(crate) fn print_applied(value: &Value) {
+    for a in value["applied"].as_array().into_iter().flatten() {
+        println!(
+            "moved {} from {} to {}",
+            shell_quote(a["name"].as_str().unwrap_or("?")),
+            a["from"].as_str().unwrap_or("?"),
+            a["node"].as_str().unwrap_or("?"),
+        );
+        if let Some(warning) = a["cleanupWarning"].as_str() {
+            eprintln!("note: {warning}");
+        }
+    }
+}
+
+/// The commands that put the applied moves back, and what a move back does not restore.
+fn print_how_to_undo(value: &Value, plan: &[(Value, String)]) {
+    let back: Vec<&Value> = value["undo"]["moves"]
+        .as_array()
+        .map(|m| m.iter().collect())
+        .unwrap_or_default();
+    if back.is_empty() {
+        return;
+    }
+    println!("to undo:");
+    for m in back {
+        let name = plan
+            .iter()
+            .find(|(p, _)| p["entry"] == m["entry"])
+            .map_or("?", |(_, n)| n.as_str());
+        println!(
+            "  credmgr move {} --node {} --to {}",
+            shell_quote(name),
+            shell_quote(m["node"].as_str().unwrap_or("?")),
+            shell_quote(m["to"].as_str().unwrap_or("?")),
+        );
+    }
+    let count = |v: &Value| {
+        v.as_array()
+            .map_or(v.as_u64().unwrap_or(0), |a| a.len() as u64)
+    };
+    let applied = value["applied"].as_array().cloned().unwrap_or_default();
+    let grants: u64 = applied.iter().map(|a| count(&a["grantsRevoked"])).sum();
+    let dropped: u64 = applied.iter().map(|a| count(&a["historyDropped"])).sum();
+    if grants + dropped > 0 {
+        println!(
+            "moving back does not restore {grants} revoked grant(s) or {dropped} earlier value(s) kept for undo"
+        );
+    }
 }
 
 /// Every move proposal of a scan, in report order, with the moved entry's name: exactly the
@@ -658,6 +788,156 @@ fn render_plan(plan: &[(Value, String)]) -> String {
     out
 }
 
+/// The phases of the scan that ran out of time.
+pub(crate) fn cut_phases(value: &Value) -> Vec<String> {
+    value["truncatedPhases"]
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter(|(_, v)| v.as_bool() == Some(true))
+                .map(|(k, _)| k.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One finding of the scan as a sentence: names and dates, never a value.
+pub(crate) fn describe(f: &Value) -> String {
+    let who = |e: &Value| {
+        format!(
+            "{}/{}",
+            e["node"].as_str().unwrap_or("?"),
+            e["name"].as_str().unwrap_or("?")
+        )
+    };
+    let entries: Vec<String> = f["entries"]
+        .as_array()
+        .map(|a| a.iter().map(who).collect())
+        .unwrap_or_default();
+    match f["kind"].as_str().unwrap_or("") {
+        "duplicate_value" => format!(
+            "{} share a value ({})",
+            entries.join(", "),
+            f["match"].as_str().unwrap_or("exact")
+        ),
+        "similar_names" => format!(
+            "{} have near-identical names ({})",
+            entries.join(" and "),
+            f["similarity"].as_str().unwrap_or("?")
+        ),
+        "misfiled" => format!(
+            "{} sits in global, which every project reads",
+            entries.join("")
+        ),
+        "weak" => format!(
+            "{} field '{}': {}",
+            entries.join(""),
+            f["fieldLabel"].as_str().unwrap_or("?"),
+            f["reasons"]
+                .as_array()
+                .map(|r| r
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "))
+                .unwrap_or_default()
+        ),
+        "mistyped" => format!(
+            "{} field '{}': {}",
+            entries.join(""),
+            f["fieldLabel"].as_str().unwrap_or("?"),
+            f["reason"].as_str().unwrap_or("?")
+        ),
+        "expired" | "expiring" => format!(
+            "{} {} {}{}",
+            entries.join(""),
+            if f["kind"] == "expired" {
+                "expired"
+            } else {
+                "expires"
+            },
+            opt_date(&f["expiresAt"]),
+            if f["source"] == "jwt" {
+                " (the token's own expiry)"
+            } else {
+                ""
+            }
+        ),
+        "stale" => format!(
+            "{} last {} {}",
+            entries.join(""),
+            if f["basis"] == "rotated" {
+                "rotated"
+            } else {
+                "changed"
+            },
+            opt_date(&f["lastChanged"])
+        ),
+        "same_seed" => {
+            let tags: Vec<&str> = f["sharedTags"]
+                .as_array()
+                .map(|t| t.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let grouped = if tags.is_empty() {
+                "group them with one shared tag".to_string()
+            } else {
+                format!("already grouped by the tag {}", tags.join(", "))
+            };
+            format!(
+                    "{} come from one wallet seed: separate accounts, do not merge or remove them; {grouped}",
+                    entries.join(", ")
+                )
+        }
+        "placeholder" => format!(
+            "{} field '{}' looks like a placeholder, not a real value",
+            entries.join(""),
+            f["fieldLabel"].as_str().unwrap_or("?")
+        ),
+        "note_as_secret" => format!(
+            "{} field '{}' reads like a note stored as a secret",
+            entries.join(""),
+            f["fieldLabel"].as_str().unwrap_or("?")
+        ),
+        "empty" => format!("{} has no value", entries.join("")),
+        "incomplete_wallet" => format!(
+            "{} is a wallet with no {}",
+            entries.join(""),
+            if f["reason"] == "no_address" {
+                "public address"
+            } else {
+                "seed phrase or private key"
+            }
+        ),
+        "never_used" => format!(
+            "{}: no use on record since {}",
+            entries.join(""),
+            opt_date(&f["since"])
+        ),
+        "undescribed" => format!(
+            "{}: {} entries have no description, note or tag",
+            f["nodeLabel"]
+                .as_str()
+                .or_else(|| f["node"].as_str())
+                .or_else(|| f["entries"][0]["node"].as_str())
+                .unwrap_or("?"),
+            f["count"].as_u64().unwrap_or(entries.len() as u64)
+        ),
+        "unused_agent_token" => {
+            let t = &f["token"];
+            format!(
+                "agent token '{}' of {} is not used: credmgr agent token revoke {}",
+                t["label"].as_str().unwrap_or("?"),
+                t["nodeLabel"]
+                    .as_str()
+                    .or_else(|| t["node"].as_str())
+                    .unwrap_or("?"),
+                t["id"].as_str().unwrap_or("?")
+            )
+        }
+        _ => entries.join(", "),
+    }
+}
+
 /// The scan's answer as lines a person reads, grouped by kind in the broker's order.
 fn render_scan(value: &Value) -> String {
     let mut out = String::new();
@@ -676,79 +956,8 @@ fn render_scan(value: &Value) -> String {
             "  {n} dismissed (show: credmgr doctor --scan --dismissed; put back: credmgr merge undismiss)\n"
         )),
     }
-    let who = |e: &Value| {
-        format!(
-            "{}/{}",
-            e["node"].as_str().unwrap_or("?"),
-            e["name"].as_str().unwrap_or("?")
-        )
-    };
     for f in &findings {
-        let entries: Vec<String> = f["entries"]
-            .as_array()
-            .map(|a| a.iter().map(who).collect())
-            .unwrap_or_default();
-        let detail = match f["kind"].as_str().unwrap_or("") {
-            "duplicate_value" => format!(
-                "{} share a value ({})",
-                entries.join(", "),
-                f["match"].as_str().unwrap_or("exact")
-            ),
-            "similar_names" => format!(
-                "{} have near-identical names ({})",
-                entries.join(" and "),
-                f["similarity"].as_str().unwrap_or("?")
-            ),
-            "misfiled" => format!(
-                "{} sits in global, which every project reads",
-                entries.join("")
-            ),
-            "weak" => format!(
-                "{} field '{}': {}",
-                entries.join(""),
-                f["fieldLabel"].as_str().unwrap_or("?"),
-                f["reasons"]
-                    .as_array()
-                    .map(|r| r
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", "))
-                    .unwrap_or_default()
-            ),
-            "mistyped" => format!(
-                "{} field '{}': {}",
-                entries.join(""),
-                f["fieldLabel"].as_str().unwrap_or("?"),
-                f["reason"].as_str().unwrap_or("?")
-            ),
-            "expired" | "expiring" => format!(
-                "{} {} {}{}",
-                entries.join(""),
-                if f["kind"] == "expired" {
-                    "expired"
-                } else {
-                    "expires"
-                },
-                opt_date(&f["expiresAt"]),
-                if f["source"] == "jwt" {
-                    " (the token's own expiry)"
-                } else {
-                    ""
-                }
-            ),
-            "stale" => format!(
-                "{} last {} {}",
-                entries.join(""),
-                if f["basis"] == "rotated" {
-                    "rotated"
-                } else {
-                    "changed"
-                },
-                opt_date(&f["lastChanged"])
-            ),
-            _ => entries.join(", "),
-        };
+        let detail = describe(f);
         out.push_str(&format!(
             "{:<16} {detail}\n",
             f["kind"].as_str().unwrap_or("?")
@@ -795,7 +1004,15 @@ fn render_scan(value: &Value) -> String {
         ));
     }
     if value["truncated"].as_bool() == Some(true) {
-        out.push_str("the scan stopped at its limit; what is shown is part of the vault\n");
+        let cut = cut_phases(value);
+        let which = if cut.is_empty() {
+            String::new()
+        } else {
+            format!(" (cut short: {})", cut.join(", "))
+        };
+        out.push_str(&format!(
+            "the scan stopped at its limit{which}; what is shown is part of the vault\n"
+        ));
     }
     out
 }

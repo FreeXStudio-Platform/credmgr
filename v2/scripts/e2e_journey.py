@@ -17,8 +17,8 @@ same 74 checks, one for one, in the same order and with the same names, in the P
 only, so it runs where no Rust toolchain and no bash exist (a packaged build on a test machine; Windows
 once the broker runs there, 2.1). `e2e-journey.sh` is now a one-line wrapper that runs this file.
 
-Exit status: 0 every check passed; 1 a check failed, or fewer or more checks ran than the 74 this harness
-has (a check that never ran has not passed); 2 the journey could not run (a binary is missing).
+Exit status: 0 every check passed; 1 a check failed, or fewer or more checks ran than the 80 this harness
+has (the 74 above and 6 of 2.12.0; a check that never ran has not passed); 2 the journey could not run (a binary is missing).
 
 Every check runs even after an earlier one failed, as in the bash script. The test passphrase and values
 are generated fixtures, never real secrets. Needs Unix sockets (macOS / Linux) until the Windows port.
@@ -29,6 +29,7 @@ import argparse
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import select
@@ -48,9 +49,9 @@ from typing import Callable, Optional
 
 V2 = Path(__file__).resolve().parent.parent
 
-# The number of checks this harness makes: the 74 `expect` lines of the bash script it replaces. A run that
+# The number of checks this harness makes: the 74 `expect` lines of the bash script it replaced, and the 6 of 2.12.0. A run that
 # makes another number fails, so a check cannot be dropped (or skipped by an exception) without a red.
-EXPECTED_CHECKS = 74
+EXPECTED_CHECKS = 80
 
 PW = "correct horse battery staple"  # a generated test fixture, never a real passphrase
 CLI_TIMEOUT = 120  # seconds for one CLI call; a hung call fails its check instead of hanging the run
@@ -735,6 +736,27 @@ def journey(j: Journey) -> None:
     )
     out = j.owner("notes", "clear", "acme")[1]
     j.expect("clearing again says there is nothing to clear", lambda: "nothing to clear" in out)
+
+    print("== 5c. about an entry, the check-up and a backup check (ADR-193, ADR-194)", flush=True)
+    change = '{"description":"journey-described","note":"journey-about-note","favourite":true}'
+    rc, out = j.owner("about", "DEPLOY", "--node", "acme", "--stdin-json", stdin=change)
+    j.expect("about writes description, note and favourite from stdin", lambda: rc == 0)
+    out = j.owner("about", "DEPLOY", "--node", "acme")[1]
+    j.expect("and shows them", lambda: "journey-described" in out and "journey-about-note" in out)
+    out = j.owner("search", "--favourites")[1]
+    j.expect("the favourite is found by the filter alone", lambda: "DEPLOY" in out)
+    rc, out = j.owner("doctor", "--check", "--json", merge=False)
+    j.expect(
+        f"doctor --check runs every part and reports (exit {rc})",
+        lambda: rc in (0, 1) and json.loads(out)["skipped"] is not None and "journey-about-note" not in out,
+    )
+    rc, _ = j.owner("backup", stdin="journey backup passphrase\n")
+    j.expect("backup writes an archive", lambda: rc == 0)
+    rc, out = j.owner("backup", "--check", stdin="journey backup passphrase\n")
+    j.expect(
+        "backup --check says it is complete and names what it did not try",
+        lambda: rc == 0 and "complete and undamaged" in out and "was tried" in out,
+    )
     j.stop()
 
     print("== 6. a second daemon refuses a live socket", flush=True)
@@ -764,6 +786,8 @@ def journey(j: Journey) -> None:
         b"imp two value",
         b"runbook line",
         b"beta-sealed-value",
+        b"journey-described",
+        b"journey-about-note",
     ]
     n = files_containing(e / "v", lambda data: any(v in data for v in values))
     j.expect(f"plaintext appears in 0 files (found {n})", lambda: n == 0)

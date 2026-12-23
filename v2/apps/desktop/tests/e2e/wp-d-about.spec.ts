@@ -37,7 +37,7 @@ test("About shows the real configured version when nothing is scripted", async (
   const { page } = app;
   await open(app);
   await openFromMenu(app, "About CredMgr");
-  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.11.0");
+  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.12.0");
 });
 
 test("a shell that cannot report its version is shown as unknown, not as a guess", async ({ app }) => {
@@ -222,8 +222,8 @@ test("no settings section carries a mock badge or a claim nothing backs", async 
   await page.locator(".cm-vaultmenu button", { hasText: "Operations" }).first().click();
   const ops = await app.screen("S14 Operations").innerText();
   for (const re of BANNED) expect(ops, `operations: ${re}`).not.toMatch(re);
-  for (const gone of ["Merge entries", "Re-key", "Export node", "Import .env", "Purge access log"]) expect(ops, gone).not.toContain(gone);
-  for (const here of ["Verify integrity", "Doctor", "Back up vault", "Rotate root key", "Audit report"]) expect(ops, here).toContain(here);
+  for (const gone of ["Merge entries", "Tidy up", "Verify integrity", "Re-key", "Export node", "Import .env", "Purge access log"]) expect(ops, gone).not.toContain(gone);
+  for (const here of ["Check-up", "Doctor with purge", "Back up vault", "Rotate root key", "Audit report"]) expect(ops, here).toContain(here);
 });
 
 test("Security says what is known about the second factor: on after a login that asked for a code, off after one that did not", async ({ app }) => {

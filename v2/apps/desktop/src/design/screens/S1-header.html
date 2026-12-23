@@ -5,15 +5,21 @@
     <sc-if value="{{cosmStampShow}}" hint-placeholder-val="{{false}}"><span aria-label="milestone: {{cosmStampText}} entries" title="{{cosmStampText}} entries" style="font-family:var(--f-mono);font-size:var(--fs-xs);border:1px solid var(--hair-strong);padding:0 4px;line-height:16px;flex:none;color:var(--ash)">{{cosmStampText}}</span></sc-if>
     <sc-if value="{{cosmRing}}" hint-placeholder-val="{{false}}"><span aria-hidden="true" title="supporter" style="width:7px;height:7px;border:1px solid var(--bone);border-radius:50%;display:inline-block;flex:0 0 auto"></span></sc-if>
     <div style="flex:1;min-width:0;display:flex;justify-content:center;position:relative">
-      <input class="cm-searchinput" aria-label="search entries" value="{{searchQ}}" onChange="{{onSearch}}" onFocus="{{onSearchFocus}}" placeholder="search… or #ref  /" style="width:min(420px,100%);min-width:0;background:var(--steel);font-family:var(--f-mono);font-size:var(--fs-base)" data-comment-anchor="search-bar">
+      <input class="cm-searchinput" aria-label="search entries" value="{{searchQ}}" onChange="{{onSearch}}" onFocus="{{onSearchFocus}}" onKeyDown="{{onSearchKey}}" placeholder="Search or type a command" title="⌘K or / · a name, #ref, tag:x or type:wallet" style="width:min(420px,100%);min-width:0;background:var(--steel);font-family:var(--f-mono);font-size:var(--fs-base)" data-comment-anchor="search-bar">
       <sc-if value="{{searchOpen}}" hint-placeholder-val="{{false}}">
-        <div class="cm-searchdrop" data-screen-label="S7 Search" style="position:absolute;top:38px;width:min(420px,100%);max-height:360px;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-sm);box-shadow:0 8px 24px var(--scrim);z-index:60;overflow-y:auto">
+        <div class="cm-searchdrop" data-screen-label="S7 Search" onKeyDown="{{onSearchListKey}}" style="position:absolute;top:38px;width:min(420px,100%);max-height:360px;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-sm);box-shadow:0 8px 24px var(--scrim);z-index:60;overflow-y:auto">
+          <sc-if value="{{searchChipsShow}}" hint-placeholder-val="{{false}}"><div role="group" aria-label="lists" style="display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--hair)"><sc-for list="{{searchChips}}" as="h" hint-placeholder-count="3"><button class="k-chip" onClick="{{h.go}}" aria-pressed="{{h.on}}" style="cursor:pointer;background:{{h.bg}};color:{{h.fg}}">{{h.label}}</button></sc-for></div></sc-if>
+          <sc-if value="{{searchNoteShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status" data-search-note="1" style="padding:8px 12px">{{searchNote}}</div></sc-if>
           <sc-for list="{{searchRows}}" as="r" hint-placeholder-count="2">
             <button onClick="{{r.go}}" style="display:flex;width:100%;gap:8px;align-items:center;padding:8px 12px;border:0;background:none;color:var(--bone);cursor:pointer;font-family:var(--f-mono);font-size:var(--fs-base);text-align:left" style-hover="background:var(--steel-2)">
               <span style="color:var(--mute);flex:0 0 14px">{{r.glyph}}</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{r.label}}</span><span style="margin-left:auto;color:var(--mute);font-size:var(--fs-xs)">{{r.meta}}</span>
             </button>
           </sc-for>
           <sc-if value="{{searchMoreShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" style="padding:6px 12px;color:var(--mute)">+{{searchMoreCount}} more — refine your search</div></sc-if>
+          <sc-if value="{{searchDoShow}}" hint-placeholder-val="{{false}}"><div role="group" aria-label="do" style="border-top:1px solid var(--hair);padding:4px 0">
+            <div class="t-mono-label" style="padding:4px 12px">do</div>
+            <sc-for list="{{searchDo}}" as="d" hint-placeholder-count="2"><button data-search-do="1" onClick="{{d.go}}" style="display:block;width:100%;padding:8px 12px;border:0;background:none;color:var(--bone);cursor:pointer;font-family:var(--f-mono);font-size:var(--fs-base);text-align:left" style-hover="background:var(--steel-2)">{{d.label}}</button></sc-for>
+          </div></sc-if>
           <sc-if value="{{searchNone}}" hint-placeholder-val="{{false}}"><div class="k-empty" style="padding:16px">Nothing matches</div></sc-if>
         </div>
       </sc-if>

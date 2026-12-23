@@ -171,7 +171,7 @@ describe("the audit passthrough (ADR-091)", () => {
     const block = /B\.AUDITED = \[([\s\S]*?)\];/.exec(js)![1];
     const fixture = [...block.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]);
     expect(fixture.sort()).toEqual(rustList().map((op) => op.replace(/\./g, "_")).sort());
-    expect(fixture.length).toBe(39); // + vault.doctor_apply (ADR-169); + entry.tag_set and six merge.* writes (ADR-167, ADR-168); + entry.move (ADR-158); + entry.set_expiry (ADR-156); + settings.set, settings.revert, settings.request_decide (ADR-155)
+    expect(fixture.length).toBe(40); // + entry.about_set (ADR-193); + vault.doctor_apply (ADR-169); + entry.tag_set and six merge.* writes (ADR-167, ADR-168); + entry.move (ADR-158); + entry.set_expiry (ADR-156); + settings.set, settings.revert, settings.request_decide (ADR-155)
   });
 
   it("the real-daemon shim carries the same list", () => {

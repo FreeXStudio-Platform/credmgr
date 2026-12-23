@@ -9,6 +9,7 @@
 
 import { decodeQrImageFile, errorCode, isSessionEnded, QR_IMPORT_TEXT, QrImportError, write } from "../../vault/index";
 import { fieldName } from "./inspector.js";
+import { aboutPatch, aboutProblem } from "./details.js";
 import { FIELD_TYPES } from "./fields.js";
 import { focusUnlessReached } from "./focus.js";
 import { freeNodeId, isShortened, RESERVED_NODE_IDS, slugify } from "../../vault/index";
@@ -18,6 +19,8 @@ const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
 const NEEDS_APP = 'Writing needs the CredMgr app: this page has no broker to write to. Nothing was changed.';
 const DEFAULT_ADV = { subShare: true, twofa: true, childRead: false, agentAccess: 'read-write', pn: false };
 const BATCH_MAX = 500;
+const NO_ABOUT = { description: '', url: '', note: '' };
+const GEN = { i: 0, gl: '24', gs: true, gp: false, gb: false };
 const PREVIEW_ROWS = 100;
 const pad = (n) => String(n).padStart(2, '0');
 /** Unix seconds as a local `YYYY-MM-DD HH:MM`. */
@@ -32,7 +35,7 @@ const hasControl = (t) => /[\u0000-\u001f\u007f]/.test(t);
 const omitErrors = (fe, prefix) => { const out = {}; for (const k in (fe || {})) if (!k.startsWith(prefix)) out[k] = fe[k]; return out; };
 const TIER_ORDER = ['low', 'medium', 'high', 'critical'];
 /** The broker's entry types, for the one pin a user may put on an entry ("auto" leaves it to inference). */
-const ENTRY_TYPES = ['server', 'database', 'api', 'wallet', 'login', 'ssh', 'certificate', 'token', 'totp', 'env-bundle', 'note', 'other'];
+export const ENTRY_TYPES = ['server', 'database', 'api', 'wallet', 'login', 'ssh', 'certificate', 'token', 'totp', 'env-bundle', 'note', 'other'];
 const MASK = '••••••••••••';
 
 export const writeMethods = {
@@ -50,7 +53,7 @@ export const writeMethods = {
    * whose one field is free text: "+ New note" opens the form with that field labelled `note` and the entry type pinned to `note`.
    */
   openAddDlg(nid,note){
-    this.setState(st=>({dialog:'addEntry',addNode:nid,addName:'',addMode:'single',bulkText:'',splitSegs:false,typeOverrides:{},singleFields:[{label:note?'note':'',value:''}],entryTypeOverride:note?'note':null,preview:null,previewBusy:false,addBusy:false,qrRead:false,fieldErrors:omitErrors(st.fieldErrors,'entry.'),searchOpen:false,ctx:null}));
+    this.setState(st=>({dialog:'addEntry',addNode:nid,addName:'',addMode:'single',bulkText:'',splitSegs:false,typeOverrides:{},singleFields:[{label:note?'note':'',value:''}],addGen:null,addAbout:null,entryTypeOverride:note?'note':null,preview:null,previewBusy:false,addBusy:false,qrRead:false,fieldErrors:omitErrors(st.fieldErrors,'entry.'),searchOpen:false,ctx:null}));
   },
   /**
    * Change the form, then preview what it holds again.  Save stays off until the preview that matches the form has arrived, so a
@@ -120,7 +123,7 @@ export const writeMethods = {
       return {name,seg,fields:write.previewFieldInputs(seg),clash:!!name&&taken.has(name.toLowerCase())};
     });
     const tooMany=items.length>BATCH_MAX;
-    let disabled=!!s.addBusy||!!s.previewBusy||!items.length||tooMany||items.some(i=>i.clash)||(!split&&!items[0].name);
+    let disabled=!!s.addBusy||!!s.previewBusy||!items.length||tooMany||items.some(i=>i.clash)||(!split&&!items[0].name)||(!bulk&&!!s.addAbout&&!!aboutProblem(s.addAbout));
     // A page with no shell (a development or test build on its demo data) cannot preview, and cannot write: Save then stays available once
     // something is typed, so that pressing it can say why nothing is saved (see saveNewEntry).
     if(DEMO_BUILD&&this.model.kind!=='bridge'&&!items.length)disabled=!!s.addBusy||!((s.addName||'').trim()||split)||!((s.bulkText||'').trim()||(s.singleFields||[]).some(f=>f.value));
@@ -137,7 +140,7 @@ export const writeMethods = {
     this._savingEntry=true;
     this.setState(st=>({addBusy:true,fieldErrors:omitErrors(st.fieldErrors,'entry.')}));
     try{
-      let created=0, held=0, partial=null, readback=null, warned='', seedEntry=null, seedCount=0; // ADR-111: an entry holding a field that could be a 2FA seed
+      let created=0, held=0, partial=null, readback=null, warned='', seedEntry=null, seedCount=0, aboutNote=''; // ADR-111: an entry holding a field that could be a 2FA seed
       const inputs=plan.items.map(it=>({name:it.name,fields:it.fields,entryType:pin}));
       if(total===1){
         const r=await write.createEntry(this.model,nid,inputs[0]);
@@ -145,6 +148,9 @@ export const writeMethods = {
         readback=r.readbackError||null;
         warned=write.nameWarningText(r);
         if(!r.pending&&write.possibleSeedIds(r).length){ seedEntry=r.entry; seedCount=1; }
+        // The entry is written: from here on its details can fail without the entry having failed, and the notice says which.
+        const about=!bulk&&s.addAbout?aboutPatch(s.addAbout,NO_ABOUT):{};
+        if(Object.keys(about).length)aboutNote=r.pending?' Its details were not kept: add them after you accept it.':await this.addDetails(nid,r.entry,about);
       } else {
         const r=await write.createEntries(this.model,nid,inputs);
         created=r.created.filter(c=>!c.pending).length; held=r.created.filter(c=>c.pending).length;
@@ -155,7 +161,7 @@ export const writeMethods = {
       }
       const done=again&&!partial;
       this._pvSeq=(this._pvSeq||0)+1; clearTimeout(this._pvT);
-      this.setState({addName:'',singleFields:[{label:keepNote?'note':'',value:''}],bulkText:'',entryTypeOverride:keepNote?'note':null,typeOverrides:{},preview:null,previewBusy:false,dialog:done?'addEntry':null,addBusy:false,qrRead:false});
+      this.setState({addName:'',singleFields:[{label:keepNote?'note':'',value:''}],bulkText:'',addGen:null,addAbout:null,entryTypeOverride:keepNote?'note':null,typeOverrides:{},preview:null,previewBusy:false,dialog:done?'addEntry':null,addBusy:false,qrRead:false});
       if(nid!==this.state.selected)this.select(nid); else { this.buildEntryNodes(nid); this.renderGraph(); }
       // "add another": back to the name field, 30 ms later; unless the user is already typing in another control (register row T25: the late move put the
       // next field's text into the name box and left Save off)
@@ -171,6 +177,7 @@ export const writeMethods = {
       if(warned)note={...note,kind:note.kind==='error'?'error':'warn',text:note.text+' '+warned};
       // A field that could be a 2FA seed (ADR-111, issue #40): said in the same notice, never blocking.  A notice never names a label; the entry's own view does.
       if(seedCount&&!partial)note={...note,kind:note.kind==='error'?'error':'warn',text:note.text+(seedCount===1?(seedEntry&&!done?' A field in it could be a 2FA seed: it is open so you can mark it.':' A field in it could be a 2FA seed: open the entry to mark it.'):` ${seedCount} of them have a field that could be a 2FA seed: open them to mark it.`)};
+      if(aboutNote)note={...note,kind:note.kind==='error'?'error':'warn',text:note.text+aboutNote};
       if(note.flash)this.pendingFlash(note.text);
       // The broker wrote it; only the re-read failed. The form is already gone (a retry would meet entry_exists), and the notice says so.
       if(readback)this.savedButNotRefreshed(readback,note.text);
@@ -182,6 +189,27 @@ export const writeMethods = {
     }finally{
       this._savingEntry=false;
       this.setState({addBusy:false});
+    }
+  },
+  /** The details typed with a new entry, stored right after it.  Answers what to add to the notice: '' when they were saved. */
+  async addDetails(node,entry,patch){
+    try{ const r=await write.setAbout(this.model,node,entry,patch); return r.readbackError?' Its details were saved, but the list on screen is out of date.':''; }
+    catch(e){ return ' Its details were not saved'+(errorCode(e)?' ('+errorCode(e)+')':'')+': open the entry and use Edit details.'; }
+  },
+  /** Generate beside a value: made by the broker, shown masked, held only while the dialog is open like anything typed here. */
+  async generateForAdd(){
+    const g=this.state.addGen;
+    if(!g||this._addGenerating)return;
+    if(DEMO_BUILD&&this.model.kind!=='bridge'){ this.notify('info',NEEDS_APP); return; }
+    this._addGenerating=true;
+    try{
+      const r=await write.generatePassword(this.model,Number(g.gl),g.gs&&!g.gp,g.gp,g.gb);
+      if(this.state.dialog!=='addEntry'||!this.state.addGen)return; // closed meanwhile: the value is dropped
+      this.editEntryForm(st=>{ const a=[...st.singleFields]; if(!a[g.i])return {}; a[g.i]={...a[g.i],value:r.value,gen:true,bits:r.entropyBits}; return {singleFields:a,typeOverrides:{},addGen:null}; });
+    }catch(e){
+      this.routeError(e,{op:'util.generate'});
+    }finally{
+      this._addGenerating=false;
     }
   },
   /**
@@ -224,10 +252,10 @@ export const writeMethods = {
     const files=ev&&ev.dataTransfer&&ev.dataTransfer.files;
     return this.importQrImage(files&&files[0]);
   },
-  entryFormDirty(){ const s=this.state; return !!(s.addName||s.bulkText||s.preview||(s.singleFields||[]).some(f=>f.value||f.label&&f.label!=='note')); },
+  entryFormDirty(){ const s=this.state; return !!(s.addName||s.bulkText||s.preview||s.addAbout||s.addGen||(s.singleFields||[]).some(f=>f.value||f.label&&f.label!=='note')); },
   wipeEntryForm(){
     this._pvSeq=(this._pvSeq||0)+1; this._pvPending=false; clearTimeout(this._pvT); // an answer still on its way must not put what was typed back
-    this.setState(st=>({addName:'',singleFields:[{label:'',value:''}],bulkText:'',splitSegs:false,entryTypeOverride:null,typeOverrides:{},preview:null,previewBusy:false,addBusy:false,qrRead:false,fieldErrors:omitErrors(st.fieldErrors,'entry.')}));
+    this.setState(st=>({addName:'',singleFields:[{label:'',value:''}],addGen:null,addAbout:null,bulkText:'',splitSegs:false,entryTypeOverride:null,typeOverrides:{},preview:null,previewBusy:false,addBusy:false,qrRead:false,fieldErrors:omitErrors(st.fieldErrors,'entry.')}));
   },
   /** What was typed is a secret. It must not outlive its dialog: any close (Cancel, Escape, the scrim, a lock) leaves the form empty. */
   scheduleEntryFormWipe(){
@@ -428,6 +456,11 @@ export const writeMethods = {
     const autoType=plan.items.length?plan.items[0].seg.entryType:'other';
     const previewEmptyText=pv.failed?(pv.failed==='invalid_fields'?'That text could not be previewed: a label is at most 200 characters.':'The preview is not available here. Nothing can be saved.'):'nothing to save yet';
 
+    const ag=s.addGen||GEN, setAg=(p)=>this.setState(st=>({addGen:{...(st.addGen||GEN),...p}}));
+    const made=(s.singleFields||[]).find(f=>f.gen);
+    const ad=s.addAbout||NO_ABOUT, setAd=(p)=>this.setState(st=>({addAbout:{...(st.addAbout||NO_ABOUT),...p}}));
+    const adProblem=!bulk&&s.addAbout?aboutProblem(s.addAbout):'';
+
     // held entries
     const pendingRows=pend.map(p=>{
       const pn=this.node(p.node), locked=!!(pn&&pn.gate.locked), busy=!!(s.pendingBusy||{})[p.node+'/'+p.id];
@@ -470,12 +503,41 @@ export const writeMethods = {
       addBulk:bulk,
       setSingle:()=>this.editEntryForm({addMode:'single',typeOverrides:{}}),
       setBulk:()=>this.editEntryForm({addMode:'bulk',typeOverrides:{}}),
-      singleFields:(s.singleFields||[{label:'',value:''}]).map((f,i,all)=>({label:f.label,value:f.value,rows:Math.max(1,Math.min(6,f.value.split('\n').length)),
+      singleFields:(s.singleFields||[{label:'',value:''}]).map((f,i,all)=>({label:f.label,value:f.gen?'•'.repeat(Math.min(f.value.length,32)):f.value,gen:!!f.gen,rows:Math.max(1,Math.min(6,f.value.split('\n').length)),
+        canGen:s.entryTypeOverride!=='note', genOpen:s.addGen&&s.addGen.i===i?'true':'false', genLabel:f.gen?'Clear':'Generate…', genAria:(f.gen?'clear the generated value':'generate a value')+(i===0?'':' for field '+(i+1)),
+        openGen:()=>f.gen?this.editEntryForm(st=>{const a=[...st.singleFields];a[i]={...a[i],value:'',gen:false};return{singleFields:a,typeOverrides:{}};}):this.setState(st=>({addGen:st.addGen&&st.addGen.i===i?null:{...GEN,...(st.addGen||{}),i}})),
         labelAria:i===0?'label (optional)':'label of field '+(i+1), valueAria:i===0?'value':'value of field '+(i+1), removeAria:'remove field '+(i+1), canRemove:all.length>1,
         onLabel:(ev)=>this.editEntryForm(st=>{const a=[...st.singleFields];a[i]={...a[i],label:ev.target.value};return{singleFields:a,typeOverrides:{}};}),
         onValue:(ev)=>this.editEntryForm(st=>{const a=[...st.singleFields];a[i]={...a[i],value:ev.target.value};return{singleFields:a,typeOverrides:{}};}),
-        remove:()=>this.editEntryForm(st=>({singleFields:st.singleFields.filter((_,j)=>j!==i),typeOverrides:{}}))})),
+        remove:()=>this.editEntryForm(st=>({singleFields:st.singleFields.filter((_,j)=>j!==i),addGen:null,typeOverrides:{}}))})),
       addFormField:()=>this.setState(st=>({singleFields:[...(st.singleFields||[]),{label:'',value:''}],typeOverrides:{}})),
+      agShow:!bulk&&!!s.addGen,
+      agGl:ag.gl,
+      onAgGl:(ev)=>setAg({gl:ev.target.value}),
+      agGs:!!(ag.gs&&!ag.gp&&!ag.gb),
+      agGsOff: !!ag.gp,
+      onAgGs:()=>setAg(ag.gb?{gs:true,gb:false}:{gs:!ag.gs}),
+      agGp:!!ag.gp,
+      onAgGp:()=>setAg({gp:!ag.gp,gb:false}),
+      agGb:!!ag.gb,
+      onAgGb:()=>setAg({gb:!ag.gb,gp:false}),
+      agMake:()=>this.generateForAdd(),
+      agNoteShow:!bulk&&!!made,
+      agNote:made?made.value.length+' characters · about '+made.bits+' bits of entropy · shown masked, never copied':'',
+      // details, folded (ADR-193)
+      adShow:!bulk,
+      adOpen:!!s.addAbout,
+      adExpanded:s.addAbout?'true':'false',
+      adLabel:s.addAbout?'No details':'Add details',
+      adToggle:()=>this.setState(st=>({addAbout:st.addAbout?null:{...NO_ABOUT}})),
+      adDesc:ad.description,
+      onAdDesc:(ev)=>setAd({description:ev.target.value}),
+      adUrl:ad.url,
+      onAdUrl:(ev)=>setAd({url:ev.target.value}),
+      adNote:ad.note,
+      onAdNote:(ev)=>setAd({note:ev.target.value}),
+      adErrShow:!!adProblem,
+      adErr:adProblem,
       // ADR-160: a 2FA seed from a QR-code image
       onQrFile:(ev)=>this.onQrFileChosen(ev),
       onQrDrop:(ev)=>this.onQrDrop(ev),

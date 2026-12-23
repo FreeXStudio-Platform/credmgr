@@ -61,7 +61,7 @@ const ACTION_TEXT = {
   'entry.create': 'created', 'entry.create_batch': 'created', 'entry.import_env': 'imported from .env', 'entry.update': 'value changed',
   'entry.rotate': 'rotated', 'entry.remove': 'removed', 'entry.restore': 'restored', 'entry.undo': 'change undone', 'entry.rename': 'renamed',
   'entry.reveal': 'revealed', 'entry.copy': 'copied', 'entry.get': 'opened', 'entry.alias': 'aliases changed', 'entry.set_expiry': 'expiry changed',
-  'entry.move': 'moved', 'field.add': 'field added', 'field.update': 'field changed', 'field.remove': 'field removed', 'field.reorder': 'fields reordered',
+  'entry.move': 'moved', 'entry.about_set': 'details changed', 'entry.tag_set': 'tags changed', 'field.add': 'field added', 'field.update': 'field changed', 'field.remove': 'field removed', 'field.reorder': 'fields reordered',
   'totp.code': 'code shown', 'totp.seed': 'seed shown', 'vault.approval_decide': 'agent request decided', 'vault.pending_accept': 'accepted from the tray',
 };
 export const actionText = (a) => ACTION_TEXT[a] || a;
@@ -79,7 +79,7 @@ export const historyMethods = {
   /** Switch the open entry's detail between its fields and its history.  The tab belongs to that entry: another entry opens on Fields. */
   setEntryTab(node, entry, tab){
     this.setState({ entryTab: { key: keyOf(node, entry), tab }, fieldMenu: null });
-    if(tab === 'history') this.loadHistory(node, entry, false);
+    if(tab === 'history'){ this.loadHistory(node, entry, false); this.setState({ usageView: null }); }
   },
   /**
    * Read the trail of one entry.  Never twice at once for the same entry; `force` reads again even when an answer is held (the Refresh
@@ -222,7 +222,7 @@ export const historyMethods = {
       histTimesShow: !!times,
       histNote: data ? (data.truncated ? `Newest ${records.length} records shown, newest first. Older ones are in the full audit view.` : `${records.length === 1 ? '1 record' : records.length + ' records'}, newest first.`) : '',
       histGoneShow: !!data && data.exists === false,
-      histRefresh: () => { if(key) this.loadHistory(nodeId, entryId, true); },
+      histRefresh: () => { if(key){ this.loadHistory(nodeId, entryId, true); this.loadUsage(nodeId, entryId); } },
 
       dlgExpiry: open,
       exEntry: open ? f.entryName : '',

@@ -80,7 +80,7 @@ export const ENTRY_GRANT_DEFAULT_DAYS = 30;
 
 // ─────────────────────────────── agent tokens (ADR-164) ───────────────────────────────
 // The owner's login only.  Issue and rotate never hand the page the secret: the shell puts it on the concealed clipboard
-// (cleared after 30 seconds and at lock) and answers `copied` with the metadata, as the login never reaches the page
+// (cleared after the time the owner chose and at lock) and answers `copied` with the metadata, as the login never reaches the page
 // (ADR-057).
 
 /** The live agent tokens, metadata only. */
@@ -136,18 +136,39 @@ export async function verifyVault(_m: VaultModel): Promise<Verified> {
  * the latest backup and is refused with `presence_required` today.  A fix that was applied changes what the graph shows, so
  * it is read again.
  */
-export async function runDoctor(m: VaultModel, opts: { apply: boolean; rebuildRegistry?: boolean; passphrase?: string; purgeExpiredSeals?: boolean }): Promise<Written<Doctored>> {
-  const r = await live.maintenanceDoctor(opts.apply, opts.rebuildRegistry, opts.passphrase, opts.purgeExpiredSeals);
+export async function runDoctor(m: VaultModel, opts: { apply: boolean; rebuildRegistry?: boolean; passphrase?: string; purgeExpiredSeals?: boolean; setAsideMemory?: string }): Promise<Written<Doctored>> {
+  const aside = opts.setAsideMemory === undefined ? [] : ([opts.setAsideMemory] as const);
+  const r = await live.maintenanceDoctor(opts.apply, opts.rebuildRegistry, opts.passphrase, opts.purgeExpiredSeals, ...aside);
   const done: Doctored = {
     applied: r.applied === true,
     fixCount: typeof r.fixCount === "number" ? r.fixCount : 0,
     fixes: (Array.isArray(r.fixes) ? r.fixes : []).map((f) => ({ node: text(f?.node) ?? null, type: text(f?.type) ?? "fix", ...(typeof f?.sealedAt === "number" && Number.isFinite(f.sealedAt) ? { sealedAt: f.sealedAt } : {}) })),
-    unfixable: (r.unfixable ?? []).map(scrubProblem),
+    unfixable: (r.unfixable ?? []).map((p) => {
+      const type = text((p as { type?: unknown })?.type);
+      return type === undefined ? scrubProblem(p) : { ...scrubProblem(p), type };
+    }),
+    ...(r.backup ? { backup: { newestAt: typeof r.backup.newestAt === "number" ? r.backup.newestAt : null, count: typeof r.backup.count === "number" ? r.backup.count : 0 } } : {}),
     ...(typeof r.healthy === "boolean" ? { healthy: r.healthy } : {}),
     ...(typeof r.nodesChecked === "number" ? { nodesChecked: r.nodesChecked } : {}),
     warnings: (r.warnings ?? []).map(scrubProblem),
   };
   return done.applied && done.fixCount > 0 ? thenReread(m, done, { graph: true }) : done;
+}
+
+/** Whether the newest backup (or `file`) could be restored with this backup passphrase (ADR-194).  Nothing is written, the passphrase is not kept. */
+export async function testBackup(_m: VaultModel, passphrase: string, file?: string): Promise<live.BackupCheck> {
+  const r = await live.maintenanceBackupCheck(passphrase, file);
+  return { ...r, file: text(r.file) ?? "", restorable: r.restorable === true, complete: r.complete === true, problems: (Array.isArray(r.problems) ? r.problems : []).map((p) => text(p) ?? "").filter(Boolean), warnings: (Array.isArray(r.warnings) ? r.warnings : []).map((w) => text(w) ?? "").filter(Boolean) };
+}
+
+export type InstallReport = live.InstallReport;
+export type InstallFinding = live.InstallFinding;
+
+/** The check-up's look at this installation (ADR-194), with one of the shell's two repairs first when named.  `null` with no shell: not looked at. */
+export async function installCheck(repair?: "permissions" | "leftovers"): Promise<InstallReport | null> {
+  if (!inShell()) return null;
+  const r = await live.installCheck(repair);
+  return { ...r, findings: Array.isArray(r.findings) ? r.findings : [], skipped: Array.isArray(r.skipped) ? r.skipped : [] };
 }
 
 /** `passphrase` encrypts the archive and is needed to open it again; it is not stored anywhere. */
@@ -497,13 +518,14 @@ export type DoctorFinding = live.DoctorFinding;
  * Runs the tidy-up scan (`vault.doctor_scan`).  A read: nothing in the vault changes, so nothing is re-read.  Names and labels the
  * broker returns are shown to a person, so each passes through {@link redactTokens} like an audit record's strings.
  */
-export async function doctorScan(opts: { staleDays?: number; expiringDays?: number; includeDismissed?: boolean } = {}): Promise<DoctorReport> {
-  const r = await live.vaultDoctorScan(opts.staleDays, opts.expiringDays, opts.includeDismissed);
+export async function doctorScan(opts: { staleDays?: number; expiringDays?: number; includeDismissed?: boolean; fresh?: boolean } = {}): Promise<DoctorReport> {
+  const r = await live.vaultDoctorScan(opts.staleDays, opts.expiringDays, opts.includeDismissed, opts.fresh);
   const clean = (v: unknown) => (typeof v === "string" ? redactTokens(v, 200) : v);
   return {
     ...r,
     findings: (Array.isArray(r.findings) ? r.findings : []).map((f) => ({
       ...f,
+      ...(f.token ? { token: { ...f.token, label: clean(f.token.label) as string, nodeLabel: (clean(f.token.nodeLabel) as string | null) ?? null } } : {}),
       fieldLabel: f.fieldLabel === undefined ? undefined : (clean(f.fieldLabel) as string),
       entries: (Array.isArray(f.entries) ? f.entries : []).map((e) => ({ ...e, name: clean(e.name) as string, nodeLabel: (clean(e.nodeLabel) as string | null) ?? null })),
     })),

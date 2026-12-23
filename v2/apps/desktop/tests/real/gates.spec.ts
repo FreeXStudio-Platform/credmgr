@@ -339,15 +339,14 @@ test("privateNames and the doctor: the node dialog's choice reaches the broker, 
     await expect(page.locator("aside.cm-insp")).not.toContainText("not enforced");
   });
 
-  await test.step("the plain doctor's dry run never asks for the purge and says the vault is healthy", async () => {
+  await test.step("the check-up's dry run never asks for the purge and finds nothing to fix", async () => {
     await page.getByRole("button", { name: "vault menu" }).click();
     await page.locator(".cm-vaultmenu button", { hasText: "Operations" }).first().click();
-    await page.getByRole("button", { name: "Doctor", exact: true }).click();
+    await page.getByRole("button", { name: "Check-up" }).click();
+    const check = app.screen("S22 Check-up");
+    await expect(check.locator("[data-check-answer]")).toContainText("attention"); // there is no backup yet
     expect(app.frames("maintenance.doctor").map((f) => f.params)).toEqual([{ apply: false }]);
-    const result = page.locator('[data-ops-result="true"]');
-    await expect(result).toContainText("Doctor · checked");
-    await expect(result).toContainText("nothing needs fixing");
-    await expect(result.getByRole("button")).toHaveCount(0);
+    await expect(check.getByRole("button", { name: "Fix what is safe…" })).toHaveCount(0);
     const answer = (await app.answerOf("maintenance_doctor")).result;
     expect(answer).toMatchObject({ applied: false, fixCount: 0 });
   });

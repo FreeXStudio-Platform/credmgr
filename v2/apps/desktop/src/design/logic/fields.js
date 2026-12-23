@@ -33,7 +33,7 @@ const chars = (t) => Array.from(t).length;
 const dropErrors = (fe, prefix) => { const out = {}; for (const k in (fe || {})) if (!k.startsWith(prefix)) out[k] = fe[k]; return out; };
 const maskChoice = (f) => (f.maskedOverridden ? (f.masked ? 'hidden' : 'shown') : 'auto');
 const blankForm = { mode: null, node: null, entry: null, entryName: '', field: null, label: '', origLabel: '', value: '', type: 'auto', origType: 'auto', masked: 'auto', origMasked: 'auto', index: 0, busy: false,
-  gl: '24', gs: true, gp: false, gen: false, genBits: 0 }; // Generate: length, symbols, pronounceable, whether `value` was made by the broker, and the broker's entropy estimate
+  gl: '24', gs: true, gp: false, gb: false, gen: false, genBits: 0 }; // Generate: length, symbols, pronounceable, base64url (letters, digits, - and _: an alphabet of its own), whether `value` was made by the broker, and the broker's entropy estimate
 
 export const fieldsMethods = {
   // ───────────────────────────── the per-field menu ─────────────────────────────
@@ -190,7 +190,7 @@ export const fieldsMethods = {
     if(DEMO_BUILD&&this.model.kind!=='bridge'){ this.notify('info', NEEDS_APP); return; }
     this._generating = true;
     try{
-      const g = await write.generatePassword(this.model, Number(ff.gl), ff.gs && !ff.gp, ff.gp);
+      const g = await write.generatePassword(this.model, Number(ff.gl), ff.gs && !ff.gp, ff.gp, ff.gb);
       this.setFieldForm({ value: g.value, gen: true, genBits: g.entropyBits, gl: String(g.length) });
     }catch(e){
       this.routeError(e, { op: 'util.generate' });
@@ -237,10 +237,13 @@ export const fieldsMethods = {
       fdSaveDisabled: plan.disabled,
       fdGl: f.gl,
       onFdGl: (ev) => this.setFieldForm({ gl: ev.target.value }),
-      fdGs: !!(f.gs && !f.gp),
-      onFdGs: () => this.setFieldForm({ gs: !f.gs }),
+      fdGs: !!(f.gs && !f.gp && !f.gb),
+      fdGsOff: !!f.gp,
+      onFdGs: () => this.setFieldForm(f.gb ? { gs: true, gb: false } : { gs: !f.gs }),
       fdGp: !!f.gp,
-      onFdGp: () => this.setFieldForm({ gp: !f.gp }),
+      onFdGp: () => this.setFieldForm({ gp: !f.gp, gb: false }),
+      fdGb: !!f.gb,
+      onFdGb: () => this.setFieldForm({ gb: !f.gb, gp: false }),
       fdGenOn: !!f.gen,
       fdGenNote: f.gen ? `${f.value.length} characters · about ${f.genBits} bits of entropy · shown masked, never copied` : '',
       fdGenerate: () => this.generateField(),

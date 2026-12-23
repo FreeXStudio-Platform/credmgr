@@ -26,6 +26,9 @@ import { auditReportMethods } from "./auditreport.js";
 import { moveMethods } from "./move.js";
 import { tidyMethods } from "./tidy.js";
 import { tagsMethods } from "./tags.js";
+import { detailsMethods } from "./details.js";
+import { checkupMethods } from "./checkup.js";
+import { projectMoreMethods } from "./project-more.js";
 
 /* The design's logic class, split into mixins (one file per screen area) so the wiring lanes edit disjoint files.
    This file keeps the constructor, the initial state, the lifecycle and renderVals().  See design-upstream/PROVENANCE.md. */
@@ -50,8 +53,8 @@ class Component extends DCLogic {
     vaultLocked:false /* never true once wired: a locked vault is the Lock screen. Kept until the screens that still read it drop their locked variants */, searchQ:'', searchOpen:false, vaultMenu:false,
     hover:null, ctx:null, dialog:null, overlay:null, setSection:'security', setMore:null, gateOff:null,
     reveals:{}, copied:{}, tick:0,
-    addNode:'global', addName:'', addMode:'single', singleFields:[{label:'',value:''}], bulkText:'', splitSegs:false, typeOverrides:{}, entryTypeOverride:null, preview:null,
-    fieldMenu:null, fieldForm:null, aliasForm:null, importForm:null, addSimilar:null, expiryForm:null, moveForm:null, rotateForm:null, removeForm:null, removedUndo:null, restoreClash:null, restoreForm:null, nodeFilter:'', nodeFind:null, tagFilter:null, auditReport:null, tidy:null, entryTab:null, historyView:null,
+    addNode:'global', addName:'', addMode:'single', singleFields:[{label:'',value:''}], addGen:null, addAbout:null, bulkText:'', splitSegs:false, typeOverrides:{}, entryTypeOverride:null, preview:null,
+    fieldMenu:null, fieldForm:null, aliasForm:null, importForm:null, addSimilar:null, expiryForm:null, detailsForm:null, noteOpen:null, usageView:null, moveForm:null, rotateForm:null, removeForm:null, removedUndo:null, restoreClash:null, restoreForm:null, nodeFilter:'', nodeFind:null, tagFilter:null, auditReport:null, tidy:null, tidyUndo:null, checkup:null, checkMore:false, searchChip:null, picking:null, noMore:null, sbHist:null, entryTab:null, historyView:null,
     undo:null, undoDone:null, tf:null, tfUntil:0, tfNow:0, aprOpen:false, aprReq:'', aprPass:'', aprCode:'', aprResult:'', aprErr:'', aprBusy:false, aprWaiting:[],
     sealTarget:null, sealTyped:'',
     grant:{from:'global',to:'',caps:{list:true,read:true,reveal:false,notes:false},expiry:'30',reason:'',code:''},
@@ -62,7 +65,7 @@ class Component extends DCLogic {
     newNodeFolders:[''],
     grants:null, donateChainIdx:0, donateCopied:false, donateCopyFailed:false,
     entriesMode:'all', gameScreen:'library', gameId:'credpong', gameOpts:{}, gameLast:null, cpMode:'bottom',
-    autoLockMins:15, revealWindowSecs:20, contrastMode:'standard', motion:'system', hwAccel:true, captureProtection:true,
+    autoLockMins:15, revealWindowSecs:20, clipboardClearSecs:30, contrastMode:'standard', motion:'system', hwAccel:true, captureProtection:true,
     addNodeAdv:{subShare:true, twofa:true, childRead:false, agentAccess:'read-write', pn:false},
     pendingBanner:false, pendingNote:'', cosm:{mark:'keep',glyph:'classic',halo:false,ring:false,shape:'circle',global:'bone',link:'default',dots:'spectrum',backdrop:'plain',badge:'none',icon:'keep',flourish:'off',trail:'standard'},
     pack:null, flourishOn:false, donateToastOpen:false, donateView:'main', donateCode:'', donateCodeErr:false, donateCodeOk:false, donateNoCrypto:false, donateMs:null
@@ -144,6 +147,8 @@ class Component extends DCLogic {
       if(this.state.fieldMenu&&!t.closest('.cm-fieldmenu,.cm-fieldmenu-btn'))this.setState({fieldMenu:null});
     };
     document.addEventListener('pointerdown',this._outsideH);
+    this._dragH=(ev)=>this.onWindowDrag(ev); this._dropH=(ev)=>this.onWindowDrop(ev);
+    window.addEventListener('dragover',this._dragH); window.addEventListener('drop',this._dropH);
     this._focusYieldH=(e)=>{ // 2.4.11: the reminder toast steps aside when focus lands under it
       const tt=document.querySelector('[data-donate-toast]'),el=e.target; if(!tt||!el||!el.getBoundingClientRect||tt.contains(el))return;
       const hit=(box)=>{const a=el.getBoundingClientRect(),b=box;return a.width&&a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top;};
@@ -174,10 +179,12 @@ class Component extends DCLogic {
         return; }
       if(e.key==='Tab'&&(this.state.dialog||this.state.overlay)){this.trapTab(e);return;} // B5-2: keep Tab cycling inside the open modal
       if(isSettingsChord(e)){ e.preventDefault(); this.settingsShortcut(); return; } // Cmd-, opens Settings, also from a text field (like Cmd-L)
+      if((e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&(e.key||'').toLowerCase()==='k'){ // Cmd/Ctrl-K: the header box, also from a text field, never from under a dialog
+        e.preventDefault(); if(this.state.screen==='app'&&!this.state.dialog&&!this.state.overlay)this.focusSearch(); return; }
       if(typing)return;
       if(this.state.dialog||this.state.overlay)return; // B3-1: block bare shortcuts while a dialog/overlay is open — only Escape (above) is live
       const bare=!e.metaKey&&!e.ctrlKey&&!e.altKey&&this.state.singleKeys!==false; // WCAG 2.1.4: single-key shortcuts can be turned off (Settings → Appearance, both modes)
-      if(bare&&e.key==='/'){e.preventDefault();const el=document.querySelector('input[placeholder^="search"]');if(el)el.focus();}
+      if(bare&&e.key==='/'){e.preventDefault();this.focusSearch();}
       if(bare&&(e.key==='f'||e.key==='F')){this.zoomToFitG();}
       if(bare&&(e.key==='g'||e.key==='G')){this.select('global');}
       if(bare&&(e.key==='t'||e.key==='T')){this.setState(st=>({view:st.view==='graph'?'tree':'graph'}));}
@@ -205,6 +212,7 @@ class Component extends DCLogic {
     if(this._unsubAdmin)this._unsubAdmin();
     this.stopConfirm();
     window.removeEventListener('keydown',this.keyH);
+    window.removeEventListener('dragover',this._dragH); window.removeEventListener('drop',this._dropH);
     document.removeEventListener('pointerdown',this._outsideH);document.removeEventListener('focusin',this._focusYieldH);
     document.removeEventListener('visibilitychange',this._visH);
     window.removeEventListener('focus',this._focusH);
@@ -294,7 +302,10 @@ class Component extends DCLogic {
       ...this.rvFinder(c),
       ...this.rvAuditReport(c),
       ...this.rvTidy(c),
+      ...this.rvProjectMore(c),
+      ...this.rvCheckup({...c, tidy:this.tidyCounts()}),
       ...this.rvTags(c),
+      ...this.rvDetails(c),
       ...this.rvSearch(c),
       ...this.rvWrite(c),
       ...this.rvSettings(c),
@@ -309,6 +320,6 @@ class Component extends DCLogic {
   }
 }
 
-Object.assign(Component.prototype, noticeMethods, sessionMethods, mainMethods, inspectorMethods, fieldsMethods, searchMethods, writeMethods, settingsMethods, gamesMethods, graphMethods, extrasMethods, gatesMethods, helpMethods, agentsMethods, namesMethods, confirmMethods, switchboardMethods, historyMethods, moveMethods, tidyMethods, lifecycleMethods, restoreMethods, finderMethods, auditReportMethods, tagsMethods);
+Object.assign(Component.prototype, noticeMethods, sessionMethods, mainMethods, inspectorMethods, fieldsMethods, searchMethods, writeMethods, settingsMethods, gamesMethods, graphMethods, extrasMethods, gatesMethods, helpMethods, agentsMethods, namesMethods, confirmMethods, switchboardMethods, historyMethods, moveMethods, tidyMethods, lifecycleMethods, restoreMethods, finderMethods, auditReportMethods, tagsMethods, detailsMethods, checkupMethods, projectMoreMethods);
 
 export default Component;

@@ -12,12 +12,16 @@
 //!   wordlist download, no network).
 //! - [`jwt_expiry`] — a JWT's `exp` claim, decoded offline.
 //! - [`is_otpauth_uri`], [`key_environment`], [`name_environment`] — the "mistyped value" checks.
+//! - [`wallet_seed`], [`is_placeholder`], [`is_blank`], [`note_as_secret`], [`wallet_gap`] — ADR-194's content
+//!   rules (doc 25 §4). They look at a field's type and the shape of its value, never at its label.
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use base64::Engine as _;
+
+use crate::inference::FieldType;
 
 /// A per-scan HMAC key. Drawn from the OS when the scan starts, zeroised when the scan drops it.
 pub struct ScanKey {
@@ -85,13 +89,175 @@ pub fn skip_for_duplicates(value: &str) -> bool {
     if t.chars().count() < DUPLICATE_MIN_CHARS {
         return true;
     }
-    let lower = t.to_lowercase();
+    is_placeholder(t)
+}
+
+/// Whether `value` stands for a secret instead of being one: a word of the list above, or one character repeated.
+#[must_use]
+pub fn is_placeholder(value: &str) -> bool {
+    let t = value.trim();
+    let lower = Zeroizing::new(t.to_lowercase());
     if PLACEHOLDERS.contains(&lower.as_str()) {
         return true;
     }
     let mut chars = t.chars();
-    let first = chars.next();
-    first.is_some_and(|c| chars.all(|d| d == c))
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    let mut rest = chars.peekable();
+    rest.peek().is_some() && rest.all(|c| c == first)
+}
+
+/// Whether `value` holds nothing: empty, or white space only.
+#[must_use]
+pub fn is_blank(value: &str) -> bool {
+    value.trim().is_empty()
+}
+
+/// The form in which one wallet's secret is compared across entries: a recovery phrase of a standard length in lower
+/// case with single spaces, or a private key of 64 hex digits in lower case without its `0x`. `None` for every other
+/// field, including a phrase or a key under another type, which the ordinary duplicate check still compares.
+#[must_use]
+pub fn wallet_seed(field_type: FieldType, value: &str) -> Option<Zeroizing<String>> {
+    match field_type {
+        FieldType::SeedPhrase => {
+            let mut words = 0usize;
+            // As long as the value, so no reallocation leaves a copy of the phrase behind.
+            let mut out = Zeroizing::new(String::with_capacity(value.len() + 1));
+            for word in value.split_whitespace() {
+                if words > 0 {
+                    out.push(' ');
+                }
+                words += 1;
+                out.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+            }
+            matches!(words, 12 | 15 | 18 | 21 | 24).then_some(out)
+        }
+        FieldType::PrivateKey => {
+            let t = value.trim();
+            let hex = t.strip_prefix("0x").or(t.strip_prefix("0X")).unwrap_or(t);
+            is_hex(hex, 64).then(|| Zeroizing::new(hex.to_ascii_lowercase()))
+        }
+        _ => None,
+    }
+}
+
+fn is_hex(t: &str, len: usize) -> bool {
+    t.len() == len && t.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Whether a hidden field holds a page of prose instead of a secret: long, several lines, nearly all letters and
+/// spaces, and not a PEM block. The caller asks only for a masked field.
+#[must_use]
+pub fn note_as_secret(value: &str) -> bool {
+    if value.contains("-----BEGIN") || value.matches('\n').count() < 3 {
+        return false;
+    }
+    let (mut all, mut prose) = (0usize, 0usize);
+    for c in value.chars() {
+        all += 1;
+        if c.is_alphabetic() || c.is_whitespace() {
+            prose += 1;
+        }
+    }
+    all > 1000 && prose * 100 >= all * 80
+}
+
+/// What an entry of type `wallet` is missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalletGap {
+    /// No recovery phrase and no private key.
+    NoKey,
+    /// A phrase or a key, and no other field that holds a public address.
+    NoAddress,
+}
+
+impl WalletGap {
+    /// The word the wire carries.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WalletGap::NoKey => "no_key",
+            WalletGap::NoAddress => "no_address",
+        }
+    }
+}
+
+/// What a wallet with these fields (effective type, value) is missing, if anything.
+#[must_use]
+pub fn wallet_gap<'a>(
+    fields: impl IntoIterator<Item = (FieldType, &'a str)> + Clone,
+) -> Option<WalletGap> {
+    let is_key = |t: FieldType| matches!(t, FieldType::SeedPhrase | FieldType::PrivateKey);
+    if !fields
+        .clone()
+        .into_iter()
+        .any(|(t, v)| is_key(t) && !is_blank(v))
+    {
+        return Some(WalletGap::NoKey);
+    }
+    (!fields
+        .into_iter()
+        .any(|(t, v)| !is_key(t) && looks_like_address(v)))
+    .then_some(WalletGap::NoAddress)
+}
+
+/// Whether `value` has the shape of a public address on one of the common chains. Generous on purpose: a wrong yes
+/// only keeps a suggestion quiet.
+#[must_use]
+pub fn looks_like_address(value: &str) -> bool {
+    let t = value.trim();
+    if let Some(hex) = t.strip_prefix("0x") {
+        // Ethereum and its family; Sui, Aptos and Starknet.
+        return is_hex(hex, 40) || is_hex(hex, 64);
+    }
+    is_bech32_like(t) || is_base58_address_like(t) || is_ton_like(t) || is_near_name(t)
+}
+
+/// `bc1…`, `ltc1…`, `addr1…`, `cosmos1…`, `account_rdx1…`: a lower-case prefix, the last `1` as separator, data.
+fn is_bech32_like(t: &str) -> bool {
+    let Some((prefix, data)) = t.rsplit_once('1') else {
+        return false;
+    };
+    (2..=20).contains(&prefix.len())
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit())
+        && prefix.as_bytes()[0].is_ascii_lowercase()
+        && (38..=104).contains(&data.len())
+        && data
+            .bytes()
+            .all(|b| (b.is_ascii_lowercase() || b.is_ascii_digit()) && !b"1bio".contains(&b))
+}
+
+/// Bitcoin's older forms, Solana, Tron, XRP, Dogecoin, Polkadot (25 to 48 characters) and Monero (95 or 106). The
+/// 51, 52 and 87 or 88 characters of a private key in this alphabet are outside those lengths.
+fn is_base58_address_like(t: &str) -> bool {
+    matches!(t.len(), 25..=48 | 95 | 106)
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() && !b"0OIl".contains(&b))
+        && t.bytes().any(|b| b.is_ascii_digit())
+        && t.bytes().any(|b| b.is_ascii_uppercase())
+        && t.bytes().any(|b| b.is_ascii_lowercase())
+}
+
+/// TON's friendly form: 48 base64url characters that start with the address tag.
+fn is_ton_like(t: &str) -> bool {
+    t.len() == 48
+        && ["EQ", "UQ", "kQ", "0Q"].iter().any(|p| t.starts_with(p))
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'/'))
+}
+
+/// A named NEAR account.
+fn is_near_name(t: &str) -> bool {
+    t.strip_suffix(".near").is_some_and(|name| {
+        !name.is_empty()
+            && t.len() <= 64
+            && name.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_' | b'.')
+            })
+    })
 }
 
 /// The "probable duplicate" form of a value: surrounding whitespace and a trailing newline dropped; for a
@@ -411,5 +577,119 @@ mod tests {
         assert_eq!(name_environment("Prod API"), Some(KeyEnvironment::Live));
         assert_eq!(name_environment("contest"), None);
         assert_eq!(name_environment("test-to-prod"), None);
+    }
+
+    /// Twelve words of the shape a phrase has; not a phrase anyone uses.
+    fn words(n: usize) -> String {
+        (0..n)
+            .map(|i| format!("word{}", char::from(b'a' + (i % 26) as u8)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn a_wallets_seed_is_compared_whatever_its_case_spacing_or_prefix() {
+        for n in [12, 15, 18, 21, 24] {
+            let phrase = words(n);
+            let messy = format!("  {}\n", phrase.to_uppercase().replace(' ', "  \t"));
+            assert_eq!(
+                wallet_seed(FieldType::SeedPhrase, &messy).unwrap().as_str(),
+                phrase
+            );
+        }
+        for n in [0, 1, 11, 13, 25] {
+            assert!(wallet_seed(FieldType::SeedPhrase, &words(n)).is_none());
+        }
+        let key = "aB".repeat(32);
+        for form in [key.clone(), format!("0x{key}"), format!(" 0X{key}\n")] {
+            assert_eq!(
+                wallet_seed(FieldType::PrivateKey, &form).unwrap().as_str(),
+                "ab".repeat(32)
+            );
+        }
+        assert!(wallet_seed(FieldType::PrivateKey, &"ab".repeat(31)).is_none());
+        assert!(wallet_seed(FieldType::PrivateKey, &"zz".repeat(32)).is_none());
+        // Only by type: a digest in a text field is not a wallet.
+        assert!(wallet_seed(FieldType::Text, &key).is_none());
+        assert!(wallet_seed(FieldType::Password, &words(12)).is_none());
+    }
+
+    #[test]
+    fn placeholders_and_blank_values() {
+        for yes in ["changeme", " TODO ", "xxxx", "****", "00", "Your-API-Key"] {
+            assert!(is_placeholder(yes), "{yes}");
+        }
+        for no in ["", "  ", "x", "ab", "changeme2", "a-real-looking-secret"] {
+            assert!(!is_placeholder(no), "{no}");
+        }
+        assert!(is_blank("") && is_blank(" \n\t") && !is_blank("."));
+    }
+
+    #[test]
+    fn a_long_page_of_prose_is_a_note_and_a_key_or_a_dump_is_not() {
+        let line = "these are the steps for the server and who to ask about it\n";
+        let note = line.repeat(18);
+        assert!(note.chars().count() > 1000);
+        assert!(note_as_secret(&note));
+        assert!(!note_as_secret(&line.repeat(5)), "short");
+        assert!(!note_as_secret(&note.replace('\n', " ")), "one line");
+        assert!(!note_as_secret(&format!("-----BEGIN X-----\n{note}")));
+        assert!(!note_as_secret(&"A1b2+/9=77\n".repeat(120)), "encoded");
+    }
+
+    #[test]
+    fn a_wallet_wants_a_key_and_an_address_by_type_and_shape() {
+        let phrase = words(12);
+        let address = format!("0x{}", "1a".repeat(20));
+        use FieldType::{PrivateKey, SeedPhrase, Text};
+        let gap = |f: &[(FieldType, &str)]| wallet_gap(f.iter().copied());
+        assert_eq!(gap(&[]), Some(WalletGap::NoKey));
+        assert_eq!(gap(&[(Text, &address)]), Some(WalletGap::NoKey));
+        assert_eq!(
+            gap(&[(SeedPhrase, "  "), (Text, &address)]),
+            Some(WalletGap::NoKey)
+        );
+        assert_eq!(gap(&[(SeedPhrase, &phrase)]), Some(WalletGap::NoAddress));
+        assert_eq!(
+            gap(&[(SeedPhrase, &phrase), (Text, "my savings")]),
+            Some(WalletGap::NoAddress)
+        );
+        // The key itself has the shape of a long address: it is not its own address.
+        let key = format!("0x{}", "ab".repeat(32));
+        assert_eq!(gap(&[(PrivateKey, &key)]), Some(WalletGap::NoAddress));
+        assert_eq!(gap(&[(PrivateKey, &key), (Text, &address)]), None);
+        assert_eq!(WalletGap::NoKey.as_str(), "no_key");
+        assert_eq!(WalletGap::NoAddress.as_str(), "no_address");
+    }
+
+    #[test]
+    fn address_shapes() {
+        for yes in [
+            format!("0x{}", "aB".repeat(20)),
+            format!("0x{}", "0f".repeat(32)),
+            format!("bc1q{}", "w508d6qejx".repeat(4)),
+            format!("account_rdx1{}", "2y9qzp".repeat(9)),
+            format!("cosmos1{}", "x7k2w9".repeat(7)),
+            format!("1{}", "BvBMSEYstWet".repeat(2) + "qTFn5Au4m"),
+            format!("T{}", "Jz7kQ4mW".repeat(4) + "x"),
+            format!("EQ{}", "Dr-4x_".repeat(7) + "Abc9"),
+            "someone.near".to_string(),
+        ] {
+            assert!(looks_like_address(&yes), "{yes}");
+        }
+        for no in [
+            "",
+            "0x1234",
+            "my wallet",
+            "https://example.test/address",
+            "correct horse battery staple",
+            "5f4dcc3b5aa765d61d8327deb882cf99",
+            ".near",
+        ] {
+            assert!(!looks_like_address(no), "{no}");
+        }
+        // A private key in base58 (52 or 88 characters) is not an address.
+        assert!(!looks_like_address(&"Kx9".repeat(30)[..52]));
+        assert!(!looks_like_address(&"Kx9".repeat(30)[..88]));
     }
 }

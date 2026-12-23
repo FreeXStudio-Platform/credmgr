@@ -90,6 +90,13 @@
             <sc-if value="{{atCount}}" hint-placeholder-val="{{false}}"><div class="t-caption">{{atCount}}</div></sc-if>
           </div>
           </sc-if>
+          <div data-screen-label="S21d Recent changes" role="group" aria-labelledby="sb-hist-title" style="display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--hair);padding-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div id="sb-hist-title" style="font-size:var(--fs-md)">Recent changes</div><div class="t-caption">the last settings changed, by you or by an agent</div></div><button class="k-btn" data-sb-hist="1" onClick="{{sbHistToggle}}" aria-expanded="{{sbHistExpanded}}" aria-label="recent changes" style="flex:none">{{sbHistLabel}}</button></div>
+            <sc-if value="{{sbHistOpen}}" hint-placeholder-val="{{false}}">
+              <sc-if value="{{sbHistNoteShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status">{{sbHistNote}}</div></sc-if>
+              <sc-for list="{{sbHistRows}}" as="r" hint-placeholder-count="3"><div data-setting-change="{{r.change}}" style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div style="min-width:0"><div style="font-size:var(--fs-base);overflow-wrap:anywhere">{{r.title}}</div><div class="t-caption" style="overflow-wrap:anywhere">{{r.what}}</div><div class="t-caption" style="overflow-wrap:anywhere">{{r.when}}</div></div><sc-if value="{{r.can}}" hint-placeholder-val="{{true}}"><button class="k-btn" onClick="{{r.go}}" disabled="{{r.disabled}}" aria-label="{{r.aria}}" style="flex:none">{{r.label}}</button></sc-if></div></sc-for>
+            </sc-if>
+          </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Any other assistant</div><div class="t-caption">the common JSON for an MCP server entry</div></div><button class="k-btn" onClick="{{agentCopyGeneric}}">{{agentGenericLabel}}</button></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">The vault prompt</div><div class="t-caption">rules for an assistant that has no MCP: your node names and the level of the selected node, never a value. Paste it into its instructions, or save it as CREDMGR.md with credmgr agent init.</div></div><div style="display:flex;gap:8px;flex:none"><button class="k-btn" onClick="{{agentCopyPrompt}}">{{agentPromptLabel}}</button><button class="k-btn" onClick="{{agentCopyMd}}">{{agentMdLabel}}</button></div></div>
           </div></sc-if>

@@ -57,7 +57,7 @@ use crate::protocol::OpError;
 
 /// The note's "entry id" in its envelope — `ops.rs`'s `NOTE_ENVELOPE_ID`.
 const NOTE_ENVELOPE_ID: &str = "notes";
-/// ADR-168: the merge decision memory's "entry id" in its envelope — `ops/merge_ops.rs`'s `MEMORY_ENVELOPE_ID`.
+/// ADR-168: the merge decision memory's "entry id" in its envelope — `ops/node_memory.rs`'s `MEMORY_ENVELOPE_ID`.
 const MERGE_ENVELOPE_ID: &str = "merge-memory";
 const PLAN_VERSION: u32 = 1;
 
@@ -478,6 +478,14 @@ impl BrokerState {
         }
         self.persist_with_root(rk, now)
             .map_err(|e| internal(format!("saving the vault before the rekey: {e}")))?;
+        // ADR-193: one memory file, the committed one, or the re-key would leave the other under the old key.
+        {
+            let held = self.lock_persist();
+            self.settle_memories_locked(&held, rk, Some(target))
+                .map_err(|e| {
+                    internal(format!("settling the project memory before the rekey: {e}"))
+                })?;
+        }
 
         let (node_doc, binding) = {
             let meta = self.registry_meta.read().expect("registry meta poisoned");

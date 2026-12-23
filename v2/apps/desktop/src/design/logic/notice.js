@@ -36,7 +36,7 @@ export const noticeMethods = {
         // Dialogs that ask for the code themselves, on their own screen.
         if (this.state.gateFlow || this.state.dialog === "gateOff" || this.state.machineLockAsk) return;
         const prompt = this.state.admin && this.state.admin.prompt;
-        const back = ["grant", "move", "agentToken", "agentProject"].includes(this.state.dialog) ? this.state.dialog : this.state.dialog === "adminPass" && prompt ? prompt.kind : null;
+        const back = ["grant", "move", "agentToken", "agentProject", "nodeOpts"].includes(this.state.dialog) ? this.state.dialog : this.state.dialog === "adminPass" && prompt ? prompt.kind : null;
         this.askSecondFactor({ node: ctx && ctx.node, scope: ctx && ctx.scope, again: true, back });
       },
       // A restarted broker has forgotten every login, so nothing the session held may stay on screen or in memory.

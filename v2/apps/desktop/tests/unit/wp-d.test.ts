@@ -297,8 +297,8 @@ describe("admin actions (src/vault/actions/admin.ts)", () => {
 
   it("appVersion asks the shell, and is null with no shell or an unusable answer", async () => {
     expect(await admin.appVersion()).toBeNull(); // no window at all
-    const calls = fakeShell({ "plugin:app|version": "2.11.0" });
-    expect(await admin.appVersion()).toBe("2.11.0");
+    const calls = fakeShell({ "plugin:app|version": "2.12.0" });
+    expect(await admin.appVersion()).toBe("2.12.0");
     expect(calls.map((c) => c.cmd)).toEqual(["plugin:app|version"]);
     fakeShell({ "plugin:app|version": 42 });
     expect(await admin.appVersion()).toBeNull();
@@ -429,10 +429,10 @@ describe("settings logic (src/design/logic/settings.js)", () => {
     expect(logic.adm().busy).toBeNull();
   });
 
-  it("the Operations rows are the seven that exist (Doctor and Doctor with purge are two rows; Tidy up, ADR-161); the five that do not are gone", () => {
+  it("the Operations rows are the five that exist (Check-up stands for Verify integrity, Doctor and Tidy up, docs/25 §7); the five that do not are gone", () => {
     const logic = logicWith({ shell: false });
     const vals = logic.renderVals();
-    expect(vals.opsRows.map((r: { name: string }) => r.name)).toEqual(["Verify integrity", "Doctor", "Doctor with purge", "Back up vault", "Rotate root key", "Audit report", "Tidy up"]);
+    expect(vals.opsRows.map((r: { name: string }) => r.name)).toEqual(["Check-up", "Doctor with purge", "Back up vault", "Rotate root key", "Audit report"]);
   });
 
   it("the donation addresses are exactly the ones in DONATE.md", () => {

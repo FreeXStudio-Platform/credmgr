@@ -20,6 +20,8 @@ export const PREFS_KEY = "credmgr_prefs";
 export const AUTO_LOCK_CHOICES = [5, 15, 60, 0] as const;
 export const REVEAL_CHOICES = [10, 20, 60] as const;
 export const RETAIN_CHOICES = [14, 30] as const;
+/** ADR-195: seconds before a copied secret leaves the clipboard.  No "never": the shell clamps it as well. */
+export const CLIPBOARD_CHOICES = [10, 20, 30, 60, 90] as const;
 
 export interface Prefs {
   /** `null` follows the operating system. */
@@ -44,12 +46,14 @@ export interface Prefs {
   revealWindowSecs: number;
   /** Backups kept by `maintenance.backup`. */
   backupRetain: 14 | 30;
+  /** The shell asks the broker for this at every copy; the page only shows and changes the setting. */
+  clipboardClearSecs: number;
   entriesMode: "all" | "selected";
   view: "graph" | "tree";
 }
 
 export type PrefKey = keyof Prefs;
-export const PREF_KEYS: readonly PrefKey[] = ["theme", "colour", "hue", "intensity", "greyscale", "contrastMode", "motion", "hwAccel", "captureProtection", "mode", "autoLockMins", "revealWindowSecs", "backupRetain", "entriesMode", "view"];
+export const PREF_KEYS: readonly PrefKey[] = ["theme", "colour", "hue", "intensity", "greyscale", "contrastMode", "motion", "hwAccel", "captureProtection", "mode", "autoLockMins", "revealWindowSecs", "backupRetain", "clipboardClearSecs", "entriesMode", "view"];
 
 /** The values the design shipped with. */
 export function defaultPrefs(): Prefs {
@@ -67,6 +71,7 @@ export function defaultPrefs(): Prefs {
     autoLockMins: 15,
     revealWindowSecs: 20,
     backupRetain: 14,
+    clipboardClearSecs: 30,
     entriesMode: "all",
     view: "graph",
   };
@@ -93,6 +98,7 @@ export function pick(raw: unknown): Partial<Prefs> {
   if (oneOf(raw.autoLockMins, AUTO_LOCK_CHOICES)) out.autoLockMins = raw.autoLockMins;
   if (oneOf(raw.revealWindowSecs, REVEAL_CHOICES)) out.revealWindowSecs = raw.revealWindowSecs;
   if (oneOf(raw.backupRetain, RETAIN_CHOICES)) out.backupRetain = raw.backupRetain;
+  if (oneOf(raw.clipboardClearSecs, CLIPBOARD_CHOICES)) out.clipboardClearSecs = raw.clipboardClearSecs;
   if (oneOf(raw.entriesMode, ["all", "selected"] as const)) out.entriesMode = raw.entriesMode;
   if (oneOf(raw.view, ["graph", "tree"] as const)) out.view = raw.view;
   return out;

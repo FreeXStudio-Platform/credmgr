@@ -1,5 +1,5 @@
 //! ADR-156 — the bodies of the post-launch quick-win read ops and the expiry write: `entry.set_expiry`,
-//! `entry.expiring`, `entry.history`, `entry.search` and `entry.get_by_ref`. The dispatch arms in `ops.rs`
+//! `entry.expiring`, `entry.history`, `search`, `entry.search` and `entry.get_by_ref`. The dispatch arms in `ops.rs`
 //! read the request's parameters (with literal keys, so the desktop bridge's drift guard can see them) and
 //! call in here; this is a child module of `ops`, so it shares the authorisation helpers every other op uses.
 //!
@@ -9,12 +9,16 @@
 use serde_json::{json, Value};
 
 use credmgr_core::access::{Origin, Rule};
+use credmgr_core::inference::EntryType;
 use credmgr_core::registry::Capability;
 use credmgr_store::manifest::ManifestEntry;
 
+use super::node_memory::{read_memory, AboutRow};
+use super::stable_ops::Usage;
 use super::{
-    access_denied_error, locked_refusal, narrow_entries, node_hides_names, resolve_capability,
-    rule_name, sealed_change_guard, second_factor_gate, GateKind,
+    access_denied_error, locked_refusal, narrow_entries, node_hides_names, node_is_locked,
+    owner_session, resolve_capability, resolve_entry_capability, rule_name, sealed_change_guard,
+    second_factor_gate, GateKind,
 };
 use crate::protocol::OpError;
 use crate::scope::BrokerScope;
@@ -384,31 +388,226 @@ pub(super) fn history(
     Ok(body)
 }
 
-// ---- entry.search ------------------------------------------------------------
+// ---- search and entry.search -------------------------------------------------
 
-/// The node-scoped variant of `search`: names and aliases on one node that contain `term`
-/// (case-insensitive). Never values (F-18). The same gate as `entry.list`.
+/// `search` / `entry.search`: an entry counts as unused when nobody opened it in the last year, it has not changed for
+/// 90 days, and the log goes back at least that far (doc 25 §4's `never_used`).
+const UNUSED_LOOKBACK: i64 = 365 * 86_400;
+const UNUSED_SETTLED: i64 = 90 * 86_400;
+
+/// What a search looks for: a term, filters, or both.
+pub(super) struct Query {
+    /// Lower case; empty when only filters were given.
+    term: String,
+    tag: Option<String>,
+    entry_type: Option<EntryType>,
+    favourite: bool,
+    unused: bool,
+}
+
+impl Query {
+    /// Read and check the parameters as the arms got them. `type`, `favourite` and `unused` belong to the owner's login:
+    /// anyone else is refused for asking, so the answer never says what is a favourite or what is used.
+    pub(super) fn new(
+        state: &BrokerState,
+        scope: &BrokerScope,
+        term: Option<&Value>,
+        tag: Option<String>,
+        entry_type: Option<&Value>,
+        favourite: Option<&Value>,
+        unused: Option<&Value>,
+    ) -> Result<Query, OpError> {
+        require_list(scope)?;
+        let given = |v: Option<&Value>| v.is_some_and(|v| !v.is_null());
+        if given(entry_type) || given(favourite) || given(unused) {
+            owner_session(state, scope)?;
+        }
+        let term = match term {
+            None | Some(Value::Null) => "",
+            Some(Value::String(s)) => s.as_str(),
+            Some(_) => return Err(OpError::Malformed("params.term must be a string".into())),
+        };
+        if term.chars().count() > TERM_MAX {
+            return Err(OpError::Malformed(format!(
+                "params.term is at most {TERM_MAX} characters"
+            )));
+        }
+        let entry_type = match entry_type {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(
+                serde_json::from_value::<EntryType>(v.clone())
+                    .map_err(|_| OpError::Malformed("params.type is not an entry type".into()))?,
+            ),
+        };
+        let flag = |v: Option<&Value>, what: &str| match v {
+            None | Some(Value::Null) => Ok(false),
+            Some(Value::Bool(b)) => Ok(*b),
+            Some(_) => Err(OpError::Malformed(format!(
+                "params.{what} must be true or false"
+            ))),
+        };
+        let query = Query {
+            term: term.to_lowercase(),
+            tag,
+            entry_type,
+            favourite: flag(favourite, "favourite")?,
+            unused: flag(unused, "unused")?,
+        };
+        if query.term.is_empty()
+            && query.tag.is_none()
+            && query.entry_type.is_none()
+            && !query.favourite
+            && !query.unused
+        {
+            return Err(OpError::Malformed(format!(
+                "give params.term (1 to {TERM_MAX} characters) or a filter"
+            )));
+        }
+        Ok(query)
+    }
+
+    /// The use of every entry, when the query asks for unused ones; `None` when the log is too short, was cut or cannot
+    /// be read, and then nothing is called unused.
+    fn usage(&self, state: &BrokerState, now: i64) -> Option<Usage> {
+        self.unused
+            .then(|| Usage::read(state, now - UNUSED_LOOKBACK, now.saturating_add(1), now).ok())
+            .flatten()
+            .filter(|u| u.intact && u.since.is_some_and(|s| s <= now - UNUSED_SETTLED))
+    }
+
+    /// The part of the answer that says a filter could not be applied.
+    fn note_usage(&self, body: &mut Value, usage: Option<&Usage>) {
+        if self.unused && usage.is_none() {
+            body["usageUnknown"] = json!(true);
+        }
+    }
+}
+
+/// One node's matches among `visible`, the entries the caller may already list there. The node shows this caller its
+/// names. What the owner wrote about an entry is looked at only where the caller holds `read` on it, and only on an
+/// unlocked project; a memory that cannot be read matches nothing.
+fn matches_on_node(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    node: &str,
+    visible: &[&ManifestEntry],
+    query: &Query,
+    usage: Option<&Usage>,
+    now: i64,
+) -> Vec<Value> {
+    let owner = state.is_owner_session(scope);
+    let wants_memory = !query.term.is_empty() || query.favourite;
+    let memory = (wants_memory
+        && !visible.is_empty()
+        && scope.holds(Capability::Read)
+        && !node_is_locked(state, node))
+    .then(|| read_memory(state, node).ok())
+    .flatten()
+    .filter(|m| !m.about.is_empty());
+    let node_read = memory.is_some()
+        && resolve_capability(state, scope, node, Capability::Read, now).is_allow();
+
+    let hit = |text: &str| text.to_lowercase().contains(&query.term);
+    let mut out = Vec::new();
+    for e in visible {
+        let about = memory
+            .as_ref()
+            .and_then(|m| m.about.get(&e.id))
+            .filter(|_| {
+                node_read
+                    || resolve_entry_capability(state, scope, node, &e.id, Capability::Read, now)
+                        .is_allow()
+            });
+        let kept = query.tag.as_ref().is_none_or(|t| e.tags.contains(t))
+            && query.entry_type.is_none_or(|t| e.entry_type == t)
+            && (!query.favourite || about.is_some_and(|a| a.is_favourite()))
+            && (!query.unused
+                || usage.is_some_and(|u| {
+                    !u.uses.contains_key(&e.id) && e.modified <= now - UNUSED_SETTLED
+                }));
+        if !kept {
+            continue;
+        }
+        let mut row = json!({ "id": e.id, "name": e.name });
+        if !query.term.is_empty() {
+            let text =
+                |f: fn(&AboutRow) -> Option<&String>| about.and_then(f).is_some_and(|t| hit(t));
+            let matched = if hit(&e.name) {
+                "name"
+            } else if let Some(alias) = e.aliases.iter().find(|a| hit(a)) {
+                // ADR-121: found by an alias - the row says which, and still names the entry.
+                row["alias"] = json!(alias);
+                "alias"
+            } else if text(|a| a.description.as_ref()) {
+                "description"
+            } else if text(|a| a.url.as_ref()) {
+                "url"
+            } else if owner && text(|a| a.note.as_ref()) {
+                "note"
+            } else if e.tags.iter().any(|t| hit(t)) {
+                "tag"
+            } else {
+                continue;
+            };
+            row["matched"] = json!(matched);
+        } else if query.tag.is_some() {
+            row["matched"] = json!("tag");
+        }
+        out.push(row);
+    }
+    out
+}
+
+/// `search`: every node, each contributing only the entries the caller could already list there (I-3). ADR-083: a
+/// name-blind reader's search never matches on, or returns, anything of a private node; ADR-085: nor does it read a node
+/// that is asking for a second factor on every read.
+pub(super) fn search(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    query: &Query,
+    now: i64,
+) -> Result<Value, OpError> {
+    let usage = query.usage(state, now);
+    let mut results = Vec::new();
+    for node in all_node_ids(state) {
+        if !scannable(state, scope, &node, now) {
+            continue;
+        }
+        // A copy, so the manifests are not borrowed while the memory is read (it reads them too).
+        let entries = entries_of(state, &node);
+        let Ok(visible) = listable(state, scope, &node, &entries, now) else {
+            continue;
+        };
+        for mut row in matches_on_node(state, scope, &node, &visible, query, usage.as_ref(), now) {
+            row["node"] = json!(node);
+            results.push(row);
+        }
+    }
+    let mut body = json!({ "results": results });
+    query.note_usage(&mut body, usage.as_ref());
+    Ok(body)
+}
+
+fn entries_of(state: &BrokerState, node: &str) -> Vec<ManifestEntry> {
+    state
+        .manifests
+        .read()
+        .expect("manifests poisoned")
+        .get(node)
+        .map(|m| m.entries.clone())
+        .unwrap_or_default()
+}
+
+/// The node-scoped variant of `search`: the same matching on one node. Never values (F-18). The same gate as `entry.list`.
 pub(super) fn search_in_node(
     state: &BrokerState,
     scope: &BrokerScope,
     node: &str,
-    term: &str,
-    tag: Option<&str>,
+    query: &Query,
     now: i64,
 ) -> Result<Value, OpError> {
-    require_list(scope)?;
-    if term.is_empty() || term.chars().count() > TERM_MAX {
-        return Err(OpError::Malformed(format!(
-            "params.term is 1 to {TERM_MAX} characters"
-        )));
-    }
-    let term_lower = term.to_lowercase();
-    let manifests = state.manifests.read().expect("manifests poisoned");
-    let entries = manifests
-        .get(node)
-        .map(|m| m.entries.as_slice())
-        .unwrap_or(&[]);
-    let visible = listable(state, scope, node, entries, now)?;
+    let entries = entries_of(state, node);
+    let visible = listable(state, scope, node, &entries, now)?;
     second_factor_gate(state, scope, node, GateKind::Read, now)?;
     if node_hides_names(state, scope, node) {
         return Err(access_denied_error(
@@ -420,26 +619,13 @@ pub(super) fn search_in_node(
             now,
         ));
     }
-    let mut results = Vec::new();
-    // ADR-167: `tag` narrows the search to the entries carrying it, on this one node.
-    for e in visible
-        .into_iter()
-        .filter(|e| tag.is_none_or(|t| e.tags.iter().any(|x| x == t)))
-    {
-        if e.name.to_lowercase().contains(&term_lower) {
-            results.push(json!({ "id": e.id, "name": e.name }));
-        } else if let Some(alias) = e
-            .aliases
-            .iter()
-            .find(|a| a.to_lowercase().contains(&term_lower))
-        {
-            results.push(json!({ "id": e.id, "name": e.name, "alias": alias }));
-        }
-    }
+    let usage = query.usage(state, now);
+    let results = matches_on_node(state, scope, node, &visible, query, usage.as_ref(), now);
     let mut body = json!({ "node": node, "results": results });
-    if let Some(t) = tag {
+    if let Some(t) = &query.tag {
         body["tag"] = json!(t);
     }
+    query.note_usage(&mut body, usage.as_ref());
     Ok(body)
 }
 

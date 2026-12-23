@@ -70,6 +70,12 @@ impl VaultPaths {
         self.base.join("registry.sig.prev")
     }
 
+    /// ADR-196: which manifests the write-through under way may leave more than one generation ahead of the registry
+    /// on disk (`write_intent.rs`). There only while such a write is unfinished; in no backup.
+    pub fn write_intent(&self) -> PathBuf {
+        self.base.join("registry.intent")
+    }
+
     pub fn keys_dir(&self) -> PathBuf {
         self.base.join("keys")
     }
@@ -142,6 +148,12 @@ impl VaultPaths {
     /// the note, its digest recorded in the signed manifest (`mergeSha256`).
     pub fn merge_env(&self, node_id: &str) -> PathBuf {
         self.node_dir(node_id).join("merge.env")
+    }
+
+    /// ADR-193: the memory file the last committed manifest names, kept while a newer one is being committed.
+    /// Read only when its digest is the recorded one.
+    pub fn merge_env_prev(&self, node_id: &str) -> PathBuf {
+        self.node_dir(node_id).join("merge.env.prev")
     }
 
     pub fn manifest(&self, node_id: &str) -> PathBuf {

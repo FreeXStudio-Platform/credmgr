@@ -474,6 +474,19 @@ fn a_failure_after_the_first_move_stops_the_plan_and_says_what_was_applied() {
         .iter()
         .any(|e| e.id == third));
 
+    // The undo covers exactly the move that was made.
+    let undo = done["undo"]["moves"].as_array().unwrap().clone();
+    assert_eq!(undo.len(), 1, "{done}");
+    assert_eq!(undo[0]["entry"], plan[0]["entry"]);
+    let back = apply(&state, &owner, &key, &undo).expect("undo");
+    assert_eq!(back["complete"], true, "{back}");
+    assert!(
+        state.manifests.read().unwrap()[plan[0]["node"].as_str().unwrap()]
+            .entries
+            .iter()
+            .any(|e| e.id == first)
+    );
+
     // A failure at the very first move is the request's error, and nothing moved.
     std::fs::remove_file(&stray).unwrap();
     let rest: Vec<Value> = plan[1..]
@@ -492,4 +505,69 @@ fn a_failure_after_the_first_move_stops_the_plan_and_says_what_was_applied() {
     std::fs::write(stray, b"not an envelope").unwrap();
     let r = apply(&state, &owner, &key, &rest);
     assert!(matches!(r, Err(OpError::Internal(_))), "{r:?}");
+}
+
+/// ADR-194: the names of every project and the value of every entry, whatever the generations are now.
+fn contents(state: &BrokerState, owner: &BrokerScope) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    for node in [GLOBAL_ID, "acme", "acme-web", "acme-api", "demo"] {
+        for name in names(state, owner, node) {
+            let value = reveal(state, owner, node, &entry_id(state, node, &name));
+            out.push((node.to_string(), name, value));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_undo_plan_puts_every_entry_back_and_is_an_ordinary_plan() {
+    let (_v, state, owner, key) = planted();
+    let before = contents(&state, &owner);
+    let plan = plan_of(&state, &owner);
+    let done = apply(&state, &owner, &key, &plan).expect("apply");
+    assert_ne!(contents(&state, &owner), before);
+
+    let undo = done["undo"]["moves"].as_array().unwrap().clone();
+    assert_eq!(undo.len(), 3);
+    for (step, made) in undo.iter().zip(plan.iter().rev()) {
+        assert_eq!(step["entry"], made["entry"], "last first");
+        assert_eq!(step["node"], made["to"]);
+        assert_eq!(step["to"], made["node"]);
+        let node = step["node"].as_str().unwrap();
+        assert_eq!(step["generation"], generation(&state, &owner, node));
+    }
+
+    // The same op with the same gate: no proof, nothing moves.
+    let r = call(
+        &state,
+        &owner,
+        NOW,
+        "vault.doctor_apply",
+        json!({ "moves": undo }),
+    );
+    assert!(matches!(r, Err(OpError::PresenceRequired { .. })), "{r:?}");
+    let back = apply(&state, &owner, &key, &undo).expect("undo");
+    assert_eq!(back["complete"], true, "{back}");
+    assert_eq!(contents(&state, &owner), before);
+    verify_ok(&state, &owner);
+
+    // Undoing the undo is one more plan.
+    let again = back["undo"]["moves"].as_array().unwrap().clone();
+    let r = apply(&state, &owner, &key, &again).expect("redo");
+    assert_eq!(r["complete"], true, "{r}");
+}
+
+#[test]
+fn an_undo_after_a_change_is_a_conflict_and_moves_nothing() {
+    let (_v, state, owner, key) = planted();
+    let done = apply(&state, &owner, &key, &plan_of(&state, &owner)).expect("apply");
+    create_entry(&state, &owner, "demo", "LATER", "TEST_later-Bn40Ts");
+    let before = snapshot(&state, &owner);
+    let undo = done["undo"]["moves"].as_array().unwrap().clone();
+    let r = apply(&state, &owner, &key, &undo);
+    assert!(
+        matches!(&r, Err(OpError::Conflict { node_id, .. }) if node_id == "demo"),
+        "{r:?}"
+    );
+    assert_eq!(snapshot(&state, &owner), before);
 }

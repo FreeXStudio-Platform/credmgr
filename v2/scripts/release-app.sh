@@ -199,7 +199,7 @@ if [[ $MAS -eq 1 ]]; then
     [[ -x "$V2/target/mas/release/$bin" ]] || rl_die "$bin is missing after its build (target/mas/release/$bin)"
   done
   rl_info "compiling the shell, MAS flavour (cargo build --locked --features mas)"
-  ( cd "$SHELL_DIR" && cargo build --locked --bins --features tauri/custom-protocol,mas --release )
+  ( cd "$SHELL_DIR" && CREDMGR_BUILD_COMMIT="$COMMIT" CREDMGR_BUILD_DIRTY="$DIRTY" cargo build --locked --bins --features tauri/custom-protocol,mas --release )
   rl_info "bundling the app with tauri.mas.conf.json (no .dmg, unsigned)"
   rm -rf "$SHELL_DIR/target/release/bundle"
   ( cd "$DESK" && CI=true npm run tauri bundle -- --bundles app --config "$MAS_CFG/tauri.mas.conf.json" )
@@ -236,7 +236,7 @@ rm -f "$V2/target/release/credmgrd" "$V2/target/release/credmgr"
 [[ -x "$V2/target/release/credmgr" ]] || rl_die "credmgr is missing after its build (target/release/credmgr)"
 
 rl_info "compiling the shell (cargo build --locked, toolchain pinned by src-tauri/rust-toolchain.toml)"
-( cd "$SHELL_DIR" && cargo build --locked --bins --features tauri/custom-protocol --release )
+( cd "$SHELL_DIR" && CREDMGR_BUILD_COMMIT="$COMMIT" CREDMGR_BUILD_DIRTY="$DIRTY" cargo build --locked --bins --features tauri/custom-protocol --release )
 
 rl_info "bundling (app + dmg), sealed ad-hoc"
 rm -rf "$SHELL_DIR/target/release/bundle"

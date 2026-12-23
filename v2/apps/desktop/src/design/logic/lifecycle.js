@@ -22,7 +22,7 @@ const NEEDS_APP = 'This needs the CredMgr app: this page has no broker to write 
 export const REMOVE_WINDOW_DAYS = 7;
 const DAY = 86400;
 const dropErrors = (fe, prefix) => { const out = {}; for (const k in (fe || {})) if (!k.startsWith(prefix)) out[k] = fe[k]; return out; };
-const blankRotate = { node: null, entry: null, entryName: '', field: '', fields: [], value: '', gen: false, genBits: 0, gl: '24', gs: true, gp: false, busy: false };
+const blankRotate = { node: null, entry: null, entryName: '', field: '', fields: [], value: '', gen: false, genBits: 0, gl: '24', gs: true, gp: false, gb: false, busy: false };
 
 /** What the Remove dialog says before the press: what happens at once, and for how long it can be undone. */
 export function removeText(name, nodeLabel){
@@ -79,7 +79,7 @@ export const lifecycleMethods = {
     if(DEMO_BUILD && this.model.kind !== 'bridge'){ this.notify('info', NEEDS_APP); return; }
     this._rotGenerating = true;
     try{
-      const g = await write.generatePassword(this.model, Number(f.gl), f.gs && !f.gp, f.gp);
+      const g = await write.generatePassword(this.model, Number(f.gl), f.gs && !f.gp, f.gp, f.gb);
       this.setRotateForm({ value: g.value, gen: true, genBits: g.entropyBits, gl: String(g.length) });
     }catch(e){
       this.routeError(e, { op: 'util.generate' });
@@ -236,10 +236,13 @@ export const lifecycleMethods = {
       rtGenNote: f.gen ? `${f.value.length} characters · about ${f.genBits} bits of entropy · shown masked, never copied` : '',
       rtGl: f.gl,
       onRtGl: (ev) => this.setRotateForm({ gl: ev.target.value }),
-      rtGs: !!(f.gs && !f.gp),
-      onRtGs: () => this.setRotateForm({ gs: !f.gs }),
+      rtGs: !!(f.gs && !f.gp && !f.gb),
+      rtGsOff: !!f.gp,
+      onRtGs: () => this.setRotateForm(f.gb ? { gs: true, gb: false } : { gs: !f.gs }),
       rtGp: !!f.gp,
-      onRtGp: () => this.setRotateForm({ gp: !f.gp }),
+      onRtGp: () => this.setRotateForm({ gp: !f.gp, gb: false }),
+      rtGb: !!f.gb,
+      onRtGb: () => this.setRotateForm({ gb: !f.gb, gp: false }),
       rtGenerate: () => this.generateRotate(),
       rtGenClear: () => this.setRotateForm({ value: '', gen: false, genBits: 0 }),
       rtErrShow: !!rErr,

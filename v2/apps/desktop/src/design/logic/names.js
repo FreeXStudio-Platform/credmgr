@@ -5,6 +5,7 @@
    to the view; a rejection goes to this.routeError and is never swallowed.  What the commands are:
      Aliases…           entry.alias       {entry, generation, aliases:[…]}   the whole list (at most 8); a name or alias another entry has is refused
      the name hint      entry.similar     {name}                             while typing a new entry's name: which names look like it (a hint, never a block)
+     a dropped file     (no op)                                         a file dropped on the window opens the import with its text read
      Import .env…       env_preview       {text}                             the shell reads the text with the command line's own parser (local)
                         entry.import_env  {entries:[{name,value}], dryRun}   the preview: every name, what it would become, what it resembles
                         entry.import_env  {entries, onConflict}              the write: each pair its own entry with its own audit record
@@ -27,10 +28,10 @@ const dropErrors = (fe, prefix) => { const out = {}; for (const k in (fe || {}))
 const many = (n, one, other) => n + ' ' + (n === 1 ? one : other);
 
 const STATUS_TEXT = {
-  new: 'new', exists: 'already there', duplicate: 'repeated in the file', empty: 'empty value, skipped', invalid: 'not a usable name',
+  new: 'new', updated: 'will change', unchanged: 'same', several_fields: 'has several fields, left alone', exists: 'already there', duplicate: 'repeated in the file', empty: 'empty value, skipped', invalid: 'not a usable name',
 };
 const STATUS_COLOR = {
-  new: 'var(--sig)', exists: 'var(--warn)', duplicate: 'var(--warn)', empty: 'var(--mute)', invalid: 'var(--danger-fg)',
+  new: 'var(--sig)', updated: 'var(--warn)', unchanged: 'var(--mute)', several_fields: 'var(--mute)', exists: 'var(--warn)', duplicate: 'var(--warn)', empty: 'var(--mute)', invalid: 'var(--danger-fg)',
 };
 const nearText = (n) => (n.alias ? `${n.name} (alias “${n.alias}”)` : n.name);
 
@@ -137,14 +138,48 @@ export const namesMethods = {
   async importLoadFile(ev){
     const input = ev && ev.target, file = input && input.files && input.files[0];
     if(!file) return;
-    if(file.size > FILE_MAX){ this.setState((st) => ({ fieldErrors: { ...st.fieldErrors, 'import.read': 'That file is larger than 4 MiB.' } })); if(input) input.value = ''; return; }
+    await this.importReadFile(file);
+    if(input) input.value = '';
+  },
+  async importReadFile(file){
+    const say = (text) => this.setState((st) => ({ fieldErrors: { ...st.fieldErrors, 'import.read': text } }));
+    if(file.size > FILE_MAX){ say('That file is larger than 4 MiB.'); return; }
     try{
       const text = await file.text();
+      if(text.includes('\u0000')){ say('That is not a text file.'); return; }
       this.setImportForm({ text, fileName: file.name });
     }catch(e){
-      this.setState((st) => ({ fieldErrors: { ...st.fieldErrors, 'import.read': 'That file could not be read.' } }));
+      say('That file could not be read.');
     }
-    if(input) input.value = '';
+  },
+  /** Whether a drag over the window is ours: a file, and not over something that takes files itself (the QR zone, a file chooser). */
+  dropIsOurs(ev){
+    const dt = ev && ev.dataTransfer, t = ev && ev.target;
+    if(!dt || !Array.from(dt.types || []).includes('Files')) return false;
+    return !(t && t.closest && t.closest('[data-qr-drop],input[type="file"]'));
+  },
+  /** preventDefault keeps the webview from opening the file in place of the app, wherever it lands. */
+  onWindowDrag(ev){
+    if(!this.dropIsOurs(ev)) return;
+    ev.preventDefault();
+    if(!this.dropTarget()) ev.dataTransfer.dropEffect = 'none';
+  },
+  /** The project a dropped file would go into, or `null` when nothing takes one now (locked, another dialog, the sealed list). */
+  dropTarget(){
+    const s = this.state;
+    if(s.screen !== 'app' || s.overlay || this.model.status !== 'unlocked') return null;
+    if(s.dialog === 'importEnv') return s.importForm && s.importForm.stage === 'input' && !s.importForm.busy ? s.importForm.node : null;
+    return s.dialog || s.selected === '__orphan' ? null : (this.node(s.selected) ? s.selected : 'global');
+  },
+  /** Opens the import with the file's text in it.  Nothing is written, and nothing is sent, before Preview and Import. */
+  async onWindowDrop(ev){
+    if(!this.dropIsOurs(ev)) return;
+    ev.preventDefault();
+    const node = this.dropTarget(), files = ev.dataTransfer.files;
+    if(!node || !files || !files.length) return;
+    if(files.length > 1) this.notify('info', 'One file at a time: the first one is opened.');
+    if(this.state.dialog !== 'importEnv') this.openImportDlg(node);
+    await this.importReadFile(files[0]);
   },
   /** Step 1 to 2: the shell reads the text, then the broker previews every name against the node. Nothing is written. */
   async importPreview(){
@@ -171,6 +206,23 @@ export const namesMethods = {
       this._importing = false;
     }
   },
+  /** What happens to a name that is taken.  "Update" compares values, so the broker is asked again, and says new, same or will change. */
+  async setImportMode(mode){
+    const f = this.state.importForm;
+    if(!f || f.stage !== 'preview' || f.busy || this._importing || f.onConflict === mode) return;
+    if((mode === 'update') === (f.onConflict === 'update')){ this.setImportForm({ onConflict: mode }); return; }
+    this._importing = true;
+    this.setImportForm({ busy: true });
+    try{
+      const plan = await write.planImport(this.model, f.node, f.pairs, mode === 'update');
+      this.setImportForm({ onConflict: mode, plan: { items: plan.items || [], counts: plan.counts }, busy: false });
+    }catch(e){
+      this.routeError(e, { op: 'entry.import_env', node: f.node, field: 'import.read', inlineRendered: true });
+      this.setImportForm({ busy: false }, true);
+    }finally{
+      this._importing = false;
+    }
+  },
   /** Step 2 to 1: back to the text, which is gone (the values are in the pairs); the pairs are dropped too, the file is chosen again. */
   importBack(){
     this.setImportForm({ stage: 'input', pairs: [], skippedEmpty: [], plan: null, text: '', fileName: '' });
@@ -179,7 +231,7 @@ export const namesMethods = {
     const f = this.state.importForm;
     if(!f || f.stage !== 'preview' || f.busy || this._importing) return;
     const c = f.plan.counts;
-    if(!c.new || (c.exists + c.duplicate > 0 && f.onConflict === 'refuse') || c.invalid) return;
+    if(!(c.new || c.updated) || (c.exists + c.duplicate > 0 && f.onConflict === 'refuse') || c.invalid) return;
     if(DEMO_BUILD&&this.model.kind!=='bridge'){ this.notify('info', NEEDS_APP); return; }
     this._importing = true;
     this.setImportForm({ busy: true });
@@ -187,18 +239,20 @@ export const namesMethods = {
       const r = await write.runImport(this.model, f.node, f.pairs, f.onConflict);
       const created = (r.created || []);
       const held = created.filter((x) => x.pending).length, saved = created.length - held;
+      const changed = (r.updated || []).length;
       const node = this.node(f.node), where = node ? node.label : f.node;
       this.setState((st) => ({ dialog: null, importForm: null, fieldErrors: dropErrors(st.fieldErrors, 'import.') }));
       let text, kind = 'success';
       if(r.complete === false){
         const at = r.failed && typeof r.failed.name === 'string' ? ` Stopped at “${r.failed.name}”.` : '';
-        text = `Imported ${created.length} of ${r.total} into ${where}.${at} The rest were not written.`; kind = 'warn';
-      }else if(held && !saved){
+        text = `Imported ${created.length + changed} of ${r.total} into ${where}.${at} The rest were not written.`; kind = 'warn';
+      }else if(held && !saved && !changed){
         text = `Held for review: ${where} is locked, so ${many(held, 'entry waits', 'entries wait')} in the tray. Unlock the node, then accept ${held === 1 ? 'it' : 'them'}.`; kind = 'info';
       }else{
-        text = `Imported ${many(created.length, 'entry', 'entries')} into ${where}.` + (held ? ` ${held} held for review.` : '');
+        text = (created.length || !changed ? `Imported ${many(created.length, 'entry', 'entries')} into ${where}.` : `${where}:`) + (held ? ` ${held} held for review.` : '')
+          + (changed ? ` ${many(changed, 'entry has', 'entries have')} a new value; the earlier one is in its History.` : '');
       }
-      const skipped = (r.skipped || []).filter((x) => x.status !== 'empty').length;
+      const skipped = (r.skipped || []).filter((x) => x.status !== 'empty' && x.status !== 'unchanged').length;
       if(skipped) text += ` ${many(skipped, 'name was', 'names were')} skipped.`;
       const warned = write.nameWarningText(r, true);
       if(warned) text += ' ' + warned;
@@ -229,7 +283,7 @@ export const namesMethods = {
     const f = s.importForm, iOpen = s.dialog === 'importEnv' && !!f;
     const stage = iOpen ? f.stage : 'input';
     const plan = iOpen && f.plan ? f.plan : { items: [], counts: { new: 0, exists: 0, duplicate: 0, empty: 0, invalid: 0 } };
-    const cnt = plan.counts;
+    const cnt = plan.counts, upd = cnt.updated || 0, same = cnt.unchanged || 0, several = cnt.several_fields || 0;
     const conflicts = cnt.exists + cnt.duplicate;
     const blocked = conflicts > 0 && !!f && f.onConflict === 'refuse';
     const imNode = iOpen ? this.node(f.node) : null;
@@ -275,16 +329,18 @@ export const namesMethods = {
       imRows: rows.concat(empties),
       imMore: plan.items.length > 200 ? `+ ${plan.items.length - 200} more` : '',
       imMoreShow: plan.items.length > 200,
-      imSummary: `${cnt.new} new${cnt.exists ? `, ${cnt.exists} already there` : ''}${cnt.duplicate ? `, ${cnt.duplicate} repeated in the file` : ''}${empties.length ? `, ${empties.length} empty (skipped)` : ''}${cnt.invalid ? `, ${cnt.invalid} not usable` : ''}`,
-      imConflict: conflicts > 0,
+      imSummary: `${cnt.new} new${upd ? `, ${upd} will change` : ''}${same ? `, ${same} the same` : ''}${several ? `, ${several} with several fields (left alone)` : ''}${cnt.exists ? `, ${cnt.exists} already there` : ''}${cnt.duplicate ? `, ${cnt.duplicate} repeated in the file` : ''}${empties.length ? `, ${empties.length} empty (skipped)` : ''}${cnt.invalid ? `, ${cnt.invalid} not usable` : ''}`,
+      imConflict: conflicts > 0 || (!!f && f.onConflict === 'update'),
+      imUpdateOn: !!f && f.onConflict === 'update',
+      onImUpdate: () => this.setImportMode('update'),
       imStopOn: !!f && f.onConflict === 'refuse',
       imSkipOn: !!f && f.onConflict === 'skip',
-      onImStop: () => this.setImportForm({ onConflict: 'refuse' }),
-      onImSkip: () => this.setImportForm({ onConflict: 'skip' }),
-      imBlockedText: blocked ? `${many(conflicts, 'name is', 'names are')} already taken. Choose “skip them” to import the rest, or go back.` : '',
+      onImStop: () => this.setImportMode('refuse'),
+      onImSkip: () => this.setImportMode('skip'),
+      imBlockedText: blocked ? `${many(conflicts, 'name is', 'names are')} already taken. Choose what to do with them, or go back.` : '',
       imBlocked: blocked,
-      imRunLabel: cnt.new ? `Import ${many(cnt.new, 'entry', 'entries')}` : 'Nothing to import',
-      imRunDisabled: !iOpen || f.busy || !cnt.new || blocked || cnt.invalid > 0,
+      imRunLabel: cnt.new && upd ? `Import ${cnt.new}, update ${upd}` : cnt.new ? `Import ${many(cnt.new, 'entry', 'entries')}` : upd ? `Update ${many(upd, 'entry', 'entries')}` : 'Nothing to import',
+      imRunDisabled: !iOpen || f.busy || !(cnt.new || upd) || blocked || cnt.invalid > 0,
       imRun: () => this.importRun(),
       imBack: () => this.importBack(),
       cancelImportDlg: () => this.closeImportDlg(),

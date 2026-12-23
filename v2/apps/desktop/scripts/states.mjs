@@ -37,6 +37,32 @@ const GATE_CODES = Array.from({ length: 10 }, (_, i) => `FIXT-GATE-RC${String(i 
 const FIELD_FORM = { mode: "add", node: "atlas", entry: "e-a2", entryName: "pg-main", field: null, label: "", origLabel: "", value: "", type: "auto", origType: "auto", masked: "auto", origMasked: "auto", index: 0, busy: false };
 const FIELD_EDIT = { ...FIELD_FORM, mode: "edit", field: "f_00a20004", label: "password", origLabel: "password", index: 3 };
 
+/** A finished check-up with something in each part (docs/25 §7); names and paths are invented. */
+const NODE_OPTS = { agentAccess: "read-write", requireTwoFactor: "reveal", privateNames: false, siblingVisibility: "isolated", descendantRead: false };
+const DOCTOR = { applied: false, fixCount: 1, fixes: [{ node: "atlas", type: "manifest" }], unfixable: [{ node: "beacon", type: "about_unreadable", detail: "merge.env" }], healthy: false, warnings: [], backup: { newestAt: 1790000000, count: 3 } };
+const ent = (node, entry, name) => ({ node, nodeLabel: node, entry, name, ref: 1, generation: 1 });
+const SCAN = {
+  entriesScanned: 12, nodesScanned: 4, valuesChecked: 14, dismissed: 1, cachedProjects: 0, truncated: false, truncatedPhases: [], skipped: [{ node: "cobalt", nodeLabel: "cobalt", reason: "locked", what: "values" }],
+  findings: [
+    { kind: "duplicate_value", match: "exact", entries: [ent("atlas", "e-a1", "stripe-live"), ent("atlas", "e-a9", "stripe-copy")], proposal: { action: "merge", op: null } },
+    { kind: "duplicate_value", match: "exact", dismissed: true, entries: [ent("atlas", "e-a2", "pg-main"), ent("atlas", "e-a8", "pg-copy")], proposal: { action: "merge", op: null } },
+    { kind: "expired", entries: [ent("atlas", "e-a2", "pg-main")], expiresAt: 1760000000, source: "expiry" },
+    { kind: "same_seed", entries: [ent("beacon", "e-b1", "wallet-eth"), ent("beacon", "e-b2", "wallet-btc")], sharedTags: [], proposal: { action: "group_as_wallet", op: "entry.tag_set" } },
+    { kind: "undescribed", node: "atlas", nodeLabel: "atlas", count: 9, entries: [] },
+    { kind: "unused_agent_token", entries: [], token: { id: "a_00000000f1c00002", node: "beacon", nodeLabel: "beacon", label: "ci on beacon", createdAt: 1750000000, lastUsedAt: null, expiresAt: 4102963200 }, proposal: { action: "revoke" } },
+  ],
+};
+const CHECKUP = {
+  overlay: "tidy", tidy: { state: "ready", error: "", report: SCAN },
+  checkup: {
+    install: { state: "ready", report: { findings: [
+      { id: "permissions", severity: "error", text: "One file can be read by other accounts.", items: [{ path: "~/.credmgr/registry.json", note: "" }], repair: "permissions" },
+      { id: "leftovers", severity: "info", text: "One leftover file from an earlier version.", items: [{ path: "~/.credmgr/old.sock", note: "" }], repair: "leftovers" },
+    ], skipped: [{ id: "service_slow", reason: "no_answer" }] } },
+    doctor: { state: "ready", report: DOCTOR }, running: false, done: true, error: "", confirm: null,
+  },
+};
+
 /** The cosmetic choices at their defaults (src/design/logic/extras.js cosmDef); a state patches a few of them. */
 const COSM = { mark: "keep", glyph: "classic", halo: false, ring: false, shape: "circle", global: "bone", link: "default", dots: "spectrum", backdrop: "plain", badge: "none", icon: "keep", flourish: "off", trail: "standard" };
 
@@ -96,6 +122,22 @@ export const STATES = [
   ["insp", { inspOpen: true }],
   ["vaultmenu", { vaultMenu: true }],
   ["search", { searchOpen: true, searchQ: "stripe" }],
+  ["search-empty", { searchOpen: true, searchQ: "", recentNodes: ["beacon"] }],
+  ["search-chip", { searchOpen: true, searchQ: "", searchChip: { id: "expiring", rows: [{ node: "atlas", entry: "e-a1", name: "stripe-live", expiresAt: 1761000000, expired: true }], unknown: false } }],
+  ["search-chip-unknown", { searchOpen: true, searchQ: "", searchChip: { id: "unused", rows: [], unknown: true } }],
+  ["search-do", { searchOpen: true, searchQ: "back" }],
+  ["search-type", { searchOpen: true, searchQ: "type:wal" }],
+  ["picking", { picking: { node: "atlas", ids: ["e-a1", "e-a2"] } }],
+  ["move-many", { dialog: "move", moveForm: { node: "atlas", entry: null, entryName: "2 entries", many: [{ id: "e-a1", name: "stripe-live" }, { id: "e-a2", name: "pg-main" }], to: "beacon", busy: false, origin: "pick" } }],
+  ["entry-details", { openEntry: "e-a1", dialog: "details", detailsForm: { node: "atlas", entry: "e-a1", entryName: "stripe-live", description: "", url: "", note: "", orig: { description: "", url: "", note: "" }, busy: false } }],
+  ["node-options-more", { dialog: "nodeOpts", nodeOpts: { node: "beacon", from: NODE_OPTS, to: NODE_OPTS, busy: false, err: "" }, noMore: { folders: "", parent: "", busy: "", gateAsk: true, code: "", keyAsk: true, note: "This project has no work folders now." } }],
+  ["check-up", CHECKUP],
+  ["check-up-more", { ...CHECKUP, checkMore: true, tidyShowDismissed: true, tidyUndo: { moves: [{}], count: 1, loss: "1 grant will not come back.", busy: false, error: "" } }],
+  ["check-up-ask", { ...CHECKUP, checkup: { ...CHECKUP.checkup, confirm: "safe" } }],
+  ["check-up-clean", { overlay: "tidy", checkup: { install: { state: "ready", report: { findings: [], skipped: [] } }, doctor: { state: "ready", report: { ...DOCTOR, unfixable: [], fixCount: 0, fixes: [] } }, running: false, done: true, error: "", confirm: null }, tidy: { state: "ready", error: "", report: { ...SCAN, dismissed: 0, findings: [] } } }],
+  ["import-env-update", { dialog: "importEnv", importForm: { node: "atlas", text: "", fileName: "", stage: "preview", pairs: [{ name: "FIX_ONE", value: "x" }, { name: "stripe-live", value: "y" }], skippedEmpty: [], onConflict: "update", busy: false,
+    plan: { items: [{ name: "FIX_ONE", status: "new" }, { name: "stripe-live", status: "updated" }], counts: { new: 1, exists: 0, duplicate: 0, empty: 0, invalid: 0, updated: 1, unchanged: 0, several_fields: 0 } } } }],
+  ["settings-history", { overlay: "settings", setSection: "agents", setMore: true, sbHist: { rows: [{ change: "c_1", id: "app.autoLockMins", title: "Auto-lock", from: "15", to: "5", by: "you", at: 1760000000, current: true }, { change: "c_2", id: "app.theme", title: "Theme", from: "dark", to: "light", by: "you", at: 1759990000, current: false }], failed: false, busy: null } }],
   ["search-none", { searchOpen: true, searchQ: "zzzz-no-match" }],
   ["ctx", { ctx: { node: "atlas", x: 200, y: 200 } }],
   ["locked", { vaultLocked: true }],
