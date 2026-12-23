@@ -81,7 +81,7 @@ fn no_forbidden_flag_is_ever_defined() {
 /// carries - which is the review this test exists to force (ADR-078).
 const VALUE_TAKING_FLAGS: &[(&str, &str)] = &[
     ("--node", "a node id"),
-    ("--on-conflict", "refuse or skip (what import-env does with a name that is already taken)"),
+    ("--on-conflict", "refuse, skip or update (what import-env does with a name that is already taken)"),
     ("--add", "an alias or a tag: another name for an entry, or a label on it, listed in the clear"),
     ("--remove", "an alias or a tag to take off an entry"),
     ("--tag", "a tag that filters one node's list (ADR-167)"),
@@ -123,7 +123,7 @@ const VALUE_TAKING_FLAGS: &[(&str, &str)] = &[
     ("--binary", "an absolute path to the credmgr binary, written into an agent client's config"),
     ("--os", "an OS name (macos, linux or windows) that picks which config path `agent` names"),
     ("--dir", "a folder to write CREDMGR.md into"),
-    ("--length", "a number of characters (8-128) for `generate`"),
+    ("--length", "a number of characters (8-1024) for `generate`"),
     ("--format", "json or env, the file format `import` reads"),
     ("--out", "the path `export` writes its encrypted file to"),
     (
@@ -166,6 +166,13 @@ const VALUE_TAKING_FLAGS: &[(&str, &str)] = &[
     ),
     ("--entry", "an entry id (e_ and hex) a single-entry grant names (`grant`, ADR-174)"),
     ("--expires-in-days", "a number of days a grant lives (`grant`, ADR-174)"),
+    // ADR-193: `about`. Neither is secret; the note itself is read from stdin (`--note-stdin`).
+    ("--description", "one line saying what an entry is, for `about`"),
+    ("--url", "where an entry is used, for `about` (the broker refuses a password in it)"),
+    ("--clear", "which of description, url, note or favourite `about` empties - a field's name"),
+    ("--save-undo", "a path `doctor --scan --apply` writes the undo plan to (ids only)"),
+    ("--undo", "a path `doctor` reads an undo plan from"),
+    ("--set-aside-memory", "a project's node id whose unreadable descriptions `doctor` sets aside"),
     (
         "--code-on-argv",
         "an authenticator code on purpose, visible to `ps` while the command runs, worthless after about ninety seconds; the default is a prompt or stdin (issue #39) and `help` says what the flag costs",
@@ -353,7 +360,8 @@ fn the_field_commands_read_their_values_from_stdin() {
 /// the call sites that read it from a file or stdin must stay.
 #[test]
 fn import_and_notes_set_take_text_from_a_file_or_stdin_never_argv() {
-    let source = main_rs_source();
+    // `about --note-stdin` says the note comes from stdin; it takes no text.
+    let source = main_rs_source().replace("--note-stdin", "");
     for flag in [
         "--text",
         "--note",

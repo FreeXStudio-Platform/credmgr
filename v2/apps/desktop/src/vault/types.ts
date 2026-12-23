@@ -68,6 +68,19 @@ export interface DEntry {
   aliases?: string[];
   /** ADR-167: the entry's tags; absent when none or when the list carries none. */
   tags?: string[];
+  /** ADR-193: the entry's description ("" for none).  Absent, like the next two, when the broker did not say (locked, unreadable, older). */
+  description?: string;
+  favourite?: boolean;
+  /** There is a private note; its text is in {@link DEntryDetail.about}. */
+  hasNote?: boolean;
+}
+
+/** ADR-193: an entry's details, "" where there is none.  The user's own text: shown as text, never as HTML, and an address is never a link. */
+export interface DAbout {
+  description: string;
+  url: string;
+  note: string;
+  favourite: boolean;
 }
 
 /**
@@ -96,6 +109,8 @@ export interface DEntryDetail {
   aliases?: string[];
   /** ADR-167: the entry's tags; absent when none. */
   tags?: string[];
+  /** ADR-193: the entry's details; `null` when the project's details could not be read; absent from an older broker. */
+  about?: DAbout | null;
 }
 
 export interface DGrant {

@@ -8,7 +8,7 @@
 import type * as live from "../lib/bridge";
 import { errorCode } from "./errors";
 import type { AuthLite, EntriesPart, GraphPart, LockResult, ModelSource, RecoverOutcome } from "./source";
-import { isUnreadableCode, type DEntry, type DEntryDetail, type DGrant, type DLink, type DNode, type DOrphan, type DPending, type DSealed, type DSensitivity, type UnreadableCode } from "./types";
+import { isUnreadableCode, type DAbout, type DEntry, type DEntryDetail, type DGrant, type DLink, type DNode, type DOrphan, type DPending, type DSealed, type DSensitivity, type UnreadableCode } from "./types";
 
 /** The slice of src/lib/bridge.ts this source uses.  Wiring packages that read more extend the Pick. */
 export type BridgeFns = Pick<
@@ -65,15 +65,27 @@ export function mapEntryRow(row: live.EntryListRow): DEntry {
     fieldCount: typeof row.fieldCount === "number" && row.fieldCount > 0 ? row.fieldCount : 1,
     ...(Array.isArray(row.aliases) && row.aliases.length ? { aliases: row.aliases.filter((a): a is string => typeof a === "string") } : {}),
     ...(Array.isArray(row.tags) && row.tags.length ? { tags: row.tags.filter((t): t is string => typeof t === "string") } : {}),
+    ...(typeof row.favourite === "boolean" ? { favourite: row.favourite, description: typeof row.description === "string" ? row.description : "", hasNote: row.hasNote === true } : {}),
     // The list carries no labels (they are encrypted with the values), so there is nothing to show of the fields here: they are read
     // on demand with `entry.get` into the model's entry detail.  Nothing is invented in their place.
     fields: [],
   };
 }
 
+/** ADR-193.  `null` = the broker says it could not read them, which is not "there are none"; `undefined` = it said nothing. */
+export function mapAbout(m: Pick<live.EntryMeta, "about" | "aboutUnreadable">): DAbout | null | undefined {
+  if (m.aboutUnreadable === true) return null;
+  const a = m.about;
+  if (!a || typeof a !== "object") return undefined;
+  const s = (v: unknown) => (typeof v === "string" ? v : "");
+  return { description: s(a.description), url: s(a.url), note: s(a.note), favourite: a.favourite === true };
+}
+
 /** `entry.get`'s answer in the view's vocabulary.  It carries no value, and none is added. */
 export function mapEntryMeta(m: live.EntryMeta): DEntryDetail {
+  const about = mapAbout(m);
   return {
+    ...(about === undefined ? {} : { about }),
     node: m.node,
     entry: m.entry,
     name: m.name,

@@ -298,6 +298,8 @@ export function classifyError(e: unknown, ctx: ErrorContext = {}): ErrorRoute {
       return { route: "notice", kind: "error", message: "That is too long to copy." };
     case "field_required":
       return { route: "notice", kind: "warn", message: "This entry has several fields: choose the one to copy. Nothing was copied." };
+    case "unknown_repair":
+      return { route: "notice", kind: "error", message: "The app does not have that repair. Nothing was changed." };
     case "unknown_icon":
     case "icon_failed":
       return { route: "notice", kind: "warn", message: "The app icon could not be changed." };

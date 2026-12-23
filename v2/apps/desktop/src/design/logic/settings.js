@@ -13,7 +13,7 @@ import { FONT_LICENCES } from "./font-licences.js";
 import { cleanFactor, factorReady } from "./gates.js";
 import { focusUnlessReached } from "./focus.js";
 import { SECTIONS, sectionOf } from "./sections.js";
-import { admin, AUTO_LOCK_CHOICES, classifyError, errorCode, PREF_KEYS, RETAIN_CHOICES, REVEAL_CHOICES, savePrefs, session as sessionActions, storedPrefs } from "../../vault/index";
+import { admin, AUTO_LOCK_CHOICES, classifyError, errorCode, PREF_KEYS, RETAIN_CHOICES, CLIPBOARD_CHOICES, REVEAL_CHOICES, savePrefs, session as sessionActions, storedPrefs, write } from "../../vault/index";
 
 /** The five donation addresses.  They are copied from v2/DONATE.md; tests/unit/wp-d.test.ts holds the two in step. */
 export const DONATE_CHAINS = [
@@ -31,7 +31,7 @@ export const DONATE_CHAINS = [
  */
 const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
 
-const ADMIN0 = { busy:null, last:null, verify:null, doctor:null, backup:null, audit:null, auditState:'idle', report:null, prompt:null, recovery:null };
+const ADMIN0 = { busy:null, last:null, verify:null, doctor:null, backup:null, audit:null, auditState:'idle', report:null, prompt:null, recovery:null, backupTest:null };
 
 /**
  * The second-factor dialog (Settings → Security) while it is open.  `step`: loading → qr → codes, or error.  The authenticator
@@ -44,6 +44,8 @@ const GATE0 = { step:'loading', replacing:false, reason:null, qr:null, secret:''
 const PROMPTS = {
   backup:{ op:'maintenance.backup', title:'back up the vault', action:'Back up', label:'backup passphrase', repeat:true,
     body:'The backup is encrypted with this passphrase. It is not stored anywhere: keep it, because the backup cannot be opened without it.' },
+  test:{ op:'maintenance.backup_check', title:'test a backup', action:'Test', label:'backup passphrase', repeat:false,
+    body:'Opens the newest backup with the passphrase it was made with, and reads its list of files. Nothing is restored or changed.' },
   rotate:{ op:'maintenance.rotate_root', title:'rotate the root key', action:'Rotate', label:'vault passphrase', repeat:false,
     body:'Enter the vault passphrase again. It protects the new root key. This replaces the root key and the recovery code, and asks for Touch ID (and a fresh second factor when one is on). If Touch ID is not set up the broker refuses and nothing changes.' },
   // ADR-156: the current passphrase in the first input, the new one twice below it (`fresh`).  A root rotation under the new passphrase, so it ends in the same recovery-code dialog.
@@ -89,7 +91,7 @@ export const settingsMethods = {
     if(S.captureProtection===false)this.applyCaptureProtection(false);
     // Whatever the vault layer's state is, the screens of this file hold nothing once it is locked.
     // (A dialog of this file that is open at that moment goes with it: a `dialog` left set with nothing to show blocks the bare shortcuts.)
-    this._unsubAdmin=this.model.subscribe(()=>{ if(this.model.kind==='bridge'&&this.model.status!=='unlocked'&&(this._mlPass||this._mlCode||this._mlRetype||this.state.machineLockShown)){ this.wipeMachineLockFields(); this.setState((st)=>({machineLockShown:null,machineLockAsk:null,dialog:st.dialog==='machineLock'?null:st.dialog})); } if(this.model.kind==='bridge'&&this.model.status!=='unlocked'&&(this.state.admin||this.state.tidy||this._adminPass||this._adminRepeat||this._adminNew||this._adminNewRepeat)){ this.wipeAdminPass(); this.setState((st)=>({admin:null,tidy:null,overlay:st.overlay==='tidy'?null:st.overlay,dialog:(st.dialog==='adminPass'||st.dialog==='recovery')?null:st.dialog})); } });
+    this._unsubAdmin=this.model.subscribe(()=>{ if(this.model.kind==='bridge'&&this.model.status!=='unlocked'&&(this._mlPass||this._mlCode||this._mlRetype||this.state.machineLockShown)){ this.wipeMachineLockFields(); this.setState((st)=>({machineLockShown:null,machineLockAsk:null,dialog:st.dialog==='machineLock'?null:st.dialog})); } if(this.model.kind==='bridge'&&this.model.status!=='unlocked'&&(this.state.admin||this.state.tidy||this.state.checkup||this.state.tidyUndo||this._adminPass||this._adminRepeat||this._adminNew||this._adminNewRepeat)){ this.wipeAdminPass(); this.setState((st)=>({admin:null,tidy:null,checkup:null,tidyUndo:null,overlay:st.overlay==='tidy'?null:st.overlay,dialog:(st.dialog==='adminPass'||st.dialog==='recovery')?null:st.dialog})); } });
     const base=this.componentDidUpdate;
     this.componentDidUpdate=(prevProps,prevState)=>{ base.call(this,prevProps,prevState); this.afterUpdate(prevState); };
   },
@@ -457,7 +459,7 @@ export const settingsMethods = {
     if(id==='backup')this.verifyOnce();
     if(id==='security'){ this._touchAsked=false; this.loadTouch(); this._rcAsked=false; this.loadRevealConfirm(); this.loadLoginAgent(); this._mlAsked=false; this.loadMachineLock(); }
   },
-  /** The integrity check runs by itself the first time Backup is opened after an unlock (ADR-191); Verify now runs it again. */
+  /** The integrity check runs by itself the first time Backup is opened after an unlock (ADR-191); Check-up looks at everything. */
   verifyOnce(){ if(DEMO_BUILD&&this.model.kind!=='bridge')return; if(this.model.status!=='unlocked'||this.adm().verify)return; if(this.adm().busy){ this._sectionOwed='backup'; return; } return this.doVerify(); },
 
   // ─────────────── turning two-factor login off (ADR-191) ───────────────
@@ -499,18 +501,25 @@ export const settingsMethods = {
     this.focusLater('[data-screen-label="Second factor"] button'); // opened over Settings, so the design schedules no focus move of its own
     return this.startGateEnrol();
   },
+  /** The same dialog for a project's own second factor (ADR-135); opened from Project options. */
+  openNodeGate(node){
+    this.setState((st)=>({dialog:'gateEnrol',nodeOpts:null,noMore:null,gateFlow:{...GATE0,node},fieldErrors:{...(st.fieldErrors||{}),gateEnrol:''}}));
+    this.focusLater('[data-screen-label="Second factor"] button');
+    return this.startGateEnrol();
+  },
   async startGateEnrol(){
+    const own=(this.state.gateFlow||{}).node||null;
     const seq=(this._gateSeq=(this._gateSeq||0)+1);
     this.setState((st)=>({fieldErrors:{...(st.fieldErrors||{}),gateEnrol:''}}));
     this.setGate({step:'loading',reason:null,totp:'',busy:false});
     try{
-      const g=sessionActions.describeEnrolment(await sessionActions.beginGateEnrolment(this.model));
+      const g=sessionActions.describeEnrolment(await (own?write.beginNodeGate(own):sessionActions.beginGateEnrolment(this.model)));
       if(seq===this._gateSeq){ this.setGate({step:'qr',qr:g.qr,secret:g.secret,totp:''}); this.focusLater('[data-screen-label="Second factor"] input[aria-label="authenticator code"]'); } // an answer for a dialog that was closed (or reopened) meanwhile is dropped
     }catch(e){
       if(seq!==this._gateSeq)return;
       if(errorCode(e)==='two_factor_required'){ this.setGate({step:'factor',reason:null,totp:''}); this.focusLater('[data-gate-factor]'); return; }
       this.setGate({step:'error',reason:errorCode(e)});
-      this.routeError(e,{op:'vault.gate_enroll_begin',field:'gateEnrol',inlineRendered:true});
+      this.routeError(e,{op:own?'node.gate_enroll_begin':'vault.gate_enroll_begin',field:'gateEnrol',inlineRendered:true});
     }
   },
   /** Replacing the factor in force: its own code (or a backup code) first, then the new enrolment starts. */
@@ -520,7 +529,7 @@ export const settingsMethods = {
     const seq=this._gateSeq;
     this.setState((st)=>({fieldErrors:{...(st.fieldErrors||{}),gateEnrol:''}}));
     this.setGate({busy:true});
-    try{ await sessionActions.stepUp(this.model,g.totp); }
+    try{ await sessionActions.stepUp(this.model,g.totp,g.node||''); }
     catch(e){
       if(seq!==this._gateSeq)return;
       this.setGate({busy:false,totp:''});
@@ -537,11 +546,13 @@ export const settingsMethods = {
     this.setState((st)=>({fieldErrors:{...(st.fieldErrors||{}),gateEnrol:''}}));
     this.setGate({busy:true});
     try{
-      const {recoveryCodes:codes}=await sessionActions.confirmGateEnrolment(this.model,g.totp);
+      const done=g.node?await write.confirmNodeGate(this.model,g.node,g.totp):await sessionActions.confirmGateEnrolment(this.model,g.totp);
+      const codes=done.recoveryCodes;
+      if(done.readbackError)this.savedButNotRefreshed(done.readbackError,'The second factor was set up.');
       if(seq!==this._gateSeq||!this.state.gateFlow){
         // The broker accepted the code, and the window it would have shown the recovery codes in is gone (a lock came first).  The codes are dropped
         // unseen, never parked anywhere; say so, and how to get new ones.
-        this.notify('warn','The second factor was set up, but this window closed before its recovery codes could be shown. Replace it from Settings → Security to get new ones.');
+        this.notify('warn','The second factor was set up, but this window closed before its recovery codes could be shown. Replace it from '+(g.node?'Project options':'Settings → Security')+' to get new ones.');
         return;
       }
       this.setGate({busy:false,step:'codes',codes,codesSaved:false,qr:null,secret:'',totp:''});
@@ -549,7 +560,7 @@ export const settingsMethods = {
     }catch(e){
       if(seq!==this._gateSeq)return;
       this.setGate({busy:false,totp:''});
-      this.routeError(e,{op:'vault.gate_enroll_confirm',field:'gateEnrol',inlineRendered:true});
+      this.routeError(e,{op:g.node?'node.gate_enroll_confirm':'vault.gate_enroll_confirm',field:'gateEnrol',inlineRendered:true});
       if(errorCode(e)==='gate_not_enrolling')this.setGate({step:'error',reason:'gate_not_enrolling'});
     }
   },
@@ -563,7 +574,7 @@ export const settingsMethods = {
     const g=this.state.gateFlow;
     if(!g||g.step!=='codes')return;
     this.setState({dialog:null});
-    this.notify('success',g.replacing?'Second factor replaced.':'Second factor set up. The vault now asks for a code at every unlock.');
+    this.notify('success',g.node?`“${this.labelOf(g.node)}” now has a second factor of its own. Its code is asked of you too, and opens the project for five minutes.`:g.replacing?'Second factor replaced.':'Second factor set up. The vault now asks for a code at every unlock.');
   },
 
   // ─────────────── grants ───────────────
@@ -653,10 +664,11 @@ export const settingsMethods = {
     this.setAdminPassError('');
     this.wipeAdminPass();
     const kind=p.kind, retain=this.state.backupRetain||14;
-    const call=()=>kind==='backup'?admin.backupVault(this.model,pass,retain):kind==='rotate'?admin.rotateRootKey(this.model,pass):kind==='passphrase'?admin.changePassphrase(this.model,pass,fresh):admin.runDoctor(this.model,{apply:true,rebuildRegistry:true,passphrase:pass});
+    const call=()=>kind==='test'?admin.testBackup(this.model,pass):kind==='backup'?admin.backupVault(this.model,pass,retain):kind==='rotate'?admin.rotateRootKey(this.model,pass):kind==='passphrase'?admin.changePassphrase(this.model,pass,fresh):admin.runDoctor(this.model,{apply:true,rebuildRegistry:true,passphrase:pass});
     const r=await this.runAdmin(def.op,call,{field:'adminPass',inlineRendered:true});
     if(!r.ok){ if(r.route&&r.route.route==='presence')this.closeAdminPass(); return; } // refused for lack of presence: nothing changed, nothing to retry here
-    if(kind==='backup'){ this.admSet({backup:r.value,last:'backup',prompt:null},{dialog:null}); this.notify('success','Backup written.'); }
+    if(kind==='backup'){ this.admSet({backup:r.value,last:'backup',prompt:null},{dialog:null}); this.notify('success','Backup written.'); if(this.state.overlay==='tidy')this.checkVault(); }
+    else if(kind==='test')this.admSet({backupTest:r.value,prompt:null},{dialog:null});
     else if(kind==='rotate'||kind==='passphrase'){
       // The new recovery code is shown once.  Nothing reads the model after this call: a rotation whose last step is still pending locks the vault.
       // (A passphrase change is that rotation under the new passphrase, ADR-156: the same dialog, the same "never kept".)
@@ -737,14 +749,12 @@ export const settingsMethods = {
     // Operations that exist in beta.1.  merge, re-key, export, import and purge are not part of this release (design-upstream/PROVENANCE.md).
     const op=(name,desc,label,run)=>({name,desc,label,run,disabled:busy});
     const opsRows=[
-      op('Verify integrity','Check every envelope and manifest checksum.','Run',()=>this.doVerify()),
-      op('Doctor','Checks every project and every secret file, and shows what it would fix before it changes anything. It never purges anything.','Run',()=>this.doDoctor(false,false)),
+      // docs/25 §7: one line for what used to be Verify integrity, Doctor and Tidy up.
+      op('Check-up','Checks this installation, every secret file and your entries. Changes nothing; never shows a value.','Check now',()=>this.openCheckup()),
       op('Doctor with purge','Also lists the seals older than 7 days; Apply then removes their retained originals. Irreversible; a plain Doctor run never does this.','Preview purge',()=>this.doDoctor(false,true)),
       op('Back up vault','Encrypted archive in the vault’s backups folder, or in CredMgr’s state folder while the machine lock is on.','Back up…',()=>this.openAdminPass('backup')),
       op('Rotate root key','A new root key and a new recovery code. Asks for Touch ID.','Rotate…',()=>this.openAdminPass('rotate')),
-      op('Audit report','Denied requests and grant changes, last 30 days.','Run',()=>this.doAuditReport()),
-      // ADR-161: the doctor's tidy-up scan, in its own overlay.
-      op('Tidy up','Shared values, near-identical names, misfiled, weak, mistyped, expired and stale entries, each with what to do. Changes nothing; never shows a value.','Scan…',()=>this.openTidy())
+      op('Audit report','Denied requests and grant changes, last 30 days.','Run',()=>this.doAuditReport())
     ];
     const res=this.opsResult(a);
     // audit
@@ -880,7 +890,7 @@ export const settingsMethods = {
       openGateEnrol:()=>this.openGateEnrol(),
       // the second-factor dialog (src/design/screens/dlg-gate.html)
       dlgGate:s.dialog==='gateEnrol'&&!!gf,
-      gateTitle:gf&&gf.replacing?'replace the second factor':'set up a second factor',
+      gateTitle:gf&&gf.node?`a second factor for ${this.labelOf(gf.node)}`:gf&&gf.replacing?'replace the second factor':'set up a second factor',
       gateReplaceNote:!!(gf&&gf.replacing&&gfs!=='codes'),
       gateStepLoading:gfs==='loading',
       gateStepError:gfs==='error',
@@ -918,6 +928,9 @@ export const settingsMethods = {
       gateCancel:()=>this.closeGateEnrol(),
       gateRetry:()=>this.startGateEnrol(),
       gateScrim:()=>this.closeGateEnrol(),
+      clipSecsVal:String(s.clipboardClearSecs),
+      clipSecsOpts:CLIPBOARD_CHOICES.map((n)=>({value:String(n),label:n+' s'})),
+      onClipSecs:(ev)=>this.setState({clipboardClearSecs:+ev.target.value}),
       revealWindowVal:String(s.revealWindowSecs),
       revealOpts:REVEAL_CHOICES.map((n)=>({value:String(n),label:n+' s'})),
       onRevealWindow:(ev)=>this.setState({revealWindowSecs:+ev.target.value}),
@@ -1012,11 +1025,9 @@ export const settingsMethods = {
       onRetain:(ev)=>this.setState({backupRetain:+ev.target.value}),
       backupInfoShow:!!a.backup,
       backupInfoText:a.backup?`last backup this session: ${a.backup.path} · ${plural(a.backup.pruned,'older archive')} removed`:'',
-      integrityDesc:'checked for you when you open this page; every envelope and manifest checksum',
       verifyChipLabel:verifyChip.label,
       verifyChipState:verifyChip.state,
       verifyChipStyle:verifyChip.state==='danger'?'color:var(--danger-fg)':'', // the chip's own danger colour is for borders; text needs the readable token
-      runVerify:()=>this.doVerify(),
       // nodes (the seal and restore flows are the writes package's)
       settingsNodeRows:v.nodes.filter(n=>n.id!=='global').map(n=>({label:n.label,meta:`${n.kind} · ${n.counts.entries} entries${n.parentId&&n.parentId!=='global'?' · under '+n.parentId:''}`,seal:()=>this.setState({dialog:'seal',sealTarget:n.id,sealTyped:''})})),
       sealedRows:v.sealed.map((r)=>({label:(r.node&&r.node.label)||r.label||r.id,meta:`sealed ${typeof r.sealedAt==='number'&&isFinite(r.sealedAt)&&r.sealedAt>0?fmtDateTime(r.sealedAt).slice(0,10):(r.date||'this session')}${Array.isArray(r.kids)?' · '+plural(r.kids.length,'sub-node'):''} · ${sealWindow(r)}`,restore:()=>this.restoreSealed(r.id)})),

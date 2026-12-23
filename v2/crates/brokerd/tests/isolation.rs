@@ -335,6 +335,85 @@ fn i3_search_only_matches_in_out_of_scope_node_returns_zero_results_same_as_no_m
     assert_eq!(in_scope_results[0]["name"], "a_SECRET");
 }
 
+/// ADR-193: `search` also matches descriptions and web addresses, so a project that is not readable must not answer
+/// through them either. Every project has the same description; each caller finds it exactly where it holds `read`.
+#[test]
+fn i3_a_description_is_found_only_where_the_caller_may_read() {
+    let f = build_fixture();
+    f.state.unlock(0).expect("unlock");
+    for id in ["a", "b", "x", "y"] {
+        let entry = format!("e_{id}1");
+        let memory = serde_json::json!({ "v": 2, "memory": { "dismissed": [], "about": {
+            entry: { "description": "LIGHTHOUSE", "url": "https://harbour.test/", "note": "DOORMAT" } } } });
+        let key = x25519_dalek::StaticSecret::from(f.state.hot_key_bytes_for_test(id).unwrap());
+        let sealed = credmgr_core::envelope::seal(
+            memory.to_string().as_bytes(),
+            &x25519_dalek::PublicKey::from(&key),
+            id,
+            "merge-memory",
+        )
+        .unwrap();
+        credmgr_store::atomic::write(&f.state.paths.merge_env(id), &sealed).unwrap();
+        use sha2::Digest;
+        let digest: String = sha2::Sha256::digest(&sealed)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        f.state
+            .manifests
+            .write()
+            .unwrap()
+            .get_mut(id)
+            .unwrap()
+            .merge_sha256 = Some(digest);
+    }
+    let search = |scope: &BrokerScope, term: &str| {
+        ops::dispatch(
+            &f.state,
+            scope,
+            NOW,
+            "search",
+            &serde_json::json!({ "term": term }),
+        )
+        .unwrap()
+    };
+    let nodes = |scope: &BrokerScope, term: &str| -> Vec<String> {
+        let mut found: Vec<String> = search(scope, term)["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["node"].as_str().unwrap().to_string())
+            .collect();
+        found.sort();
+        found
+    };
+    for term in ["lighthouse", "harbour"] {
+        assert_eq!(nodes(&scope_for("a", FULL), term), ["a"], "{term}");
+        assert_eq!(nodes(&scope_for("b", FULL), term), ["b"], "{term}");
+        // `x` reads its parent, its sibling, and `b` through the grant.
+        assert_eq!(
+            nodes(&scope_for("x", FULL), term),
+            ["a", "b", "x", "y"],
+            "{term}"
+        );
+    }
+    // `list` without `read` finds none, though the names are listed; the answer is the one a true miss gets.
+    let lister = scope_for("x", &[Capability::List]);
+    assert_eq!(search(&lister, "lighthouse"), search(&lister, "zzz"));
+    assert_eq!(nodes(&lister, "SECRET").len(), 4);
+    // A grant of `list` alone shows b's name and not its description.
+    f.state.registry.write().unwrap().grants[0].scope = vec![Capability::List];
+    assert_eq!(nodes(&scope_for("x", FULL), "lighthouse"), ["a", "x", "y"]);
+    assert_eq!(nodes(&scope_for("x", FULL), "b_SECRET"), ["b"]);
+    // The note answers nobody here: none of these is the owner's login.
+    for id in ["a", "b", "x"] {
+        assert_eq!(
+            search(&scope_for(id, FULL), "doormat")["results"],
+            serde_json::json!([])
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // I-4
 

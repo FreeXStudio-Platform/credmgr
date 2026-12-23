@@ -83,7 +83,7 @@ last_reviewed: 2026-08-19
 Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
 
 <!-- counts:begin -->
-broker ops: 113 · MCP tools: 22 · error codes: 28 · highest ADR: 192
+broker ops: 115 · MCP tools: 22 · error codes: 28 · highest ADR: 196
 <!-- counts:end -->
 
 ---
@@ -336,7 +336,22 @@ credmgr field set <name> (--field <l> | --field-id <id>) [--label <new>] [--type
                   [--mask on|off|auto]  # metadata only: the value goes through `set --field`
 credmgr field rm <name> (--field <l> | --field-id <id>)   # undoable: prints the audit id
 credmgr field mv <name> (--field <l> | --field-id <id>) --to <n>
-credmgr search <term> [--json]
+credmgr search [<term>] [--node <id>] [--tag <t>] [--type <t>] [--favourites] [--unused] [--json]
+                                        # a term, a filter or both (ADR-193)
+credmgr about <name> [--node <id>] [--description <text>] [--url <address>] [--note-stdin]
+        [--favourite|--no-favourite] [--clear <field>]... [--json]
+credmgr about <name> [--node <id>] --stdin-json [--json]
+                                        # {"description","url","note","favourite"} on stdin: no text in argv
+                                        # shows or sets what you wrote about an entry; the note is stdin only
+credmgr move <name>... [--node <id>] --to <id> [--reason <text>] [--json]   # several = one plan
+credmgr doctor --check [--json]         # read-only; exit 0 nothing to act on, 1 something, 2 a part did not run
+credmgr doctor --scan [--apply [--yes] [--save-undo <file>]]
+credmgr doctor --undo <file> [--yes]    # puts an applied plan back
+credmgr doctor --set-aside-memory <project> [--apply]
+                                        # dry run without --apply; renames unreadable texts, deletes nothing
+credmgr backup --check [<file name>]    # backup passphrase from the terminal or stdin
+credmgr audit usage [--days N] [--json]
+credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip|update] [--yes]
 credmgr search <term> --deep [--node <id>] [--json]     # ADR-132: inside field VALUES; node and name only
 credmgr node rekey <id>                 # ADR-130: new node key, every file re-sealed; fresh code + Touch ID
 credmgr orphan ls [--json]              # sealed entries: names only
@@ -469,7 +484,7 @@ missing surface and the broker's missing surface (§4.3) stay one list rather th
 | `credmgr export --node <n> --out <file>` | `node.export` | Will require 2FA, presence and an explicit `--out`. Will never write to stdout. |
 | `credmgr env --node <n>` | `node.export` | Will emit `KEY=value` lines to a file, never to a terminal. |
 | `credmgr batch --node <n>` | `entry.create_batch` | Will open `$EDITOR` and create several entries from one paste, one per `///` block. The op takes multi-field items since `ADR-078`; `credmgr import` is the only command that calls it today. |
-| `credmgr generate [--length N] [--no-symbols] [--pronounceable \| --hex] [--copy \| --json]` | `util.generate` | **Built** (ADR-087): the password alone on stdout, its strength on stderr. `--hex` (rc.2) makes lower-case hex. `--copy` (rc.2, macOS) puts it on the clipboard instead of stdout via `pbcopy` and clears it after 30 s only if the clipboard still holds it; off macOS it is refused with `platform_unsupported` and nothing is copied (X14: no concealed clipboard there yet); `credmgr get --copy` and `credmgr totp --copy` do the same. |
+| `credmgr generate [--length N] [--no-symbols] [--pronounceable \| --hex] [--copy \| --json]` | `util.generate` | **Built** (ADR-087): the password alone on stdout, its strength on stderr. `--hex` (rc.2) makes lower-case hex; `--base64url` (2.12.0) `A-Za-z0-9-_`; `--length` is 8–1,024. `--copy` (rc.2, macOS) puts it on the clipboard instead of stdout via `pbcopy` and clears it after the `app.clipboardClearSecs` setting (10–90 s, 30 by default; ADR-195) only if the clipboard still holds it; off macOS it is refused with `platform_unsupported` and nothing is copied (X14: no concealed clipboard there yet); `credmgr get --copy` and `credmgr totp --copy` do the same. |
 | `credmgr totp <name> [--node <id>] [--field <label> \| --field-id <id>] [--copy \| --json]` | `totp.code` | **Built** (rc.2): the current code alone on stdout, never the seed; the seconds it stays valid (`validForSeconds`, 1–30) on stderr, or in `--json`. |
 | `credmgr node rm` / `reparent` | `node.seal`/`node.reparent` | `seal` and `restore` exist as `credmgr node seal` / `credmgr node restore`, `policy` and a rename as `credmgr node policy` / `credmgr node rename` (§2.1); `credmgr node reparent` exists since ADR-098 and asks for Touch ID itself (§4.2). |
 | `credmgr pending ls` / `accept` / `discard` | `vault.pending_*` | **Built since 2026-09-24** (`ADR-069`) as `credmgr pending` — §2.1. Kept in this table only because it predates the command; it said no command reached the three ops. |
@@ -759,7 +774,7 @@ level, and no guidance field.
 `18_ENDPOINT_INDEX.md` maps V1's surface onto V2's and is the index. This section is the
 inventory: what the broker dispatches, what it refuses, and what the finished surface will be.
 
-### 4.1 Built and reachable — 113 operations
+### 4.1 Built and reachable — 115 operations
 
 | Namespace | Operations |
 |---|---|
@@ -816,7 +831,7 @@ Additive on every existing op; the one new op is `util.generate`. Examples are t
 
 | Op | Request | Answer |
 |---|---|---|
-| `util.generate` | `length?` (8–128, default 20), `symbols?` (default true), `pronounceable?` (default false), `hex?` (default false: lower-case `0-9a-f` only, same length bounds, 4 bits of entropy a character; refused with `pronounceable` or `symbols: true`, and `symbols` is reported false); another key is `malformed_request`. Needs `create` or `update`. **Not an MCP tool.** | `{"value":"q7Vn-2xLw9RtZk4PdE8m","length":20,"symbols":true,"pronounceable":false,"hex":false,"entropyBits":124}` — `entropyBits` is `⌊length × log₂ pool⌋` (pronounceable: the exact figure, 64 at 20). The value is in this answer only: not audited, not stored. |
+| `util.generate` | `length?` (8–1,024 since 2.12.0, 8–128 before; default 20), `base64url?` (2.12.0, exclusive with `symbols`, `pronounceable`, `hex`), `symbols?` (default true), `pronounceable?` (default false), `hex?` (default false: lower-case `0-9a-f` only, same length bounds, 4 bits of entropy a character; refused with `pronounceable` or `symbols: true`, and `symbols` is reported false); another key is `malformed_request`. Needs `create` or `update`. **Not an MCP tool.** | `{"value":"q7Vn-2xLw9RtZk4PdE8m","length":20,"symbols":true,"pronounceable":false,"hex":false,"entropyBits":124}` — `entropyBits` is `⌊length × log₂ pool⌋` (pronounceable: the exact figure, 64 at 20). The value is in this answer only: not audited, not stored. |
 | `entry.create`, `entry.create_batch`, `node.create`, `node.update` | as before | gain `"warnings": ["mixed_script_name"]` when a name mixes Latin with Greek or Cyrillic letters (accepted, never refused). A look-alike of an existing name (`payroll` with a Cyrillic `а`) is the existing `entry_exists` refusal; names are compared by `credmgr_core::names::canonical_name` (ADR-084) and stored as typed. |
 | `entry.create`, `entry.create_batch` | on a `privateNames` node | **ADR-110 (issue #35):** to a caller that may not see names (an agent, MCP, a grantee), a name that is already taken is NOT refused with `entry_exists` - that answer would tell a guesser the name exists. The entry is created under a free name made from the typed one (`name (2)`, `name (3)`, …) and the reply is the same shape as for a free name, without the stored or the assigned name. The owner's login, and every node without `privateNames`, keep the plain `entry_exists` refusal. |
 | `entry.create`, `entry.create_batch`, `entry.update`, `entry.rotate`, `field.add`, `field.update`, `field.remove`, `field.reorder`; `entry.get` | as before | **ADR-111 (issue #40):** a field that could be a TOTP seed but is not typed as one (a plain lower-case or padded base32 run of 16-128 characters mixing letters with the digits 2-7; or any such run under a 2FA-like label) is named: the reply gains `"possibleSeedFields": ["f_…"]` (field ids) and `"possible_totp_seed"` in `warnings` (a batch item carries its own `possibleSeedFields`; the batch also warns). `entry.get` marks the field row `"possibleSeed": true`. Absent when there is none, so older replies keep their shape. A field its owner typed - to anything - is never flagged; the owner's answer is `field.update` with `patch: {"type": "totp-seed"}` (CLI: `credmgr field set <name> --field-id <id> --type totp-seed`). It is a hint, not a block: an untyped run stays readable to anything that may reveal the entry until it is typed. |
@@ -890,6 +905,22 @@ tag, a key or a name.
 Every `merge.*` op: the owner's login with `admin` on the node (else `capability_not_held`), not the orphan node
 (`malformed_request`), the node unlocked (`node_locked`). The decision memory is sealed to the node's key in
 `nodes/<id>/merge.env` and bound by `mergeSha256` in the signed manifest; a mismatching file is `internal`.
+
+### 4.1g Descriptions, check-up and backup check — wire shapes (ADR-193, ADR-194, 2.12.0)
+
+Two new ops, **neither an MCP tool** (§3.2); no MCP parameter was added.
+
+| Op | Request | Answer |
+|---|---|---|
+| `entry.about_set` | `{node, entry, generation, description?, url?, note?, favourite?}` — owner, `admin` on the unlocked project. Absent = unchanged; `null` or `""` = cleared | `{node, entry, about: {description, url, note, favourite}, generation}` |
+| `maintenance.backup_check` | `{passphrase, file?}` — owner, `admin` on `global` | `{file, createdAt, restorable, problems, warnings, complete, projects, entries, needsVaultPassphrase: true}`. `warnings`: damaged descriptions, which do not stop a restore. `restorable` = the archive opens with that passphrase and its own checks pass; signatures, decryption of entries and the vault passphrase are not tested |
+
+Added to existing ops: `entry.list` rows carry `description`, `favourite`, `hasNote` for the owner (`aboutUnreadable: true` instead when the
+project's texts cannot be read); `entry.get` carries `about`; `search` and `entry.search` take `tag`, `type`, `favourite`, `unused` (the last
+three owner only; `usageUnknown: true` when the log cannot show what is unused); `merge.*` answers `aboutNotMerged: true` when the texts were not
+carried; `entry.import_env` takes `onConflict: "update"`; `audit.report` takes `usage: true`; `vault.doctor_apply` answers `undo: {moves}`;
+`maintenance.doctor` answers `backup: {newestAt, count}`, names `about_unreadable` rows in `unfixable`, and takes `setAsideMemory: "<project>"`
+with an explicit `apply`.
 
 ### 4.1b The multi-field operations — wire shapes (ADR-078) and the staged approval (ADR-079)
 

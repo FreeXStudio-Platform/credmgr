@@ -23,7 +23,7 @@ const SESSION_GONE = ['vault_locked', 'session_expired'];
 const LABELS = {
   theme:'theme', colour:'colour', hue:'hue', intensity:'tint intensity', greyscale:'greyscale', contrastMode:'contrast', motion:'motion',
   hwAccel:'hardware acceleration', captureProtection:'screen-capture protection', mode:'mode', autoLockMins:'auto-lock',
-  revealWindowSecs:'reveal window', backupRetain:'backup retention', entriesMode:'entries shown', view:'view',
+  revealWindowSecs:'reveal window', clipboardClearSecs:'clipboard timer', backupRetain:'backup retention', entriesMode:'entries shown', view:'view',
 };
 const media = (q) => { try{ return !!(window.matchMedia&&window.matchMedia(q).matches); }catch(e){ return false; } };
 
@@ -134,11 +134,51 @@ export const switchboardMethods = {
     await this.syncSwitchboard(false);
   },
 
+  // ───────────── the last changes (ADR-155): what was set, by whom, and the way back ─────────────
+  async loadSettingHistory(){
+    if(!this.sbLive()){ this.notify('info','The history of settings needs the CredMgr app.'); return; }
+    const seq=(this._sbHistSeq=(this._sbHistSeq||0)+1);
+    this.setState((st)=>({sbHist:{rows:(st.sbHist&&st.sbHist.rows)||null,failed:false,busy:null}}));
+    let rows=null;
+    try{ rows=await sb.recentSettingChanges(); }
+    catch(e){ this.routeError(e,{op:'settings.get',inlineRendered:true}); }
+    if(seq===this._sbHistSeq&&this.sbLive())this.setState((st)=>st.sbHist?{sbHist:{rows,failed:!rows,busy:null}}:null);
+  },
+  /** Undo one change.  One that would make a setting less strict asks "Confirm it is you" first: the bridge does that. */
+  async putSettingBack(change){
+    const h=this.state.sbHist;
+    if(!h||h.busy||!this.sbLive())return;
+    this.setState({sbHist:{...h,busy:change}});
+    try{
+      await sb.revertSetting(change);
+      this.notify('success','Put back.');
+    }catch(e){
+      this.setState((st)=>st.sbHist?{sbHist:{...st.sbHist,busy:null}}:null);
+      this.routeError(e,{op:'settings.revert'});
+      return;
+    }
+    await this.syncSwitchboard(false);
+    await this.loadSettingHistory();
+  },
+
   rvSwitchboard(c){
     const {s, now} = c;
+    const h=s.sbHist;
     const busy=s.sbBusy||null;
     const rows=(s.sbRequests||[]).filter((r)=>r.deadline>now);
     return {
+      sbHistLabel:h?'Hide':'Show',
+      sbHistExpanded:h?'true':'false',
+      sbHistToggle:()=>{ if(h)this.setState({sbHist:null}); else this.loadSettingHistory(); },
+      sbHistOpen:!!h,
+      sbHistNoteShow:!!h&&!(h.rows&&h.rows.length),
+      sbHistNote:!h?'':h.failed?'The changes could not be read.':h.rows?'No setting has been changed yet.':'Reading…',
+      sbHistRows:((h&&h.rows)||[]).map((r)=>({
+        change:r.change, title:r.title||r.id, what:'from '+r.from+' to '+r.to,
+        when:(r.by?r.by+' · ':'')+new Date(r.at*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}),
+        can:r.current, disabled:!!h.busy, label:h.busy===r.change?'Working…':'Put back',
+        aria:'put back '+(r.title||r.id)+' to '+r.from, go:()=>this.putSettingBack(r.change),
+      })),
       sbReqShow:rows.length>0&&this.model.status==='unlocked',
       sbReqRows:rows.map((r)=>({
         request:r.request, id:r.id, change:'from '+r.from+' to '+r.to,

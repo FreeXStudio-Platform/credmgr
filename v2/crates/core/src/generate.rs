@@ -26,7 +26,7 @@ use zeroize::Zeroizing;
 
 /// Shortest and longest value the generator will make.
 pub const MIN_LENGTH: usize = 8;
-pub const MAX_LENGTH: usize = 128;
+pub const MAX_LENGTH: usize = 1024;
 /// Length when the caller does not say.
 pub const DEFAULT_LENGTH: usize = 20;
 
@@ -47,6 +47,9 @@ pub struct Params {
     /// Lower-case hexadecimal only (`0-9a-f`), for keys, tokens and webhook secrets. The caller (the broker)
     /// refuses it together with `pronounceable` or `symbols`; here it simply takes precedence.
     pub hex: bool,
+    /// The 64 characters of base64url (`A-Za-z0-9-_`), drawn one by one: six bits each, no padding. Refused by the
+    /// caller together with any other choice; `hex` takes precedence here.
+    pub base64url: bool,
 }
 
 impl Default for Params {
@@ -56,6 +59,7 @@ impl Default for Params {
             symbols: true,
             pronounceable: false,
             hex: false,
+            base64url: false,
         }
     }
 }
@@ -112,6 +116,15 @@ pub fn generate<R: RngCore + ?Sized>(
         return Ok(Generated {
             value: Zeroizing::new(String::from_utf8(bytes).expect("the hex digits are ASCII")),
             entropy_bits: (params.length * 4) as u32,
+        });
+    }
+    if params.base64url {
+        const URL_SAFE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        let bytes: Vec<u8> = (0..params.length).map(|_| pick(rng, URL_SAFE)).collect();
+        return Ok(Generated {
+            value: Zeroizing::new(String::from_utf8(bytes).expect("the set is ASCII")),
+            entropy_bits: (params.length * 6) as u32,
         });
     }
     if params.pronounceable {
@@ -198,7 +211,7 @@ mod tests {
                 length,
                 symbols,
                 pronounceable,
-                hex: false,
+                ..Params::default()
             },
             &mut OsRng,
         )
@@ -233,6 +246,30 @@ mod tests {
             &mut OsRng,
         );
         assert!(r.is_err());
+    }
+
+    #[test]
+    fn base64url_uses_exactly_its_64_characters_with_six_bits_each() {
+        let mut seen = std::collections::BTreeSet::new();
+        for length in [MIN_LENGTH, 43, MAX_LENGTH, MAX_LENGTH] {
+            let g = generate(
+                Params {
+                    length,
+                    base64url: true,
+                    ..Params::default()
+                },
+                &mut OsRng,
+            )
+            .unwrap();
+            assert_eq!(g.value.len(), length);
+            assert!(g
+                .value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+            assert_eq!(g.entropy_bits as usize, length * 6);
+            seen.extend(g.value.bytes());
+        }
+        assert_eq!(seen.len(), 64, "every character of the set turns up");
     }
 
     #[test]

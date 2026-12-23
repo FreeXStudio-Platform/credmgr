@@ -17,6 +17,7 @@ use crate::atomic;
 use crate::error::{Result, StoreError};
 use crate::hexutil;
 use crate::paths::VaultPaths;
+use crate::write_intent::RegistryId;
 
 pub const REGISTRY_HMAC_LABEL: &str = "registry-hmac";
 
@@ -254,6 +255,29 @@ pub fn save(paths: &VaultPaths, root_key: &[u8; 32], doc: &RegistryDocument) -> 
 /// returns registry contents that failed verification.
 pub fn load(paths: &VaultPaths, root_key: &[u8; 32]) -> Result<RegistryDocument> {
     read_verified(&paths.registry(), &paths.registry_sig(), root_key).map(|(doc, _, _)| doc)
+}
+
+/// [`load`], and which registry it is: the generation and digest an intent names it by (ADR-196).
+pub fn load_identified(
+    paths: &VaultPaths,
+    root_key: &[u8; 32],
+) -> Result<(RegistryDocument, RegistryId)> {
+    read_verified(&paths.registry(), &paths.registry_sig(), root_key).map(identified)
+}
+
+/// [`load_previous`], identified the same way.
+pub fn load_previous_identified(
+    paths: &VaultPaths,
+    root_key: &[u8; 32],
+) -> Result<(RegistryDocument, RegistryId)> {
+    read_verified(&paths.registry_prev(), &paths.registry_sig_prev(), root_key).map(identified)
+}
+
+fn identified(
+    (doc, bytes, _): (RegistryDocument, Vec<u8>, Vec<u8>),
+) -> (RegistryDocument, RegistryId) {
+    let id = RegistryId::of(doc.vault_generation, &bytes);
+    (doc, id)
 }
 
 /// The previous complete pair `save` kept (ADR-063). Whether it may be used

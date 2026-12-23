@@ -555,7 +555,7 @@ impl BrokerState {
 
         // One writer at a time, for the whole rotation: nothing may persist
         // an old-key file between the plan below and the switch of memory.
-        let _one_writer = self.persist_lock.lock().expect("persist lock poisoned");
+        let one_writer = self.persist_lock.lock().expect("persist lock poisoned");
 
         // The vault-wide exclusion, held to the end of this function: from here
         // no other process (a second `credmgrd` starting up, a second broker
@@ -634,6 +634,11 @@ impl BrokerState {
                 )));
             }
         }
+
+        // 0d. ADR-193: each project's memory back to one file, the committed one. The re-key below re-seals
+        // `merge.env` only; a kept earlier file would stay readable with the retired node key.
+        self.settle_memories_locked(&one_writer, old_root.expose_secret(), None)
+            .map_err(RotateRootError::Store)?;
 
         // 1. The new root key (drawn by the bind's prepare, for a bind).
         let new_root: SecretBox<[u8; 32]> = match &intent {

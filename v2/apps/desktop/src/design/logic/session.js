@@ -64,6 +64,9 @@ export const freshEphemeral = () => ({
   sbRequests: [], sbBusy: null, // agents' waiting setting requests (ADR-155): read again after the next unlock
   ...freshForgot(), // ADR-163: the recovery-code unlock's typed secrets and the new code it showed
   atForm: null, atIssued: null, atList: null, atError: null, atRevoking: null, // agent tokens (ADR-164): the dialog and the list die with the session
+  detailsForm: null, noteOpen: null, usageView: null, addGen: null, addAbout: null, // the details dialog's note, the usage line, Add entry's generator and details
+  searchChip: null, picking: null, noMore: null, sbHist: null, // a search list, the entries ticked for a move, a project's rare options, the settings' history
+  checkup: null, tidy: null, tidyUndo: null, checkMore: false, // the check-up's answers and its undo plan (docs/25 §7): in memory until the lock
   projDlg: null, // a project connected with its own token (30 A-8): the dialog dies with the session
 });
 

@@ -41,6 +41,11 @@ fn generation_of(node: &str) -> Result<u64, String> {
 
 fn print_merged(value: &Value) {
     let keep = value["keep"].as_str().unwrap_or("?");
+    if value["aboutNotMerged"] == true {
+        eprintln!(
+            "note: the descriptions, addresses and notes of the merged entries were NOT carried over to {keep}"
+        );
+    }
     for m in value["merged"].as_array().into_iter().flatten() {
         println!(
             "merged {} into {keep} (undo with `credmgr undo {}`)",

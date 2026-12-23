@@ -50,6 +50,8 @@ export interface BrokerOptions {
   /** ADR-155: `app.*` values the registry already holds, e.g. `{ "app.autoLockMins": 60 }` (each with a history record). */
   settings?: Record<string, unknown>;
   /** ADR-155: agents' requests waiting for the owner when the vault starts. `from` defaults to `null`, `expiresIn` to 600 s. */
+  /** ADR-194: what the shell's `install_check` finds (default nothing). */
+  install?: { findings: unknown[]; skipped: unknown[] };
   settingRequests?: Array<{ id: string; to: unknown; from?: unknown; reason?: string; node?: string; cwd?: string; request?: string; expiresIn?: number }>;
 }
 

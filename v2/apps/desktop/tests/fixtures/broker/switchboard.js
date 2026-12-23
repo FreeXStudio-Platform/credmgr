@@ -2,7 +2,7 @@
  * FIXTURE BROKER - the switchboard (ADR-155, crates/brokerd/src/ops/switchboard.rs).  See core.js.
  *
  *   The registry    S.settings: the `app.*` values ever set (anything else reads as its default), S.settingsHistory: every applied
- *                   change, newest last.  Only the fifteen `app.*` settings are modelled (vault scope; the window's preferences).
+ *                   change, newest last.  Only the `app.*` settings are modelled (vault scope; the window's preferences).
  *   The caller      always the owner's login (the window): every change is direct.  An agent's weakening change is what fills
  *                   S.settingRequests; a spec seeds those with app.open({ broker: { settingRequests: [...] } }) (seed.js).
  *   Approving       a request (always a loosening) needs a confirmation made in the last 60 s and spends it (confirm.js keeps
@@ -20,6 +20,7 @@
     { k: "autoLockMins", kind: "int", choices: [5, 15, 60, 0], def: 15, risk: "higher", group: "Locking and revealing", title: "Idle auto-lock (minutes)", ui: "Settings › Security › Auto-lock" },
     { k: "revealWindowSecs", kind: "int", choices: [10, 20, 60], def: 20, risk: "higher", group: "Locking and revealing", title: "Reveal window (seconds)", ui: "Settings › Security › Reveal window" },
     { k: "captureProtection", kind: "bool", def: true, risk: "safeTrue", group: "Locking and revealing", title: "Hide the window from screen capture", ui: "Settings › Security › Screen capture" },
+    { k: "clipboardClearSecs", kind: "int", choices: [10, 20, 30, 60, 90], def: 30, risk: "higher", group: "Locking and revealing", title: "Clear the clipboard after (seconds)", ui: "Settings › Security › More options › Clear the clipboard after" },
     { k: "theme", kind: "nullable", choices: ["dark", "light"], def: null, risk: "cosmetic", title: "Theme" },
     { k: "colour", kind: "choice", choices: ["off", "on", "auto"], def: "off", risk: "cosmetic", title: "Accent colour" },
     { k: "hue", kind: "range", range: [0, 360], def: 198, risk: "cosmetic", title: "Accent hue" },

@@ -1,0 +1,24 @@
+<sc-if value="{{dlgDetails}}" hint-placeholder-val="{{false}}">
+<div style="position:fixed;inset:0;z-index:80;background:var(--scrim);display:flex;align-items:center;justify-content:center" onClick="{{scrimClose}}">
+  <div class="cm-modal-panel" data-screen-label="S5i Details" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-details-title" style="width:520px;max-width:calc(100vw - 32px);max-height:86vh;overflow-y:auto;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:16px">
+    <div style="display:flex;flex-direction:column;gap:4px">
+      <div id="dlg-details-title" class="t-h3" style="font-family:var(--f-mono)">Details</div>
+      <div class="t-caption" style="overflow-wrap:anywhere">of the entry “{{deEntry}}”</div>
+    </div>
+    <div style="display:grid;grid-template-columns:90px 1fr;gap:12px;align-items:start">
+      <span class="t-mono-label" style="padding-top:8px">description</span>
+      <input aria-label="description" value="{{deDesc}}" onChange="{{onDeDesc}}" autocomplete="off" placeholder="what it is for">
+      <span class="t-mono-label" style="padding-top:8px">address</span>
+      <input aria-label="address" value="{{deUrl}}" onChange="{{onDeUrl}}" autocomplete="off" spellcheck="false" placeholder="https://" style="font-family:var(--f-mono)">
+      <span class="t-mono-label" style="padding-top:8px">private note</span>
+      <textarea aria-label="private note" value="{{deNote}}" onChange="{{onDeNote}}" rows="4" style="resize:vertical"></textarea>
+    </div>
+    <div class="t-caption">Agents that can read this project can read the description and the address. Only you can read the note.</div>
+    <sc-if value="{{deErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{deErr}}</div></sc-if>
+    <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap">
+      <button class="k-btn" onClick="{{cancelDetailsDlg}}">Cancel</button>
+      <button class="k-btn" data-variant="primary" onClick="{{saveDetailsForm}}" disabled="{{deSaveDisabled}}">{{deSaveLabel}}</button>
+    </div>
+  </div>
+</div>
+</sc-if>

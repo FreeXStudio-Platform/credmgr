@@ -4,7 +4,7 @@
  *   - a lost Touch ID key is removed with the passphrase and the recovery code, and a Mac without the key says so instead of "off";
  *   - a project's options can be changed after it was made, with the cost of the way back said first;
  *   - a project with a second factor of its own is asked for its own code;
- *   - a dismissed Tidy up group stays out, can be shown and put back;
+ *   - a dismissed Check-up group stays out, can be shown and put back;
  *   - the doctor never says "nothing needs fixing" over a missing secret;
  *   - two-factor login turns off with a backup code; the switches show what is true; an old broker is restarted after an update.
  */
@@ -70,20 +70,20 @@ test("a project's options: read from the broker, the way back is said before Sav
   app.assertClean();
 });
 
-test("Tidy up: a dismissed group stays out after a scan, can be shown, and put back", async ({ app }) => {
+test("Check-up: a dismissed group stays out after a scan, can be shown, and put back", async ({ app }) => {
   const entry = (id: string, name: string) => ({ id, name, type: "api", sensitivity: "low", value: "fixture-value-twice-in-atlas", modified: 1760000000, rotatedAt: null, expiresAt: null });
   const broker = await openWithExtra(app, "atlas", [entry("e-d1", "twice-one"), entry("e-d2", "twice-two")]);
   await openSettings(app, "Maintenance");
-  await app.page.getByRole("button", { name: "Tidy up…" }).click();
-  const tidy = app.screen("S22 Tidy up");
+  await app.page.getByRole("button", { name: "Check now" }).click();
+  const tidy = app.screen("S22 Check-up");
   const group = tidy.locator('[data-tidy-kind="duplicate_value"]').getByText("atlas · twice-one");
   await expect(group).toBeVisible();
-  await tidy.getByRole("button", { name: "dismiss this merge suggestion" }).first().click();
+  await tidy.getByRole("button", { name: "dismiss this suggestion" }).first().click();
   await expect(group).toHaveCount(0);
-  await tidy.getByRole("button", { name: "Show dismissed (1)" }).click();
-  await expect(group).toBeVisible();
+  await tidy.getByRole("button", { name: "Dismissed (1)" }).click();
+  await expect(tidy.locator("[data-tidy-dismissed-list]")).toContainText("atlas · twice-one");
   await tidy.getByRole("button", { name: "put back this suggestion" }).click();
-  await expect(tidy.getByRole("button", { name: "dismiss this merge suggestion" }).first()).toBeVisible();
+  await expect(tidy.getByRole("button", { name: "dismiss this suggestion" }).first()).toBeVisible();
   expect(await broker.calls("merge_undismiss")).toHaveLength(1);
   app.assertClean();
 });

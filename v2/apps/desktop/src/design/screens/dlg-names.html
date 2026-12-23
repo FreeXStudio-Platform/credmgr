@@ -25,7 +25,7 @@
       <div class="t-caption" style="overflow-wrap:anywhere">into {{imNode}}</div>
     </div>
     <sc-if value="{{imIsInput}}" hint-placeholder-val="{{true}}">
-      <div class="t-body-sm">Each NAME=value line becomes its own entry named NAME. You see every name, and which are already taken, before anything is written. Values are never shown here.</div>
+      <div class="t-body-sm">Each NAME=value line becomes its own entry named NAME. You see every name, and which are already taken, before anything is written. Values are never shown here. You can also drop a file on the window.</div>
       <textarea aria-label=".env text" value="{{imText}}" onChange="{{onImText}}" rows="9" style="font-family:var(--f-mono);font-size:var(--fs-sm);resize:vertical" placeholder="# paste the text of a .env file&#10;NAME=value"></textarea>
       <div style="display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center">
         <input type="file" aria-label="choose a .env file" onChange="{{onImFile}}" style="font-family:var(--f-mono);font-size:var(--fs-sm);max-width:100%">
@@ -48,6 +48,7 @@
         <div role="radiogroup" aria-label="when a name is already there" style="display:flex;flex-direction:column;gap:6px">
           <label style="display:flex;gap:6px;align-items:center;font-family:var(--f-mono);font-size:var(--fs-sm);cursor:pointer"><input type="radio" checked="{{imStopOn}}" onChange="{{onImStop}}" style="width:auto">stop: import nothing</label>
           <label style="display:flex;gap:6px;align-items:center;font-family:var(--f-mono);font-size:var(--fs-sm);cursor:pointer"><input type="radio" checked="{{imSkipOn}}" onChange="{{onImSkip}}" style="width:auto">skip them: import the rest</label>
+          <label style="display:flex;gap:6px;align-items:center;font-family:var(--f-mono);font-size:var(--fs-sm);cursor:pointer"><input type="radio" checked="{{imUpdateOn}}" onChange="{{onImUpdate}}" style="width:auto">update existing: give them the new value</label>
         </div>
       </sc-if>
       <sc-if value="{{imBlocked}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{imBlockedText}}</div></sc-if>

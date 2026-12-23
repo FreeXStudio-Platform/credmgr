@@ -6728,3 +6728,128 @@ the finger that guards it. Leaving presence keys out of a backup: a restored vau
 Putting a version in the wire protocol: a field in the status is enough, and an older broker simply has none.
 
 **Consequence.** `2.11.0`. No format change: an empty presence-key list is what every 2.x build already reads as "none enrolled".
+
+## ADR-193 · A description, a note, a web address and a favourite mark live in the project's sealed memory (2026-12-23)
+
+**Status:** Accepted (2026-12-23, the owner's instruction for batch 2: what V1 had). Extends ADR-168 (`merge.env`). Vault format stays 2.
+
+**Context.** V1 kept a description, a note and a URL with each credential, in plain text. V2 has nowhere for them, and format 2 closes
+the obvious places: an older 2.x build re-serialises a manifest to check its HMAC, so any new manifest field reads as tampering; the
+entry document refuses unknown keys; an unknown registry field is dropped at an older build's next write. A new sealed file would be
+unknown to an older build's re-key and root rotation, which would leave it sealed to a retired key. One file is already sealed to the
+project's key, bound to the signed manifest (`mergeSha256`) and carried, without looking inside, by backup, seal, restore, re-key and
+root rotation in every build that knows it: the project memory of ADR-168.
+
+**Decision.**
+
+1. **The rows live in `nodes/<id>/merge.env`, shape 2:** `{"v":2,"memory":{"dismissed":[…],"about":{"<entry id>":{…}}}}`, each row with
+   any of `description` (200 characters), `url` (2 000), `note` (4 000), `favourite`. A project with no such row keeps shape 1, byte for byte.
+2. **Shape 2 has no top-level `dismissed`, on purpose.** An older build ignores unknown keys but requires that one. It therefore refuses
+   to read the memory instead of rewriting it without the descriptions.
+3. **What an older build (one that knows ADR-168) does with a shape-2 project:** the vault opens; every credential, backup, restore, seal, re-key and root
+   rotation works and carries the file intact; `vault.doctor_scan` works but shows dismissed groups again; `merge.apply` works. The
+   seven ops that read the memory (`merge.suggestions`, `auto`, `auto_all`, `dismiss`, `undismiss`, `dismissed_list`, `restore_all`)
+   answer `internal: the merge memory is not in the expected shape` for that project. Nothing is lost or overwritten; the newer build finds it as it was.
+   If the older build moves an entry, its row stays behind and the description is missing until typed again.
+4. **One new op, `entry.about_set`** (owner's login, `Admin` on the project, the generation check). Reading is additive in `entry.get`
+   and `entry.list`. It is on the MCP forbidden list.
+5. **Who sees what.** `description` and `url`: whoever may `read` the entry, agents included, because that is what a description is for.
+   `note` and `favourite`: the owner's login only; people write secrets in notes. A project with private names shows none of it to others.
+6. **A crash cannot lose the text.** The previous file is kept as `merge.env.prev` until the new digest is committed, and is accepted
+   only if its digest is the recorded one. The row travels inside `entry.move`'s own commit.
+
+**Rejected.** Raising the format: S01 needs that and is the next batch; one migration, not two. Hidden fields inside the entry: they
+would show up as credential fields in older builds and break "no predefined field names". An extra key in shape 1: an older build's next
+dismissal would erase it silently. Rows in `registry.json`: plain text on disk.
+
+**Consequence.** `2.12.0`. No format change. Two new optional files' worth of state: shape 2 of V15, and `merge.env.prev` (doc 31 §3.1).
+
+## ADR-194 · One check-up: installation, integrity and content (2026-12-23)
+
+**Status:** Accepted (2026-12-23, the owner's instruction for batch 2: "complete doctor"). Amends ADR-161 (scan order and limits), ADR-169 (the
+undo plan) and ADR-191 (the Backup section). Specification: doc 25.
+
+**Context.** Verify, Doctor and Tidy up are three buttons for one question. None looks at the installation, where most real trouble has
+been: two `credmgr` commands, an old broker after an update. In the scan, comparing names can use up the time meant for values. An applied
+plan has no way back.
+
+**Decision.**
+
+1. **One button, "Check now"**, runs the three parts in turn from the client. There is no new op that does everything: each part keeps its own authority.
+2. **Installation checks belong to the clients.** Rules and file reading are one std-only module, `credmgr-paths::install`, used by the
+   CLI and the desktop shell. The broker does not inspect `PATH` or launchd. No program found on `PATH` is executed.
+3. **Whether a backup can be restored is tested, not assumed:** `maintenance.backup_check` runs the restore's validation in memory. It takes a
+   file **name** in the broker's own backup folders, never a path.
+4. **Each scan phase has its own clock**, values before names, and unchanged projects come from a cache that exists only in the broker's memory.
+5. **An applied plan returns its inverse**, in the same format, applied through the same op with the same factors.
+6. **Usage comes from the local audit log only.** No counter is stored. When the log is too short or was cut, "never used" is not claimed.
+   Not cut means: every month from the start of the claim to now is there and verifies. The months are not chained to each other, so a month
+   in which nothing was recorded cannot be told from a deleted one, and it withholds the claim too.
+
+**Rejected.** Automatic repairs, and a nightly run: a check must not change or decrypt anything unasked. A health score: a number invites
+chasing it and hides the one finding that matters. Merging same-seed wallets into one entry: they are separate accounts; they get a shared tag.
+
+**Consequence.** `2.12.0`. 113 → 115 ops with ADR-193's; one new shell command, `install_check`. No format change.
+
+## ADR-195 · What returns from V1, what changes, and what waits for use-without-reveal (2026-12-23)
+
+**Status:** Accepted (2026-12-23, the owner's instruction for batch 2). Confirms ADR-174 item 3 (no plain-text export).
+
+**Context.** Register rows F48 to F50 list what V1 had and V2 lacks. Some of it was unsafe in V1.
+
+**Decision.**
+
+1. **Deploying a project's secrets to a server, and using a stored SSH key (F49), move to the next batch, with S01.** V1 wrote the whole
+   project as a plain `.env` file and copied it with `scp`; for a key it wrote the key to a temporary file and printed the path. A safe form
+   hands values to one process without a file and without showing them, which is `credmgr run` (doc 33); the key belongs in an SSH agent (F32).
+   No interim version ships.
+2. **V1's code library is not rebuilt.** `require('credmgr').get(name)` gave a value to any script. Scripts use the CLI with `--json` under
+   the caller's own rights now, and `credmgr run` with S01.
+3. **The clipboard timer is adjustable: 10, 20, 30, 60 or 90 seconds**, 30 by default. There is no "never". Both clients clamp to 90 in code,
+   whatever the setting says, and use 30 when it cannot be read. Clearing on lock and on quit stays.
+4. **Overwriting on import is an update with history**, for the owner's login only: the answer says which values are the same, and that must not
+   become a way to test guesses.
+5. **Favourites, smart views and the command palette live in the existing search box** (⌘K opens it). No new screen, no sidebar group.
+
+**Rejected.** An encrypted deploy bundle now: a second format to support, replaced one release later. V1's fuzzy search: exact text
+in names, descriptions and tags is predictable.
+
+**Consequence.** `2.12.0`. One new setting, `app.clipboardClearSecs`; an older build ignores it and clears after 30 seconds.
+
+## ADR-196 · A manifest may be more than one generation ahead only if the vault said so first (2026-12-23)
+
+**Status:** Accepted (2026-12-23, found while building batch 2). Amends ADR-063 (the "one generation ahead" rule).
+
+**Context.** A save writes the manifests first and the registry that binds them last. After a crash between the two, the loader accepts a
+manifest exactly one generation ahead of its binding. But every entry written raises the generation by one, and a request can write
+several (`entry.import_env`, `entry.create_batch`, `merge.*`); so does a second write after a save that failed. A crash there left a
+manifest two or more ahead, and the vault refused to unlock, although nothing in it was lost.
+
+**Decision.**
+
+1. **Before the first manifest is written, the save writes `registry.intent`** when any manifest will be more than one generation ahead of
+   the registry **on disk**. It names that registry (its `vaultGeneration` and the SHA-256 of its bytes) and, per project, the exact
+   generation and HMAC of each manifest that may be found. It is signed under the root key with its own label, `write-intent/v1`. If it
+   cannot be written, or the registry cannot be read, the save stops with nothing changed. An ordinary save needs no intent and writes none.
+2. **The loader accepts a manifest further than one ahead only if a valid intent names exactly this registry and exactly this manifest.**
+   One ahead stays as it was. Everything else, and anything behind, is refused as before.
+3. **A retry names both states.** Manifests of an earlier attempt can lie on disk, and each is what a crash leaves until it is replaced. If the
+   present intent names one, the new intent names it beside its successor. Only what is really on disk is carried over, and a manifest no
+   valid intent named is never added.
+4. **It ends with the save.** The file is removed after the registry and the counter are committed. A stale, foreign or damaged one says nothing,
+   is no error, and is removed at the next load or save. After a crash it stays until the next save.
+5. **All writers are covered by one place,** the write-through. Move, re-key, seal and restore level the disk through it first. A root rotation stages
+   every file itself: rolled back, the old intent still holds; committed, the registry is another one and the intent is void.
+6. **No backup carries it.** A backup first levels the disk with one save. If that fails, the backup is refused: its archive would not open.
+   A restore never reads an intent.
+
+**Rejected.** Accepting any manifest that is ahead: an authentic manifest of an abandoned timeline, or of an earlier project with the same
+id, could then be put over a registry it was never written for. Naming the registry by its generation alone: `maintenance.doctor` signs a
+registry again without a new generation, and after a failed counter write two registries can have the same number. One generation per
+request: clients, history and undo use the number per entry. A journal that rolls manifests back: the entry files are already replaced,
+and the owner's text would be lost.
+
+**Consequence.** `2.12.0`. No format change; one new transient file (doc 31 §3.1, V30). Builds up to 2.11.0 never open the file: they
+refuse a vault that needs it, as they always did, and 2.12.0 opens it. Once such a build has saved, the registry is another one and the
+intent is void. Bound: whoever can write the vault folder can put back an intent with its manifests over the very same registry bytes. That
+is the state the crash left, and the same exposure the one-ahead rule has.

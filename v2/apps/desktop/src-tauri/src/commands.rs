@@ -30,6 +30,7 @@
 //! the main thread would freeze the window.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -194,6 +195,7 @@ pub const AUDIT_PASSTHROUGH: &[&str] = &[
     "entry.undo",
     "entry.set_expiry",
     "entry.move",
+    "entry.about_set",
     "entry.tag_set",
     "merge.apply",
     "merge.auto",
@@ -465,11 +467,36 @@ async fn revoke_unheld_agent_tokens(session: &Session, socket: PathBuf) {
     }
 }
 
+/// How long the secret about to be copied may stay on the clipboard (`app.clipboardClearSecs`, ADR-195 item 3).
+/// Asked of the broker each time and before the secret is, so no secret waits for the answer; a broker that cannot
+/// say (an older one, a lock) means the default. The page cannot pass one.
+async fn clear_after(
+    session: &Session,
+    clipboard: &Clipboard,
+    socket: PathBuf,
+) -> Result<Duration, BridgeError> {
+    let logged_in = session.is_authenticated();
+    let answer = dispatch_at(
+        session,
+        socket,
+        "settings.get",
+        json!({ "id": "app.clipboardClearSecs" }),
+    )
+    .await;
+    match answer {
+        Ok(setting) => Ok(clipboard.clear_after(setting["value"].as_u64())),
+        // The login ended with this question. Going on would ask for the secret as nobody, and hide the reason.
+        Err(e) if logged_in && !session.is_authenticated() => Err(e),
+        Err(_) => Ok(clipboard.clear_after(None)),
+    }
+}
+
 /// Take the bearer out of an issue or rotate answer and hand it to the clipboard only.
 async fn hand_agent_token_to_clipboard(
     session: &Session,
     clipboard: &Clipboard,
     ticket: crate::clipboard::CopyTicket,
+    after: Duration,
     socket: PathBuf,
     mut value: Value,
 ) -> Result<Value, BridgeError> {
@@ -500,12 +527,12 @@ async fn hand_agent_token_to_clipboard(
         }
     };
     object.remove("shownOnce");
-    let copied = clipboard.copy_secret_for(ticket, &token);
+    let copied = clipboard.copy_secret_for(ticket, &token, after);
     drop(token);
     match copied {
         Ok(()) => {
             object.insert("copied".into(), Value::Bool(true));
-            object.insert("clearAfterSeconds".into(), json!(clipboard.ttl().as_secs()));
+            object.insert("clearAfterSeconds".into(), json!(after.as_secs()));
         }
         // A rotation already put the new secret in the token file its assistant reads: that assistant holds it, so
         // a copy that failed (or was cancelled by a lock) revokes nothing.
@@ -546,6 +573,7 @@ pub async fn agent_token_issue_at(
     put(&mut params, "capabilities", &capabilities)?;
     put(&mut params, "expiresIn", &expires_in)?;
     let ticket = clipboard.ticket();
+    let after = clear_after(session, clipboard, socket.clone()).await?;
     let value = dispatch_at(
         session,
         socket.clone(),
@@ -553,7 +581,7 @@ pub async fn agent_token_issue_at(
         Value::Object(params),
     )
     .await?;
-    hand_agent_token_to_clipboard(session, clipboard, ticket, socket, value).await
+    hand_agent_token_to_clipboard(session, clipboard, ticket, after, socket, value).await
 }
 
 /// Socket-injected core of [`agent_token_rotate`].
@@ -568,6 +596,7 @@ pub async fn agent_token_rotate_at(
     put(&mut params, "id", &id)?;
     put(&mut params, "expiresIn", &expires_in)?;
     let ticket = clipboard.ticket();
+    let after = clear_after(session, clipboard, socket.clone()).await?;
     let value = dispatch_at(
         session,
         socket.clone(),
@@ -586,7 +615,7 @@ pub async fn agent_token_rotate_at(
             object.insert("tokenFileError".into(), json!(why));
         }
     }
-    hand_agent_token_to_clipboard(session, clipboard, ticket, socket, value).await
+    hand_agent_token_to_clipboard(session, clipboard, ticket, after, socket, value).await
 }
 
 /// A token for exactly one node, a subset of what that node gives agents, with a mandatory expiry
@@ -915,7 +944,7 @@ pub async fn vault_recover(
 /// (ADR-056), so the local copy is dropped unconditionally.
 ///
 /// A secret this app copied is taken off the clipboard first (C2: "also clear on
-/// lock"), through the same ownership test as the 30 s clock: a later copy of the
+/// lock"), through the same ownership test as the clock: a later copy of the
 /// user's own is left alone. It runs before the broker call and does not depend
 /// on it, so a stopped `credmgrd` cannot leave a secret behind. The OS-triggered
 /// locks do the same in [`crate::autolock::lock_for`].
@@ -1118,6 +1147,7 @@ pub async fn entry_copy_at(
     field: Option<String>,
 ) -> Result<CopyReceipt, BridgeError> {
     let ticket = clipboard.ticket();
+    let after = clear_after(session, clipboard, socket.clone()).await?;
     // ADR-078: an entry with several fields has no one value to copy, so the
     // reveal is narrowed to the field the caller names (`fieldIds`); with none
     // named, a one-field entry still answers `value` and a several-field one is
@@ -1131,10 +1161,10 @@ pub async fn entry_copy_at(
     // `fields[0].value` is the same plaintext again: wipe it, not just drop it.
     scrub(&mut revealed);
     drop(revealed);
-    clipboard.copy_secret_for(ticket, &secret)?;
+    clipboard.copy_secret_for(ticket, &secret, after)?;
     Ok(CopyReceipt {
         copied: true,
-        clear_after_seconds: Some(clipboard.ttl().as_secs()),
+        clear_after_seconds: Some(after.as_secs()),
     })
 }
 
@@ -1155,7 +1185,7 @@ pub fn copy_text_at(clipboard: &Clipboard, text: &str) -> Result<CopyReceipt, Br
 
 /// Copies an entry's value to the clipboard without the value ever entering the
 /// webview: revealed Rust-side, written with the concealed and transient
-/// markers, cleared after 30 s **only if it is still ours**, and also cleared
+/// markers, cleared after the time the owner chose **only if it is still ours**, and also cleared
 /// when the vault locks (including on sleep and screen lock) and when the app
 /// quits. See [`crate::clipboard`].
 ///
@@ -1310,6 +1340,24 @@ pub async fn backup_restore(
             format!("the restore did not complete: {e}"),
         )
     })?
+}
+
+/// Part A of the check-up (doc 25 §2, ADR-194): what is wrong with this installation. Without `repair` it only
+/// looks. `repair` is one of the two repairs that belong to the shell, `permissions` or `leftovers`; the answer then
+/// carries what was done beside the new report. The page names no path: `leftovers` removes exactly what the last
+/// report listed. Not a broker op; `vault.status` is asked three times, without the login, to see how the service answers.
+#[tauri::command]
+pub async fn install_check(
+    listed: State<'_, crate::install_check::Listed>,
+    repair: Option<String>,
+) -> Result<Value, BridgeError> {
+    crate::install_check::install_check_at(
+        listed.inner().clone(),
+        socket()?,
+        credmgr_paths::install::Places::of_this_program(),
+        repair,
+    )
+    .await
 }
 
 /// A command the shell offers that is **not** one-to-one with a broker op, so
@@ -1476,6 +1524,13 @@ pub const SHELL_COMMANDS: &[ShellCommand] = &[
         wraps_op: None,
         op_params: &[],
     },
+    // ADR-194: part A of the check-up. It asks `vault.status` itself (no params), so it wraps no op.
+    ShellCommand {
+        command: "install_check",
+        args: &["repair"],
+        wraps_op: None,
+        op_params: &[],
+    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1617,6 +1672,16 @@ fn put<T: Serialize>(
     Ok(())
 }
 
+/// The name of an argument without the `r#` a Rust keyword needs (`r#type`): what Tauri makes of it too.
+const fn plain_name(name: &'static str) -> &'static str {
+    if let [b'r', b'#', rest @ ..] = name.as_bytes() {
+        if let Ok(plain) = std::str::from_utf8(rest) {
+            return plain;
+        }
+    }
+    name
+}
+
 macro_rules! wire_required {
     () => {
         true
@@ -1677,7 +1742,7 @@ macro_rules! bridge_ops {
                 command: stringify!($command),
                 op: $op,
                 params: &[ $( ($key, wire_required!($($opt)?)) ),* ],
-                args: &[ $( stringify!($arg) ),* ],
+                args: &[ $( plain_name(stringify!($arg)) ),* ],
             }, )*
         ];
     };
@@ -2121,7 +2186,12 @@ bridge_ops! {
     /// caller may not see are omitted broker-side, silently
     /// (`06_ACCESS_GRAPH.md §5`) — never a denial.
     search / search_at => "search" {
+        // Empty is allowed beside a filter. `type`, `favourite` and `unused` belong to the owner's login.
         term: String => "term",
+        tag: Option<String> => "tag" [optional],
+        r#type: Option<String> => "type" [optional],
+        favourite: Option<bool> => "favourite" [optional],
+        unused: Option<bool> => "unused" [optional],
     }
 
     // -- Audit (recent activity, `/settings/audit`) -------------------------
@@ -2156,6 +2226,8 @@ bridge_ops! {
         rebuild_registry: Option<bool> => "rebuildRegistry" [optional],
         passphrase: Option<String> => "passphrase" [optional],
         purge_expired_seals: Option<bool> => "purgeExpiredSeals" [optional],
+        // ADR-193: move this project's unreadable descriptions aside, so that new ones can be written (with `apply`).
+        set_aside_memory: Option<String> => "setAsideMemory" [optional],
     }
 
     /// Writes an encrypted backup and prunes to `retain` copies (broker
@@ -2227,6 +2299,9 @@ bridge_ops! {
         term: String => "term",
         // ADR-167: only the entries carrying this tag.
         tag: Option<String> => "tag" [optional],
+        r#type: Option<String> => "type" [optional],
+        favourite: Option<bool> => "favourite" [optional],
+        unused: Option<bool> => "unused" [optional],
     }
 
     /// Which entry a vault-global short reference names.
@@ -2258,6 +2333,8 @@ bridge_ops! {
         stale_days: Option<u64> => "staleDays" [optional],
         expiring_days: Option<u64> => "expiringDays" [optional],
         include_dismissed: Option<bool> => "includeDismissed" [optional],
+        // ADR-194: read every project again instead of using what the broker remembers of an unchanged one.
+        fresh: Option<bool> => "fresh" [optional],
     }
 
     // -- Node-scoped agent tokens (ADR-164) ----------------------------------
@@ -2477,6 +2554,8 @@ bridge_ops! {
         from: u64 => "from",
         to: u64 => "to",
         node: Option<String> => "node" [optional],
+        // ADR-194: how often each entry was used, from the local audit log.
+        usage: Option<bool> => "usage" [optional],
     }
 
     // -- A node's own second factor (ADR-135) ---------------------------------
@@ -2522,6 +2601,8 @@ bridge_ops! {
         symbols: Option<bool> => "symbols" [optional],
         pronounceable: Option<bool> => "pronounceable" [optional],
         hex: Option<bool> => "hex" [optional],
+        // Letters, digits, `-` and `_` only.
+        base64url: Option<bool> => "base64url" [optional],
     }
 
     // -- Aliases, near-duplicate names, .env import (ADR-121, ADR-122) -------
@@ -2553,6 +2634,27 @@ bridge_ops! {
         dry_run: Option<bool> => "dryRun" [optional],
         on_conflict: Option<String> => "onConflict" [optional],
     }
+
+    // -- Batch 2: details of an entry (ADR-193), testing a backup (ADR-194) ---
+
+    /// The description, web address, note and favourite mark of one entry. Only the keys given change; an empty text
+    /// clears. Owner's login only. Not an MCP tool.
+    entry_about_set / entry_about_set_at => "entry.about_set" {
+        node: String => "node",
+        entry: String => "entry",
+        generation: u64 => "generation",
+        description: Option<String> => "description" [optional],
+        url: Option<String> => "url" [optional],
+        note: Option<String> => "note" [optional],
+        favourite: Option<bool> => "favourite" [optional],
+    }
+
+    /// Whether a backup could be restored: the restore's own checks, in the broker's memory. Nothing is written.
+    /// `file` is a name in the broker's backup folders, never a path; without it, the newest.
+    maintenance_backup_check / maintenance_backup_check_at => "maintenance.backup_check" {
+        passphrase: String => "passphrase",
+        file: Option<String> => "file" [optional],
+    }
 }
 
 #[cfg(test)]
@@ -2562,15 +2664,15 @@ mod tests {
     #[test]
     fn the_bridge_names_one_command_per_distinct_op() {
         let all: Vec<&BridgedOp> = bridged().collect();
-        assert_eq!(all.len(), 113, "HAND_WRITTEN (11) + TABLE (102)");
+        assert_eq!(all.len(), 115, "HAND_WRITTEN (11) + TABLE (104)");
         let mut ops: Vec<&str> = all.iter().map(|b| b.op).collect();
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 113, "no op is bridged twice");
+        assert_eq!(ops.len(), 115, "no op is bridged twice");
         let mut commands: Vec<&str> = all.iter().map(|b| b.command).collect();
         commands.sort_unstable();
         commands.dedup();
-        assert_eq!(commands.len(), 113, "no command name is used twice");
+        assert_eq!(commands.len(), 115, "no command name is used twice");
     }
 
     #[test]
@@ -2665,10 +2767,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_commands_are_twenty_one_and_their_arguments_are_single_words() {
+    fn the_shell_commands_are_twenty_two_and_their_arguments_are_single_words() {
         // A single-word snake_case argument is its own camelCase `invoke()` key,
         // so `bridge.ts` and the Rust signature read the same.
-        assert_eq!(SHELL_COMMANDS.len(), 21);
+        assert_eq!(SHELL_COMMANDS.len(), 22);
         for s in SHELL_COMMANDS {
             for arg in s.args {
                 assert!(!arg.contains('_'), "{}: {arg}", s.command);

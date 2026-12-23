@@ -12,8 +12,8 @@
 //! |---|---|---|
 //! | M0 | the caller authorised; both node write locks held (in id order); settle any earlier stage; write the vault through so disk is level with memory | — |
 //! | M1 | open the source envelope with the source key, seal it to the destination key under the same entry id | memory only |
-//! | M2 | stage in `move-pending/<entry>/`: **copies of both manifests as they are now**, then a plan sealed under the root key (**written last**); then write the new envelope at its destination path | pre-commit, **unread** (no manifest names it) |
-//! | M3 | memory (persist lock held): the row leaves the source manifest and joins the destination's (one generation bump each); entry-level grants on the entry are revoked | memory |
+//! | M2 | (persist lock held from here to M4) stage in `move-pending/<entry>/`: **copies of both manifests as they are now**, then a plan sealed under the root key (**written last**); then write the new envelope at its destination path; when the entry has a description or note (ADR-193), then both projects' memories, each keeping its committed file as `merge.env.prev` | pre-commit, **unread** (no manifest names it) |
+//! | M3 | memory: the row leaves the source manifest and joins the destination's (one generation bump each, the memories' digests in the same one); entry-level grants on the entry are revoked | memory |
 //! | M4 | **commit**: the ordinary write-through (manifests, then the registry), inside the op | **commit** |
 //! | M5 | delete the source envelope and the source's retained history for the entry, then the stage | post-commit |
 //!
@@ -29,6 +29,9 @@
 //!   two manifest writes could leave the entry in both nodes, or in neither) and deletes the new envelope;
 //! * anything else, or no plan → the stage is stale or incomplete and nothing live depends on it: it is
 //!   removed.
+//!
+//! The memories need no step of their own in either direction: a rollback puts back manifests that name the
+//! `merge.env.prev` files, a commit names the new ones, and `state/memory_file.rs` settles them after the load.
 //!
 //! Recovery runs on every load, after the registry has verified and before any manifest is read
 //! (`BrokerState::verify_registry_and_rest`). The op runs under the exclusive request barrier (like
@@ -331,8 +334,14 @@ impl BrokerState {
             .map_err(|_| internal("failed to seal the entry to the destination key"))?;
         drop(plaintext);
         let envelope_sha = hex_encode(&sha256_of(&sealed));
+        // ADR-193: what the owner wrote about the entry travels with it. Both memories are opened, checked and
+        // sealed here, so one that cannot be read or would not fit refuses the move before anything is written.
+        let memories = crate::ops::node_memory::prepare_move(self, from, to, entry)?;
 
         // --- M2: the stage, plan last; then the new envelope ----------------------------
+        // The persist lock from here to the end of the commit: the memories' files change in this step and their
+        // digests in the next, and no other request's write-through may run between the two.
+        let one_writer = self.lock_persist();
         let stage = self.paths.move_stage(entry);
         remove_stage(&stage).map_err(|e| internal(format!("clearing an old move stage: {e}")))?;
         let staged = (|| -> Result<(), StoreError> {
@@ -354,9 +363,19 @@ impl BrokerState {
                 &stage.join("plan.sealed"),
                 &seal_under_root(rk, &plan_label(entry), &json),
             )?;
-            atomic::write(&dest_env, &sealed)
+            atomic::write(&dest_env, &sealed)?;
+            if let Some((source, destination)) = &memories {
+                self.lay_down_memory(&one_writer, from, source.sealed.as_deref())?;
+                self.lay_down_memory(&one_writer, to, destination.sealed.as_deref())?;
+            }
+            Ok(())
         })();
         if let Err(e) = staged {
+            #[cfg(feature = "test-utils")]
+            if self.was_crash_injected() {
+                return Err(internal(format!("injected crash: {e}")));
+            }
+            self.put_memories_back(&one_writer, rk, [from, to]);
             let _ = atomic::remove_durable(&dest_env);
             let _ = remove_stage(&stage);
             return Err(internal(format!("staging the move: {e}")));
@@ -365,7 +384,10 @@ impl BrokerState {
         self.move_fault_point(MoveFault::AfterStage)?;
 
         // --- M3: memory ---------------------------------------------------------------
-        let one_writer = self.lock_persist();
+        let (from_memory, to_memory) = match memories {
+            Some((source, destination)) => (Some(source.digest), Some(destination.digest)),
+            None => (None, None),
+        };
         let (from_before, to_before) = {
             let manifests = self.manifests.read().expect("manifests poisoned");
             (manifests.get(from).cloned(), manifests.get(to).cloned())
@@ -382,6 +404,9 @@ impl BrokerState {
                 .get_mut(from)
                 .expect("checked under the held write lock");
             source.entries.retain(|e| e.id != entry);
+            if let Some(digest) = from_memory {
+                source.merge_sha256 = digest;
+            }
             source.recount();
             source.generation += 1;
             let new_from = source.generation;
@@ -392,6 +417,9 @@ impl BrokerState {
             moved.sha256.clone_from(&envelope_sha);
             moved.modified = now;
             dest.entries.push(moved);
+            if let Some(digest) = to_memory {
+                dest.merge_sha256 = digest;
+            }
             dest.recount();
             dest.generation += 1;
             (new_from, dest.generation)
@@ -443,6 +471,7 @@ impl BrokerState {
                 let restored = atomic::write(&self.paths.manifest(from), &from_manifest)
                     .and_then(|_| atomic::write(&self.paths.manifest(to), &to_manifest))
                     .and_then(|_| atomic::remove_durable(&dest_env));
+                self.put_memories_back(&one_writer, rk, [from, to]);
                 drop(one_writer);
                 let _ = remove_stage(&stage);
                 return Err(internal(match restored {
@@ -514,6 +543,19 @@ impl BrokerState {
             history_dropped,
             cleanup_warning,
         })
+    }
+
+    /// After a move that did not commit: both manifests name the memories as they were, and each of those is in
+    /// `merge.env.prev`. Best effort: until a settle succeeds the reader takes the kept file.
+    fn put_memories_back(
+        &self,
+        held: &std::sync::MutexGuard<'_, ()>,
+        root_key: &[u8; 32],
+        nodes: [&str; 2],
+    ) {
+        for node in nodes {
+            let _ = self.settle_memories_locked(held, root_key, Some(node));
+        }
     }
 
     fn registry_meta_snapshot(&self) -> RegistryDocument {

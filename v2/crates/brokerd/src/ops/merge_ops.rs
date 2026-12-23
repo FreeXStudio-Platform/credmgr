@@ -10,14 +10,13 @@
 //!   tags. The archive records what was added (`MergedInto`) so a restore takes it back off first.
 //! * `merge.auto` / `merge.auto_all` — apply only `identical` groups; `auto_all` is a dry run unless told.
 //! * `merge.dismiss` / `undismiss` / `dismissed_list` / `restore_all` — the decision memory, per node,
-//!   sealed to the node's key in `nodes/<id>/merge.env` with its digest in the signed manifest (as a note).
+//!   sealed to the node's key in `nodes/<id>/merge.env` with its digest in the signed manifest (as a note);
+//!   the file itself is `ops/node_memory.rs`'s, which keeps each entry's description and note in it too.
 //!
 //! **Who:** the owner's login with `Admin` on the node, for all eight; every one is on the MCP forbidden list.
 //! Never across a node: an id that is not in the named node is `not_found`, like a bogus one.
 
 use std::collections::{BTreeMap, HashMap};
-
-use serde::{Deserialize, Serialize};
 
 use credmgr_core::doctor::{skip_for_duplicates, ScanKey};
 use credmgr_core::names::{compact_key, similar_names, ALIASES_MAX};
@@ -25,10 +24,11 @@ use credmgr_core::tags::{union_tags, TAGS_MAX};
 use credmgr_store::entry_archive::MergedInto;
 
 use super::node_gate_ops::require_fresh_factors_for;
+/// Where `ops/doctor_ops.rs` finds it.
+pub(super) use super::node_memory::dismissed_keys;
+use super::node_memory::{absorb_rows, read_memory, write_memory, Dismissed};
 use super::*;
 
-/// The merge memory's "entry id" in its envelope (the AAD binds the file to its node and its purpose).
-pub(crate) const MEMORY_ENVELOPE_ID: &str = "merge-memory";
 /// The most entries one suggestion pass reads.
 const ENTRY_CAP: usize = 2_000;
 /// The most suggestions one answer carries.
@@ -37,87 +37,6 @@ const SUGGESTIONS_CAP: usize = 200;
 const GROUP_MAX: usize = 20;
 /// The most dismissed keys one node remembers.
 const MEMORY_MAX: usize = 1_000;
-
-// ---------------------------------------------------------------------------
-// the decision memory
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Memory {
-    v: u32,
-    dismissed: Vec<Dismissed>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Dismissed {
-    key: String,
-    at: i64,
-}
-
-impl Memory {
-    fn holds(&self, key: &str) -> bool {
-        self.dismissed.iter().any(|d| d.key == key)
-    }
-}
-
-/// The node's memory, opened under its key; empty when it has none. A file that does not match the digest
-/// the signed manifest records is refused, as a note's is.
-fn read_memory(state: &BrokerState, node: &str) -> Result<Memory, OpError> {
-    let recorded = state.manifest_merge_digest(node);
-    let path = state.paths.merge_env(node);
-    let bytes = match credmgr_store::atomic::read(&path) {
-        Ok(bytes) => bytes,
-        Err(_) if recorded.is_none() => return Ok(Memory::default()),
-        Err(_) => {
-            return Err(OpError::Internal(
-                "the manifest records a merge memory but its file is missing".into(),
-            ))
-        }
-    };
-    if recorded.as_deref() != Some(sha256_hex(&bytes).as_str()) {
-        return Err(OpError::Internal(
-            "the merge memory does not match the digest its manifest records".into(),
-        ));
-    }
-    let Some(node_priv) = state.hot_node_key(node) else {
-        return Err(locked_refusal(state, node));
-    };
-    let plain = envelope::open(&bytes, &node_priv, node, MEMORY_ENVELOPE_ID)
-        .map_err(|_| OpError::Internal("the merge memory failed to open".into()))?;
-    use secrecy::ExposeSecret;
-    serde_json::from_slice(plain.expose_secret())
-        .map_err(|_| OpError::Internal("the merge memory is not in the expected shape".into()))
-}
-
-/// The groups dismissed on `node`, for the tidy-up scan (ADR-192); none when the memory cannot be read.
-pub(super) fn dismissed_keys(state: &BrokerState, node: &str) -> std::collections::HashSet<String> {
-    read_memory(state, node)
-        .map(|m| m.dismissed.into_iter().map(|d| d.key).collect())
-        .unwrap_or_default()
-}
-
-/// Seal `memory` to the node's key (or remove the file when it is empty) and record its digest; returns the
-/// node's new generation. The caller holds the node's write lock.
-fn write_memory(state: &BrokerState, node: &str, memory: &Memory) -> Result<u64, OpError> {
-    let path = state.paths.merge_env(node);
-    if memory.dismissed.is_empty() {
-        let _ = std::fs::remove_file(&path);
-        return Ok(state.set_manifest_merge(node, None));
-    }
-    let node_pub = state
-        .node_public_key(node)
-        .ok_or_else(|| OpError::NotFound(format!("no node {node}")))?;
-    let payload = serde_json::to_vec(&Memory {
-        v: 1,
-        dismissed: memory.dismissed.clone(),
-    })
-    .expect("a merge memory always serialises");
-    let sealed = envelope::seal(&payload, &node_pub, node, MEMORY_ENVELOPE_ID)
-        .map_err(|_| OpError::Internal("failed to seal the merge memory".into()))?;
-    credmgr_store::atomic::write(&path, &sealed)
-        .map_err(|e| OpError::Internal(format!("writing the merge memory: {e}")))?;
-    Ok(state.set_manifest_merge(node, Some(sha256_hex(&sealed))))
-}
 
 // ---------------------------------------------------------------------------
 // the gate every merge op shares
@@ -637,11 +556,27 @@ fn commit(
             }
         }
     }
+    // ADR-193: the kept entries take what their rows lack from the merged ones'. The merge is done either way: a
+    // memory that cannot be read or written is said, and the merged rows stay in it for an undo.
+    let absorbed = {
+        let merges: Vec<(&str, Vec<&str>)> = written
+            .iter()
+            .map(|(p, _, _)| {
+                let dropped = p.drops.iter().map(|d| d.snapshot.id.as_str()).collect();
+                (p.keep.as_str(), dropped)
+            })
+            .collect();
+        absorb_rows(state, node, &merges)
+    };
+    let generation = current_generation(state, node);
     drop(guard);
-    let generation = written
-        .last()
-        .map_or_else(|| current_generation(state, node), |(_, _, g)| *g);
-    Ok((record_groups(state, scope, node, &written, now), generation))
+    let mut parts = record_groups(state, scope, node, &written, now);
+    if absorbed.is_err() {
+        for part in &mut parts {
+            part["aboutNotMerged"] = json!(true);
+        }
+    }
+    Ok((parts, generation))
 }
 
 /// Write one planned merge under the held lock: every dropped entry into its removal archive (recording
@@ -950,11 +885,8 @@ pub(super) fn dismiss(
             "this node already remembers {MEMORY_MAX} dismissed suggestions; restore some first"
         )));
     }
-    memory.dismissed.push(Dismissed {
-        key: key.to_string(),
-        at: now,
-    });
-    let generation = write_memory(state, node, &memory)?;
+    memory.dismissed.push(Dismissed::new(key, now));
+    let generation = write_memory(state, node, memory)?;
     Ok(json!({ "node": node, "key": key, "dismissed": true, "generation": generation }))
 }
 
@@ -979,7 +911,7 @@ pub(super) fn undismiss(
             "generation": current_generation(state, node),
         }));
     }
-    let generation = write_memory(state, node, &memory)?;
+    let generation = write_memory(state, node, memory)?;
     Ok(json!({ "node": node, "key": key, "restored": true, "generation": generation }))
 }
 
@@ -1027,13 +959,15 @@ pub(super) fn restore_all(
     gate(state, scope, node, now)?;
     let node_lock = state.node_write_lock(node);
     let _guard = node_lock.lock().expect("node write lock poisoned");
-    let memory = read_memory(state, node)?;
+    let mut memory = read_memory(state, node)?;
     let restored = memory.dismissed.len();
     if restored == 0 {
         return Ok(json!({
             "node": node, "restored": 0, "generation": current_generation(state, node),
         }));
     }
-    let generation = write_memory(state, node, &Memory::default())?;
+    // ADR-193: only the dismissals; the entries' descriptions and notes live in the same file.
+    memory.dismissed.clear();
+    let generation = write_memory(state, node, memory)?;
     Ok(json!({ "node": node, "restored": restored, "generation": generation }))
 }

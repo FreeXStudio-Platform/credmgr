@@ -199,7 +199,7 @@ test.describe("#27 cosmetic findings", () => {
     await expect(grant.getByLabel("reason for the grant")).toHaveValue("");
   });
 
-  test("F-14: the concealed-clipboard pill stays one line at a narrow width", async ({ app }) => {
+  test("F-14: the clipboard row's control stays one line at a narrow width", async ({ app }) => {
     const { page } = app;
     await page.setViewportSize({ width: 560, height: 800 });
     await opened(app);
@@ -207,12 +207,11 @@ test.describe("#27 cosmetic findings", () => {
     const settings = app.screen("S12 Settings");
     await settings.getByRole("button", { name: "Security", exact: true }).click();
     await settings.locator("[data-set-more]").click();
-    const pill = settings.getByText("Concealed clipboard", { exact: true }).locator("xpath=ancestor::div[2]").locator(".k-chip");
+    const pill = settings.getByLabel("clear the clipboard after"); // a choice since 2.12.0; it was a pill that said "on"
     await expect(pill).toBeVisible();
     const box = (await pill.boundingBox())!;
-    expect(box.height).toBeLessThan(30);
+    expect(box.height).toBeLessThan(40);
     expect(box.width).toBeGreaterThan(box.height);
-    expect(await pill.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe("nowrap");
     await page.setViewportSize({ width: 1280, height: 800 });
   });
 

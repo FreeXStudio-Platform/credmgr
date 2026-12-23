@@ -166,6 +166,18 @@ pub static SETTINGS: &[SettingDef] = &[
         risk: Risk::HigherWeaker { zero_is_never: false },
     },
     SettingDef {
+        id: "app.clipboardClearSecs",
+        scope: Scope::Vault,
+        kind: Kind::IntChoice(&[10, 20, 30, 60, 90]),
+        default: "30",
+        store: Store::AppPref("clipboardClearSecs"),
+        group: "Locking and revealing",
+        title: "Clear the clipboard after (seconds)",
+        purpose: "How long a copied secret stays on the clipboard, in the app and on the command line. It is also cleared on lock and on quit.",
+        ui: "Settings › Security › More options › Clear the clipboard after",
+        risk: Risk::HigherWeaker { zero_is_never: false },
+    },
+    SettingDef {
         id: "app.captureProtection",
         scope: Scope::Vault,
         kind: Kind::Bool,
@@ -753,6 +765,12 @@ pub fn kb_markdown() -> String {
     o
 }
 
+/// How long a copied secret stays on the clipboard (ADR-195 item 3). The one place the setting becomes a duration, for the CLI and the
+/// app alike: 10 to 90 seconds whatever the stored value says, 30 when it cannot be read, and never "never".
+pub fn clipboard_clear_secs(stored: Option<u64>) -> u64 {
+    stored.map_or(30, |secs| secs.clamp(10, 90))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -805,6 +823,7 @@ mod tests {
             "mode",
             "autoLockMins",
             "revealWindowSecs",
+            "clipboardClearSecs",
             "backupRetain",
             "entriesMode",
             "view",
@@ -926,5 +945,19 @@ mod tests {
             committed == kb_markdown(),
             "docs/LLM_KB.md is out of date: regenerate it with `CREDMGR_WRITE_KB=1 cargo test -p credmgr-core the_committed_kb` (or `credmgr kb > docs/LLM_KB.md`)"
         );
+    }
+
+    #[test]
+    fn the_clipboard_is_always_cleared_within_ninety_seconds() {
+        for (stored, secs) in [
+            (None, 30),
+            (Some(0), 10),
+            (Some(10), 10),
+            (Some(60), 60),
+            (Some(90), 90),
+            (Some(u64::MAX), 90),
+        ] {
+            assert_eq!(clipboard_clear_secs(stored), secs);
+        }
     }
 }

@@ -479,8 +479,8 @@ fn entry_list_carries_the_manifest_metadata_beside_ids_and_names() {
     assert_eq!(listed["ids"], json!([entry]));
     assert_eq!(listed["names"], json!(["API_KEY"]));
     assert!(listed["generation"].as_u64().unwrap() >= 1);
-    // ...and `entries` adds exactly the nine manifest fields, nothing else
-    // (`hasTotp` joined in C1 / ADR-080).
+    // ...and `entries` adds exactly the nine manifest fields (`hasTotp` joined in
+    // C1 / ADR-080) and, for the owner's login, the three of ADR-193; nothing else.
     let rows = listed["entries"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     let row = rows[0].as_object().unwrap();
@@ -489,8 +489,11 @@ fn entry_list_carries_the_manifest_metadata_beside_ids_and_names() {
     assert_eq!(
         keys,
         [
+            "description",
             "expiresAt",
+            "favourite",
             "fieldCount",
+            "hasNote",
             "hasTotp",
             "id",
             "modified",

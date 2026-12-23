@@ -68,15 +68,19 @@ use credmgr_keystore::device::PresenceKind;
 use credmgr_store::manifest::ManifestEntry;
 
 mod agent_tokens;
+mod backup_check;
+mod doctor_cache;
 mod doctor_ops;
 mod merge_ops;
 mod move_ops;
 mod node_gate_ops;
+pub(crate) mod node_memory;
 mod quick_ops;
 mod stable_ops;
 mod switchboard;
 mod tags_ops;
 pub(crate) use agent_tokens::audit_detail as agent_token_audit_detail;
+pub(crate) use doctor_cache::ScanCache as DoctorScanCache;
 pub(crate) use doctor_ops::ENTRY_CAP as DOCTOR_SCAN_ENTRY_CAP;
 pub(crate) use stable_ops::{CONTENT_SEARCH_MAX_CALLS, CONTENT_WINDOW_SECONDS};
 
@@ -230,6 +234,9 @@ struct IntegrityScan {
     nodes_checked: u64,
     errors: Vec<Value>,
     warnings: Vec<Value>,
+    /// ADR-194: `about_unreadable` rows. Apart from the rest because the two ops weigh them differently: no credential is in
+    /// them, so `verify` still answers `ok`; the doctor has a repair for them and names them `unfixable` until it is asked for.
+    about_unreadable: Vec<Value>,
 }
 
 /// The per-project integrity scan `maintenance.verify` and `maintenance.doctor` share: each manifest against its own
@@ -249,6 +256,7 @@ fn integrity_scan(
     let mut nodes_checked = 0u64;
     let mut errors: Vec<Value> = Vec::new();
     let mut warnings: Vec<Value> = Vec::new();
+    let mut about_unreadable: Vec<Value> = Vec::new();
     for node_id in node_ids {
         if !resolve_capability(state, scope, &node_id, Capability::List, now).is_allow() {
             continue;
@@ -264,7 +272,15 @@ fn integrity_scan(
         if let Err(e) =
             credmgr_store::manifest::verify_cross_binding(disk_registry, &node_id, &manifest_doc)
         {
-            errors.push(json!({ "node": node_id, "detail": e.to_string() }));
+            // ADR-196: what a stopped save leaves is not damage; the next save finishes it.
+            if state.is_unfinished_write(root_key, &manifest_doc) {
+                warnings.push(json!({
+                    "node": node_id,
+                    "detail": "a save was interrupted here; nothing is lost, and the next change completes it",
+                }));
+            } else {
+                errors.push(json!({ "node": node_id, "detail": e.to_string() }));
+            }
         }
         match credmgr_store::verify::find_dangling(&state.paths, &node_id, &manifest_doc.body) {
             Ok(report) => {
@@ -292,14 +308,20 @@ fn integrity_scan(
             Ok(None) => {}
             Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
         }
-        // ADR-168: the dismissal memory. A warning: it holds no credential, and losing it only brings suggestions back.
+        // ADR-168, ADR-193: the project memory. A file nobody recorded was never committed and is not read, so it is only said.
         match credmgr_store::verify::find_merge_mismatch(&state.paths, &node_id, &manifest_doc.body)
         {
             Ok(Some(problem)) => {
-                warnings.push(json!({
-                    "node": node_id,
-                    "detail": format!("dismissed suggestions: {problem}; they may be suggested again"),
-                }));
+                let detail =
+                    format!("descriptions, notes, favourites and dismissed suggestions: {problem}");
+                if manifest_doc.body.merge_sha256.is_some() {
+                    about_unreadable.push(json!({
+                        "node": node_id, "type": "about_unreadable",
+                        "detail": format!("{detail}; they cannot be read. The project's credentials are not affected"),
+                    }));
+                } else {
+                    warnings.push(json!({ "node": node_id, "detail": detail }));
+                }
             }
             Ok(None) => {}
             Err(e) => warnings.push(json!({ "node": node_id, "detail": e.to_string() })),
@@ -326,6 +348,7 @@ fn integrity_scan(
         nodes_checked,
         errors,
         warnings,
+        about_unreadable,
     }
 }
 
@@ -3055,6 +3078,8 @@ pub const PERSISTED_OPS: &[&str] = &[
     "entry.import_env",
     // ADR-167: tags are manifest metadata.
     "entry.tag_set",
+    // ADR-193: the project memory's digest is in the manifest.
+    "entry.about_set",
     // ADR-168: a merge removes entries and edits the kept one; the decision memory is a node write.
     "merge.apply",
     "merge.auto",
@@ -4075,12 +4100,12 @@ fn dispatch_op(
                 });
             }
             if let Some(obj) = params.as_object() {
-                if let Some(k) = obj
-                    .keys()
-                    .find(|k| !["length", "symbols", "pronounceable", "hex"].contains(&k.as_str()))
-                {
+                if let Some(k) = obj.keys().find(|k| {
+                    !["length", "symbols", "pronounceable", "hex", "base64url"]
+                        .contains(&k.as_str())
+                }) {
                     return Err(OpError::Malformed(format!(
-                        "params.{k} is not a generator option (length, symbols, pronounceable, hex)"
+                        "params.{k} is not a generator option (length, symbols, pronounceable, hex, base64url)"
                     )));
                 }
             }
@@ -4115,11 +4140,22 @@ fn dispatch_op(
                         .into(),
                 ));
             }
+            // The same for `base64url`, which is an alphabet too.
+            let base64url = flag("base64url", params.get("base64url"), false)?;
+            if base64url
+                && (hex || pronounceable || matches!(symbols_given, Some(Value::Bool(true))))
+            {
+                return Err(OpError::Malformed(
+                    "params.base64url cannot be combined with params.hex, params.pronounceable or params.symbols"
+                        .into(),
+                ));
+            }
             let options = generate::Params {
                 length,
-                symbols: symbols && !hex,
+                symbols: symbols && !hex && !base64url,
                 pronounceable,
                 hex,
+                base64url,
             };
             let made = generate::generate(options, &mut OsRng).map_err(|e| match e {
                 GenerateError::LengthOutOfRange { .. } => OpError::Malformed(format!(
@@ -4134,6 +4170,7 @@ fn dispatch_op(
                 "symbols": options.symbols,
                 "pronounceable": options.pronounceable,
                 "hex": options.hex,
+                "base64url": options.base64url,
                 "entropyBits": made.entropy_bits,
             }))
         }
@@ -4450,6 +4487,10 @@ fn dispatch_op(
                 });
             }
             let decision = resolve_capability(state, scope, target_node, Capability::List, now);
+            // ADR-193: for the owner's login each row says what it wrote about the entry; the note itself stays in
+            // `entry.get`. A locked project lists as before. Read before the manifests are borrowed below.
+            let memory = (state.is_owner_session(scope) && !node_is_locked(state, target_node))
+                .then(|| node_memory::read_memory(state, target_node));
             let manifests = state.manifests.read().expect("manifests poisoned");
             let entries = manifests
                 .get(target_node)
@@ -4542,6 +4583,9 @@ fn dispatch_op(
                         if !e.tags.is_empty() {
                             row["tags"] = json!(e.tags);
                         }
+                        if let Some(Ok(memory)) = &memory {
+                            node_memory::add_to_list_row(&mut row, memory, &e.id);
+                        }
                         row
                     })
                     .collect()
@@ -4564,6 +4608,9 @@ fn dispatch_op(
             });
             if let Some(entries_metadata) = entries_metadata {
                 body["entries"] = Value::Array(entries_metadata);
+                if matches!(memory, Some(Err(_))) {
+                    body["aboutUnreadable"] = json!(true);
+                }
             } else {
                 // ADR-174 (1): an agent that may list a node also sees each listed entry's tags, as it
                 // already sees them through `entry.get` (ADR-167). Only the same `visible` entries, only
@@ -4680,21 +4727,23 @@ fn dispatch_op(
                 "expiringDays",
                 doctor_ops::EXPIRING_DAYS_DEFAULT,
             )?;
-            let include_dismissed = match params.get("includeDismissed") {
-                None | Some(Value::Null) => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => {
-                    return Err(OpError::Malformed(
-                        "params.includeDismissed must be a boolean".into(),
-                    ))
-                }
+            let flag = |given: Option<&Value>, key: &str| match given {
+                None | Some(Value::Null) => Ok(false),
+                Some(Value::Bool(b)) => Ok(*b),
+                Some(_) => Err(OpError::Malformed(format!(
+                    "params.{key} must be a boolean"
+                ))),
             };
+            let include_dismissed = flag(params.get("includeDismissed"), "includeDismissed")?;
+            // ADR-194: look at every value again, whatever the last scan left in memory.
+            let fresh = flag(params.get("fresh"), "fresh")?;
             doctor_ops::doctor_scan(
                 state,
                 scope,
                 stale_days,
                 expiring_days,
                 include_dismissed,
+                fresh,
                 now,
             )
         }
@@ -4875,11 +4924,15 @@ fn dispatch_op(
             let target_node = params["node"]
                 .as_str()
                 .ok_or_else(|| OpError::Malformed("params.node is required".into()))?;
-            let term = params["term"]
-                .as_str()
-                .ok_or_else(|| OpError::Malformed("params.term is required".into()))?;
+            let term_given = params.get("term");
             let tag = tags_ops::tag_filter(params.get("tag"))?;
-            quick_ops::search_in_node(state, scope, target_node, term, tag.as_deref(), now)
+            let entry_type = params.get("type");
+            let favourite = params.get("favourite");
+            let unused = params.get("unused");
+            let query = quick_ops::Query::new(
+                state, scope, term_given, tag, entry_type, favourite, unused,
+            )?;
+            quick_ops::search_in_node(state, scope, target_node, &query, now)
         }
 
         "entry.get_by_ref" => {
@@ -4890,7 +4943,7 @@ fn dispatch_op(
         }
 
         // `10_API_AND_MCP.md §2/§3.1`: `credmgr search <term>` / `credmgr_search`,
-        // capability `list`. Scans entry *names* only (the plaintext manifest,
+        // capability `list`. Matches names, aliases and tags (the plaintext manifest,
         // never envelope contents) across every node in the registry, but —
         // this is the whole point of I-3 — only entries this scope could
         // already `entry.list` are ever compared against `term`. A node the
@@ -4898,68 +4951,18 @@ fn dispatch_op(
         // that exists only in an out-of-scope node and a term that matches
         // nowhere at all produce the identical `{ "results": [] }" — no
         // branch here can make the result count itself a leak.
+        // ADR-193: a description or a web address matches only where the caller
+        // holds `read`, a note only for the owner's login. The body is `ops/quick_ops.rs`.
         "search" => {
-            let term = params["term"]
-                .as_str()
-                .ok_or_else(|| OpError::Malformed("params.term is required".into()))?;
-            if !scope.holds(Capability::List) {
-                return Err(OpError::CapabilityNotHeld {
-                    capability: Capability::List,
-                });
-            }
-            let term_lower = term.to_lowercase();
-            let node_ids: Vec<String> = state
-                .registry
-                .read()
-                .expect("registry poisoned")
-                .nodes
-                .keys()
-                .cloned()
-                .collect();
-            let manifests = state.manifests.read().expect("manifests poisoned");
-            let mut results = Vec::new();
-            for node_id in &node_ids {
-                let decision = resolve_capability(state, scope, node_id, Capability::List, now);
-                let entries = manifests
-                    .get(node_id)
-                    .map(|m| m.entries.as_slice())
-                    .unwrap_or(&[]);
-                let visible = if decision.is_allow() {
-                    entries.iter().collect::<Vec<_>>()
-                } else {
-                    narrow_entries(state, scope, node_id, Capability::List, entries, now)
-                };
-                // ADR-083: a name-blind reader's search never matches on, or
-                // returns, a name of a private node. ADR-085: nor does it read a
-                // node that is asking for a second factor on every read.
-                if node_hides_names(state, scope, node_id)
-                    || second_factor_gate(state, scope, node_id, GateKind::Read, now).is_err()
-                {
-                    continue;
-                }
-                for entry in visible {
-                    if entry.name.to_lowercase().contains(&term_lower) {
-                        results.push(json!({
-                            "node": node_id,
-                            "id": entry.id,
-                            "name": entry.name,
-                        }));
-                    } else if let Some(alias) = entry
-                        .aliases
-                        .iter()
-                        .find(|a| a.to_lowercase().contains(&term_lower))
-                    {
-                        // ADR-121: found by an alias - the row says which, and still names the entry.
-                        results.push(json!({
-                            "node": node_id,
-                            "id": entry.id,
-                            "name": entry.name,
-                            "alias": alias,
-                        }));
-                    }
-                }
-            }
-            Ok(json!({ "results": results }))
+            let term_given = params.get("term");
+            let tag = tags_ops::tag_filter(params.get("tag"))?;
+            let entry_type = params.get("type");
+            let favourite = params.get("favourite");
+            let unused = params.get("unused");
+            let query = quick_ops::Query::new(
+                state, scope, term_given, tag, entry_type, favourite, unused,
+            )?;
+            quick_ops::search(state, scope, &query, now)
         }
 
         "entry.reveal" => {
@@ -5102,6 +5105,12 @@ fn dispatch_op(
                         row["label"] = Value::Null;
                     }
                 }
+            } else {
+                // ADR-193: never on a node that hides its names from this caller. The entry still opens when the
+                // project's memory cannot be read.
+                let memory = node_memory::read_memory(state, target_node);
+                let owner = state.is_owner_session(scope);
+                node_memory::add_about(&mut body, &memory, entry_id, owner);
             }
             Ok(body)
         }
@@ -5546,6 +5555,35 @@ fn dispatch_op(
                 entry_id,
                 expected_generation,
                 raw,
+            )
+        }
+
+        // ADR-193: what the owner writes about an entry. The body is `ops/node_memory.rs`.
+        "entry.about_set" => {
+            node_memory::known_about_keys(params)?;
+            let target_node = params["node"]
+                .as_str()
+                .ok_or_else(|| OpError::Malformed("params.node is required".into()))?;
+            let entry_id = params["entry"]
+                .as_str()
+                .ok_or_else(|| OpError::Malformed("params.entry is required".into()))?;
+            let expected_generation = params["generation"]
+                .as_u64()
+                .ok_or_else(|| OpError::Malformed("params.generation is required".into()))?;
+            let change = node_memory::AboutChange {
+                description: params.get("description"),
+                url: params.get("url"),
+                note: params.get("note"),
+                favourite: params.get("favourite"),
+            };
+            node_memory::entry_about_set(
+                state,
+                scope,
+                now,
+                target_node,
+                entry_id,
+                expected_generation,
+                change,
             )
         }
 
@@ -7870,7 +7908,9 @@ fn dispatch_op(
                 nodes_checked,
                 mut errors,
                 mut warnings,
+                about_unreadable,
             } = integrity_scan(state, scope, root_key, &disk_registry, now);
+            warnings.extend(about_unreadable);
             // ADR-079: the orphan node's cold key and the seal records — the
             // owner's business, not an agent's: a sealed node's id and label are
             // not something a scoped caller is shown.
@@ -7922,6 +7962,8 @@ fn dispatch_op(
                 .get("rebuildRegistry")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
+            // ADR-194: checked in full before this op repairs anything else.
+            let set_aside = node_memory::set_aside_target(state, scope, now, params, rebuild)?;
 
             if rebuild {
                 if params.get("passphrase").and_then(Value::as_str).is_none() {
@@ -8003,12 +8045,32 @@ fn dispatch_op(
                     capability: Capability::Admin,
                 });
             }
+            // Checked before anything is repaired, so that a refusal has changed nothing.
+            let purge = match params.get("purgeExpiredSeals") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(OpError::Malformed(
+                        "params.purgeExpiredSeals must be true or false".into(),
+                    ))
+                }
+            };
             use secrecy::ExposeSecret;
             let root_key = state
                 .reauth_root_key("maintenance doctor")
                 .map_err(|_| OpError::VaultLocked)?;
             let root_key = root_key.expose_secret();
 
+            // ADR-196: signing the registry again voids an unfinished write's intent, and the repairs below bind only the projects this
+            // caller may see. Finish that write first, for every project. (An unreadable registry is reported just below.)
+            // Setting a memory aside looks at what the registry on disk still names and saves by itself, and it may refuse with
+            // "nothing was changed": such a run makes no other repair, it only names them.
+            let repair = apply && set_aside.is_none();
+            if repair && credmgr_store::registry_file::load(&state.paths, root_key).is_ok() {
+                state
+                    .level_on_disk(now)
+                    .map_err(|e| OpError::Internal(e.to_string()))?;
+            }
             let mut disk_registry = match credmgr_store::registry_file::load(&state.paths, root_key)
             {
                 Ok(r) => r,
@@ -8016,10 +8078,20 @@ fn dispatch_op(
                     return Ok(json!({
                         "applied": false, "healthy": false, "nodesChecked": 0, "warnings": [],
                         "fixCount": 0, "fixes": [],
+                        "backup": backup_check::backup_summary(state),
                         "unfixable": [{ "node": Value::Null, "detail": format!("{e} — restore the vault and state directories from a copy, or rebuild the registry from a backup with rebuildRegistry (needs Touch ID)") }],
                     }))
                 }
             };
+
+            // Before anything else: its save levels the disk, so what is listed below is what is left after it.
+            let set_aside_row = set_aside
+                .map(|node| node_memory::set_aside(state, root_key, node, apply, now))
+                .transpose()?;
+            if apply && set_aside_row.is_some() {
+                disk_registry = credmgr_store::registry_file::load(&state.paths, root_key)
+                    .map_err(|e| OpError::Internal(format!("re-reading the registry: {e}")))?;
+            }
 
             let node_ids: Vec<String> = {
                 let registry = state.registry.read().expect("registry poisoned");
@@ -8051,7 +8123,7 @@ fn dispatch_op(
                         "node": node_id, "type": "cross-binding-resync",
                         "generation": manifest_doc.body.generation,
                     }));
-                    // Written below only when `apply`; the integrity scan reads it as repaired either way.
+                    // Written below only when `repair`; the integrity scan reads it as repaired either way.
                     disk_registry.manifests.insert(
                         node_id.clone(),
                         credmgr_store::registry_file::ManifestBinding {
@@ -8061,7 +8133,7 @@ fn dispatch_op(
                     );
                 }
             }
-            if apply && !fixes.is_empty() {
+            if repair && !fixes.is_empty() {
                 // ADR-063 (review M4): the one registry write outside
                 // `persist` takes the same lock and leaves `persist`'s view of
                 // the document current, so neither can overwrite the other.
@@ -8084,7 +8156,8 @@ fn dispatch_op(
             if state.is_durable()
                 && resolve_capability(state, scope, GLOBAL_ID, Capability::Admin, now).is_allow()
             {
-                let (orphan_fixes, orphan_unfixable) = state.doctor_orphan(root_key, apply, now)?;
+                let (orphan_fixes, orphan_unfixable) =
+                    state.doctor_orphan(root_key, repair, now)?;
                 fixes.extend(orphan_fixes);
                 unfixable.extend(orphan_unfixable);
 
@@ -8092,17 +8165,8 @@ fn dispatch_op(
                 // seven days are over is irreversible, so it is asked for by name and
                 // is never part of a plain doctor run. `apply: false` lists what a run
                 // would remove and removes nothing.
-                let purge = match params.get("purgeExpiredSeals") {
-                    None | Some(Value::Null) => false,
-                    Some(Value::Bool(b)) => *b,
-                    Some(_) => {
-                        return Err(OpError::Malformed(
-                            "params.purgeExpiredSeals must be true or false".into(),
-                        ))
-                    }
-                };
                 if purge {
-                    if apply {
+                    if repair {
                         for p in state.purge_expired_seals(now)? {
                             fixes.push(json!({
                                 "node": p.id, "type": "purged-expired-seal",
@@ -8120,13 +8184,22 @@ fn dispatch_op(
                 }
             }
 
+            // An applied run that made only one of these says so on each of the others.
+            let left = if apply && !repair { fixes.len() } else { 0 };
+            if left > 0 {
+                for fix in &mut fixes {
+                    fix["applied"] = json!(false);
+                }
+            }
+            fixes.extend(set_aside_row);
+
             // X09 (`32 §4.6`): a broker that cannot observe sleep or screen lock says so, in the sentence the person
             // reads. Additive; nothing to fix, so neither a fix nor unfixable.
             let findings: Vec<Value> = state.session_lock_finding().into_iter().collect();
             // ADR-192: what `maintenance.verify` reads. A missing or altered file cannot be repaired from inside the
             // vault, so it is `unfixable`; a manifest already reported above is not said twice.
             // The repairs above write the registry themselves, so an applied run reads the one they left.
-            if apply {
+            if repair {
                 if let Ok(fresh) = credmgr_store::registry_file::load(&state.paths, root_key) {
                     disk_registry = fresh;
                 }
@@ -8146,21 +8219,23 @@ fn dispatch_op(
                     }
                 }
             }
-            for e in scan.errors {
+            for e in scan.errors.into_iter().chain(scan.about_unreadable) {
                 if !unfixable.contains(&e) {
                     unfixable.push(e);
                 }
             }
-            let healthy = unfixable.is_empty() && (apply || fixes.is_empty());
+            let healthy = unfixable.is_empty() && (fixes.is_empty() || (apply && left == 0));
             Ok(json!({
                 "applied": apply,
                 "healthy": healthy,
                 "nodesChecked": scan.nodes_checked,
-                "fixCount": fixes.len(),
+                "fixCount": fixes.len() - left,
                 "fixes": fixes,
                 "unfixable": unfixable,
                 "warnings": scan.warnings,
                 "findings": findings,
+                // ADR-194: what `backup_none` and `backup_old` are decided from.
+                "backup": backup_check::backup_summary(state),
             }))
         }
 
@@ -8257,6 +8332,15 @@ fn dispatch_op(
         // see ADR-054's own "Rejected" section for why: no live vault-create
         // path writes `root.wrap.recovery` yet, and depending on one here
         // would silently assume a Phase 6 flow that hasn't shipped).
+        "maintenance.backup_check" => {
+            let passphrase = params["passphrase"]
+                .as_str()
+                .ok_or_else(|| OpError::Malformed("params.passphrase is required".into()))?;
+            // A `file` of another type must not quietly mean "the newest".
+            let file = entry_doc::opt_str(&params["file"], "file")?;
+            backup_check::backup_check(state, scope, now, passphrase, file)
+        }
+
         "maintenance.backup" => {
             let passphrase_str = params["passphrase"]
                 .as_str()
@@ -8315,6 +8399,8 @@ fn dispatch_op(
             let root = state
                 .reauth_root_key("backup: restore ticket")
                 .map_err(|_| OpError::VaultLocked)?;
+            // ADR-193: one project-memory file each. Best effort: an archive that holds both restores correctly too.
+            let _ = state.settle_memories();
             let plaintext = credmgr_store::backup::create_backup_with_ticket_and_pass_wrap(
                 &state.paths,
                 root.expose_secret(),
@@ -8457,7 +8543,12 @@ fn dispatch_op(
                 .as_i64()
                 .ok_or_else(|| OpError::Malformed("params.to is required".into()))?;
             let only_node = params.get("node").and_then(Value::as_str);
-            stable_ops::audit_report(state, scope, from, to, only_node, now)
+            let usage = match params.get("usage") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(OpError::Malformed("params.usage must be a boolean".into())),
+            };
+            stable_ops::audit_report(state, scope, from, to, only_node, usage, now)
         }
 
         // ADR-164 — node-scoped agent tokens. The owner's login only; issuing and rotating mint a bearer

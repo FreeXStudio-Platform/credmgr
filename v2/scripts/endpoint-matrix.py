@@ -369,11 +369,12 @@ def _six_digits(v: Any) -> bool:
     return isinstance(v, str) and len(v) == 6 and v.isdigit()
 
 
-ENTRY_META_KEYS = {"id", "name", "type", "sensitivity", "fieldCount", "modified", "rotatedAt", "expiresAt", "hasTotp"}
+ENTRY_META_KEYS = {"id", "name", "type", "sensitivity", "fieldCount", "modified", "rotatedAt", "expiresAt", "hasTotp",
+                   "description", "favourite", "hasNote"}  # ADR-193: the owner's rows
 
 
 def _entry_rows(n: int) -> Callable[[Any], bool]:
-    """entry.list `entries` (ADR-077): exactly the nine manifest fields (ADR-080 added hasTotp), nothing else, n rows."""
+    """entry.list `entries` (ADR-077): the manifest fields (ADR-080 added hasTotp) and the owner's three of ADR-193, nothing else."""
 
     def check(rows: Any) -> bool:
         def row_ok(r: Any) -> bool:
@@ -659,6 +660,40 @@ def build_steps() -> list[Step]:
     add(S("util.generate", "an option the generator does not have is refused, not ignored", {"colour": "red"},
           refuse("malformed_request")))
     add(S("search", "term missing", {}, refuse("malformed_request")))
+    add(S("search", "a filter alone needs no term", {"favourite": True},
+          ok("{results:[]}", shape(results=[]))))
+    add(S("search", "an agent never filters on what only the owner sees", {"favourite": True},
+          refuse("capability_not_held"), "agent:acme"))
+    add(S("search", "what is unused is read from the log", {"unused": True}, ok("{results}", shape(results=list))))
+    add(S("util.generate", "base64url draws from 64 characters", {"length": 1024, "base64url": True},
+          ok("{length:1024}", shape(
+              value=lambda v: isinstance(v, str) and len(v) == 1024 and re.fullmatch(r"[A-Za-z0-9_-]+", v), length=1024))))
+    add(S("util.generate", "base64url excludes hex", {"base64url": True, "hex": True}, refuse("malformed_request")))
+    add(S("util.generate", "a length above 1024 is refused", {"length": 1025}, refuse("malformed_request")))
+    # ADR-193: what the owner writes about an entry. Limits and the sealed memory: brokerd/tests/about.rs.
+    add(S("entry.about_set", "the owner describes API_KEY",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": c.gen("acme"), "description": "matrix description",
+                     "url": "https://example.test/console", "note": "matrix note", "favourite": True},
+          ok("{about, generation}", shape(node="acme", about=lambda a: a.get("favourite") is True
+                                          and a.get("description") == "matrix description", generation=_positive)),
+          primary=True))
+    add(S("search", "the favourite is found by the filter alone", {"favourite": True},
+          ok("{results ∋ acme/API_KEY}", shape(results=lambda r: [x.get("name") for x in r] == ["API_KEY"]))))
+    add(S("entry.about_set", "an address with a password is refused",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": c.gen("acme"), "url": "https://" + ":".join(("u", "p")) + "@" + "example.test"},
+          refuse("malformed_request")))
+    add(S("entry.about_set", "a key the op does not know is refused",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": c.gen("acme"), "descripton": "x"},
+          refuse("malformed_request")))
+    add(S("entry.about_set", "a stale generation",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": 0, "note": "x"}, refuse("conflict")))
+    add(S("entry.about_set", "an agent never writes it",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": c.gen("acme"), "note": "x"},
+          refuse("capability_not_held"), "agent:acme"))
+    add(S("entry.about_set", "cleared again, so later rows see API_KEY as it was",
+          lambda c: {"node": "acme", "entry": c["e_api"], "generation": c.gen("acme"), "description": None, "url": None,
+                     "note": None, "favourite": False},
+          ok("{about}", shape(about=lambda a: a.get("favourite") is False and not a.get("description")))))
     # ADR-121: near-duplicate names and aliases. The node is back to its six entries by the last row of this group.
     add(S("entry.similar", "a name that differs only in separators is listed, and says why", {"node": "acme", "name": "api-key"},
           ok("{taken:false, similar ∋ API_KEY (separators)}", shape(
@@ -717,6 +752,14 @@ def build_steps() -> list[Step]:
               _no_value(v, "matrix-import-value")), audit=True),
           save=_save(e_import=lambda v: v["created"][0]["entry"])))
     add(S("entry.import_env", "an empty list of pairs is refused", {"node": "acme", "entries": []}, refuse("malformed_request")))
+    add(S("entry.import_env", "with onConflict update a dry run names what it would replace",
+          {"node": "acme", "dryRun": True, "onConflict": "update",
+           "entries": [{"name": "api_key", "value": "matrix-import-value-3"}]},
+          ok("{items, counts}", lambda v, c: (shape(node="acme", dryRun=True, total=1, counts=dict)(v, c),
+                                              _no_value(v, "matrix-import-value")))))
+    add(S("entry.import_env", "an agent never updates through an import",
+          {"node": "acme", "onConflict": "update", "entries": [{"name": "api_key", "value": "matrix-import-value-3"}]},
+          refuse("capability_not_held"), "agent:acme"))
     add(S("entry.remove", "remove the imported entry again (the later rows count six entries)",
           lambda c: {"node": "acme", "entry": c["e_import"], "generation": c.gen("acme")},
           ok("{removed:true}", shape(removed=True))))
@@ -1142,6 +1185,9 @@ def build_steps() -> list[Step]:
           {"from": 1700000000, "to": 1700864000},
           ok("{records:0, chain.verified}", shape(records=0, chain=lambda ch: ch.get("verified") is True)), primary=True))
     add(S("audit.report", "from must precede to", {"from": 10, "to": 5}, refuse("malformed_request")))
+    add(S("audit.report", "usage over a period older than the log says it is cut short, not that nothing was used",
+          {"from": 1700000000, "to": 1700864000, "usage": True},
+          ok("{usage:{truncated:true, entries:[]}}", shape(usage=lambda u: u.get("truncated") is True and u.get("entries") == []))))
     add(S("audit.report", "an agent is not the owner", {"from": 1700000000, "to": 1700864000},
           refuse("capability_not_held"), "agent:acme"))
     add(S("node.gate_verify", "a node with no gate of its own has nothing to verify", {"node": "acme", "code": "000000"},
@@ -1367,12 +1413,28 @@ def build_steps() -> list[Step]:
           refuse("malformed_request")))
     add(S("maintenance.doctor", "rebuildRegistry itself needs presence", lambda c: {
         "rebuildRegistry": True, "passphrase": c["pw"]}, refuse("presence_required")))
+    add(S("maintenance.doctor", "setting a memory aside takes apply explicitly", {"setAsideMemory": "acme"},
+          refuse("malformed_request")))
+    add(S("maintenance.doctor", "a memory that can be read is never set aside", {"setAsideMemory": "acme", "apply": False},
+          refuse("malformed_request")))
+    add(S("maintenance.doctor", "an agent never sets one aside", {"setAsideMemory": "acme", "apply": False},
+          refuse("capability_not_held"), "agent:acme"))
     add(S("maintenance.backup", "an encrypted snapshot lands in the vault's backups directory",
           lambda c: {"passphrase": c["bpw"], "retain": 3},
           ok("{path under backups/, file exists}", lambda v, c: (
               shape(path=_is_str(), retain=3, pruned=ANY)(v, c), c.expect_backup(v["path"]))), primary=True))
     add(S("maintenance.backup", "an empty backup passphrase", {"passphrase": ""}, refuse("malformed_request")))
     add(S("maintenance.backup", "an agent never holds admin", {"passphrase": "x"},
+          refuse("capability_not_held", capability="admin"), "agent:acme"))
+    add(S("maintenance.backup_check", "the snapshot just written can be restored", lambda c: {"passphrase": c["bpw"]},
+          ok("{restorable:true, needsVaultPassphrase:true}", shape(
+              restorable=True, complete=True, needsVaultPassphrase=True, entries=_positive, file=_is_str())),
+          primary=True))
+    add(S("maintenance.backup_check", "the wrong passphrase does not open it",
+          {"passphrase": "not the backup passphrase"}, refuse("malformed_request")))
+    add(S("maintenance.backup_check", "a path is refused, only a bare name", lambda c: {"passphrase": c["bpw"], "file": "../x"},
+          refuse("malformed_request")))
+    add(S("maintenance.backup_check", "an agent never holds admin", {"passphrase": "x"},
           refuse("capability_not_held", capability="admin"), "agent:acme"))
 
     add(S("maintenance.rotate_root", "after the human, admin and (no gate yet) checks, the documented presence "

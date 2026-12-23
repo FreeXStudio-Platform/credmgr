@@ -141,30 +141,34 @@ pub fn find_note_mismatch(
     })
 }
 
-/// ADR-168: the node's dismissal memory (`merge.env`) against the digest its manifest records, as
-/// [`find_note_mismatch`] does for the note.
+/// ADR-168: the node's memory (`merge.env`) against the digest its manifest records, as [`find_note_mismatch`]
+/// does for the note. ADR-193: `merge.env.prev` with the recorded digest agrees too: it is what a write that did
+/// not commit leaves, and it is what the broker reads.
 pub fn find_merge_mismatch(
     paths: &VaultPaths,
     node_id: &str,
     manifest: &ManifestBody,
 ) -> Result<Option<&'static str>> {
-    let path = paths.merge_env(node_id);
-    let on_disk = if path.exists() {
-        Some(crate::hexutil::encode(&Sha256::digest(
-            crate::atomic::read(&path)?,
-        )))
-    } else {
-        None
-    };
-    Ok(match (&manifest.merge_sha256, on_disk) {
-        (None, None) => None,
-        (Some(_), None) => Some("the file is missing"),
-        (None, Some(_)) => Some("a file exists that the manifest does not record"),
-        (Some(want), Some(got)) if *want != got => {
-            Some("the file does not match the digest its manifest records")
+    let digest_of = |path: std::path::PathBuf| -> Result<Option<String>> {
+        if !path.exists() {
+            return Ok(None);
         }
-        _ => None,
-    })
+        let bytes = crate::atomic::read(&path)?;
+        Ok(Some(crate::hexutil::encode(&Sha256::digest(&bytes))))
+    };
+    let on_disk = digest_of(paths.merge_env(node_id))?;
+    let Some(want) = &manifest.merge_sha256 else {
+        return Ok(on_disk.map(|_| "a file exists that the manifest does not record"));
+    };
+    if on_disk.as_ref() == Some(want)
+        || digest_of(paths.merge_env_prev(node_id))?.as_ref() == Some(want)
+    {
+        return Ok(None);
+    }
+    Ok(Some(match on_disk {
+        None => "the file is missing",
+        Some(_) => "the file does not match the digest its manifest records",
+    }))
 }
 
 #[cfg(test)]
@@ -274,6 +278,35 @@ mod tests {
         assert!(
             find_note_mismatch(&paths, "a", &body).unwrap().is_some(),
             "missing file"
+        );
+    }
+
+    #[test]
+    fn a_memory_agrees_when_either_of_its_two_files_has_the_recorded_digest() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = VaultPaths::new(dir.path().to_path_buf());
+        let mut body = ManifestBody::new("a");
+        assert_eq!(find_merge_mismatch(&paths, "a", &body).unwrap(), None);
+        atomic::write(&paths.merge_env_prev("a"), b"one").unwrap();
+        assert_eq!(
+            find_merge_mismatch(&paths, "a", &body).unwrap(),
+            None,
+            "a leftover of a committed write is no finding"
+        );
+        body.merge_sha256 = Some(crate::hexutil::encode(&Sha256::digest(b"one")));
+        assert_eq!(find_merge_mismatch(&paths, "a", &body).unwrap(), None);
+        atomic::write(&paths.merge_env("a"), b"two").unwrap();
+        assert_eq!(
+            find_merge_mismatch(&paths, "a", &body).unwrap(),
+            None,
+            "an uncommitted newer file beside the recorded one"
+        );
+        atomic::write(&paths.merge_env_prev("a"), b"three").unwrap();
+        assert!(find_merge_mismatch(&paths, "a", &body).unwrap().is_some());
+        std::fs::remove_file(paths.merge_env("a")).unwrap();
+        assert_eq!(
+            find_merge_mismatch(&paths, "a", &body).unwrap(),
+            Some("the file is missing")
         );
     }
 

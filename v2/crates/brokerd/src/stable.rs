@@ -11,13 +11,22 @@ pub struct StableState {
     content_search: Mutex<HashMap<String, VecDeque<i64>>>,
     /// ADR-161: held while a `vault.doctor_scan` runs, so a second one waits instead of doubling the work.
     pub(crate) doctor_scan_running: Mutex<()>,
+    /// ADR-194: what the last scan left for the next, and nothing while the vault is locked (`ops/doctor_cache.rs`).
+    pub(crate) doctor_cache: Mutex<Option<crate::ops::DoctorScanCache>>,
+    /// ADR-194: held while a `maintenance.backup_check` runs (a key derivation and a whole archive in memory).
+    pub(crate) backup_check_running: Mutex<()>,
     /// ADR-161: a smaller entry cap for the doctor's scan, so a test can reach it without 10 000 entries.
     #[cfg(feature = "test-utils")]
     pub(crate) doctor_scan_cap: Mutex<Option<usize>>,
+    /// ADR-194: other budgets for the scan's four phases, so a test can cut one of them.
+    #[cfg(feature = "test-utils")]
+    pub(crate) doctor_scan_budgets: Mutex<Option<[std::time::Duration; 4]>>,
     #[cfg(feature = "test-utils")]
     pub(crate) rekey_fault: Mutex<Option<crate::state::RekeyFault>>,
     #[cfg(feature = "test-utils")]
     pub(crate) move_fault: Mutex<Option<crate::state::MoveFault>>,
+    #[cfg(feature = "test-utils")]
+    pub(crate) memory_fault: Mutex<Option<crate::state::MemoryFault>>,
     #[cfg(feature = "test-utils")]
     pub(crate) destroy_fault: Mutex<Option<crate::state::DestroyFault>>,
     #[cfg(feature = "test-utils")]
@@ -25,6 +34,14 @@ pub struct StableState {
 }
 
 impl StableState {
+    /// Hold the one-at-a-time lock of `maintenance.backup_check`, as a running check does (test seam).
+    #[cfg(feature = "test-utils")]
+    pub fn hold_backup_check_for_test(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.backup_check_running
+            .lock()
+            .expect("backup check lock poisoned")
+    }
+
     /// Admit one `search.content` call for `key`, or say how many seconds until one would be admitted.
     /// A rejected call is **not** counted, so waiting out the window is always enough.
     pub fn content_search_admit(&self, key: &str, now: i64) -> Result<(), u64> {

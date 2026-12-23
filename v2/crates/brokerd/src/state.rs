@@ -577,6 +577,7 @@ type RotationPause = (usize, Arc<dyn Fn() + Send + Sync>);
 mod destroy;
 mod durable;
 mod machine_lock;
+mod memory_file;
 mod move_entry;
 mod node_gate;
 pub mod presence;
@@ -601,6 +602,8 @@ pub use machine_lock::{
     MachineLockPrepared, MachineLockStatus, RotationMachineLock, BIND_PREPARE_SECONDS,
     WARN_BIND_RECORD_DETACHED,
 };
+#[cfg(feature = "test-utils")]
+pub use memory_file::MemoryFault;
 #[cfg(feature = "test-utils")]
 pub use move_entry::MoveFault;
 pub use move_entry::MoveOutcome;
@@ -1346,6 +1349,7 @@ impl BrokerState {
             .write()
             .expect("locked_nodes poisoned")
             .insert(node_id.to_string());
+        self.drop_scan_cache_of(node_id);
         let mut hot = self.hot_keys.write().expect("hot keys poisoned");
         if let Some(bytes) = hot.get_mut(node_id) {
             bytes.zeroize();
@@ -1761,6 +1765,7 @@ impl BrokerState {
             .write()
             .expect("elevations poisoned")
             .clear();
+        self.drop_scan_cache();
     }
 
     pub fn is_elevated(&self, scope: &str, now: i64) -> bool {
@@ -1883,6 +1888,8 @@ impl BrokerState {
             .write()
             .expect("session last used poisoned")
             .clear();
+        // ADR-194: the doctor's digests and verdicts, and the key they are under, end with the unlock.
+        self.drop_scan_cache();
         // ADR-150: a confirmation belongs to a login, and no login outlives a lock.
         self.clear_reveal_confirmations();
         // ADR-079 (4a): last, once `locked` is already true. A value decrypted
@@ -2285,6 +2292,7 @@ impl BrokerState {
         // sitting in memory — drop it when its TTL ends, on this timer, not only
         // when somebody next asks about it.
         self.expire_staged_approvals(now);
+        self.expire_scan_cache(now);
         let last = *self.last_activity.read().expect("last activity poisoned");
         if last != 0 && now.saturating_sub(last) >= self.vault_idle_seconds() as i64 {
             self.session_lock(crate::session_watch::LockReason::Idle, now);

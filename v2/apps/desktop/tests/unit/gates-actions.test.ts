@@ -89,7 +89,7 @@ describe("Undo (entry.undo, ADR-086)", () => {
 });
 
 describe("Generate (util.generate, ADR-087)", () => {
-  it("asks the broker, with the length clamped to 8..128; the value is the caller's to show masked", async () => {
+  it("asks the broker, with the length clamped to 8..1024; the value is the caller's to show masked", async () => {
     b.utilGenerate.mockResolvedValue({ value: "fixture-generated-x", length: 24, symbols: true, pronounceable: false, entropyBits: 140 });
     const g = await write.generatePassword(asModel(fakeModel()), 24, true, false);
     expect(b.utilGenerate).toHaveBeenCalledExactlyOnceWith(24, true, false);
@@ -97,7 +97,7 @@ describe("Generate (util.generate, ADR-087)", () => {
     await write.generatePassword(asModel(fakeModel()), 3, false, true);
     expect(b.utilGenerate).toHaveBeenLastCalledWith(8, false, true);
     await write.generatePassword(asModel(fakeModel()), 9999, true, false);
-    expect(b.utilGenerate).toHaveBeenLastCalledWith(128, true, false);
+    expect(b.utilGenerate).toHaveBeenLastCalledWith(1024, true, false);
     await write.generatePassword(asModel(fakeModel()), Number.NaN, true, false);
     expect(b.utilGenerate).toHaveBeenLastCalledWith(20, true, false); // the broker's own default
   });

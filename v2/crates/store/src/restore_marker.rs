@@ -100,6 +100,13 @@ pub fn ticket_bytes(root_key: &[u8; 32], registry_json: &[u8], issued_at: i64) -
     serde_json::to_vec(&ticket).ok()
 }
 
+impl Ticket {
+    /// Whether this ticket was made for exactly these `registry.json` bytes.
+    pub fn names_registry(&self, registry_json: &[u8]) -> bool {
+        self.registry_sha256 == sha256_hex(registry_json)
+    }
+}
+
 /// Parse a ticket's bytes (from an archive). Structure only; the hmac is checked at the first unlock.
 pub fn parse_ticket(bytes: &[u8]) -> Option<Ticket> {
     let t: Ticket = serde_json::from_slice(bytes).ok()?;

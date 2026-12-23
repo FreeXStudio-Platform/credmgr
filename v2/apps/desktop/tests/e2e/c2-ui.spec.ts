@@ -47,7 +47,7 @@ test.describe("(a) one open entry holds secrets", () => {
   test("regression: the search route also leaves only the new entry's values", async ({ app }) => {
     await openWith(app, VAULT);
     await revealFirstOf(app, "alpha-key");
-    const box = app.page.locator('input[placeholder^="search"]');
+    const box = app.page.locator('.cm-searchinput');
     await box.fill("charlie");
     await app.page.locator(".cm-searchdrop").getByText("charlie-key").first().click();
     await entryOpened(app);

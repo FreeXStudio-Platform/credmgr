@@ -711,7 +711,16 @@ fn an_export_is_age_ciphertext_for_the_chosen_recipient_and_the_gates_are_in_fro
     let owner = login(&state);
     let key = enrol_first_key(&state, &owner);
     create_node(&state, &owner, "acme");
-    create_entry(&state, &owner, "acme", "database", "export-value-one");
+    let database = create_entry(&state, &owner, "acme", "database", "export-value-one");
+    call(
+        &state,
+        &owner,
+        NOW,
+        "entry.about_set",
+        json!({ "node": "acme", "entry": database, "note": "export-note-one",
+                "generation": generation(&state, &owner, "acme") }),
+    )
+    .unwrap();
     create_entry(
         &state,
         &owner,
@@ -771,7 +780,9 @@ fn an_export_is_age_ciphertext_for_the_chosen_recipient_and_the_gates_are_in_fro
     );
     let blob = String::from_utf8_lossy(&cipher).to_string();
     assert!(
-        !blob.contains("export-value-one") && !blob.contains("JBSWY3"),
+        !blob.contains("export-value-one")
+            && !blob.contains("export-note")
+            && !blob.contains("JBSWY3"),
         "ciphertext, not text"
     );
     assert!(
@@ -818,6 +829,17 @@ fn an_export_is_age_ciphertext_for_the_chosen_recipient_and_the_gates_are_in_fro
     assert!(
         text.contains("export-value-one"),
         "the value is in the archive"
+    );
+    let exported = doc["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == json!(database))
+        .unwrap();
+    assert_eq!(
+        exported["about"],
+        json!({ "description": null, "url": null, "note": "export-note-one", "favourite": false }),
+        "ADR-193: what the owner wrote goes with the project"
     );
     assert!(
         !text.contains("JBSWY3"),

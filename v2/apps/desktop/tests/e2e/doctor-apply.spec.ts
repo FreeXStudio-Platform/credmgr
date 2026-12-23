@@ -1,5 +1,5 @@
 /**
- * ADR-169: Tidy up › Apply all moves (vault_doctor_apply).
+ * ADR-169: Check-up › Apply all moves (vault_doctor_apply).
  *
  * The confirm lists every move before anything is sent; Apply sends exactly the report's move proposals (entry, from, to, the generation the
  * scan read) in one bridge call; Cancel sends nothing; afterwards the scan runs again and the entry is in its new project.  No value is shown.
@@ -14,8 +14,8 @@ const HOOK = { id: "e-g2", name: "atlas-hook", type: "api", sensitivity: "low", 
 test("Apply all moves lists each move, sends nothing until Apply, then sends the plan the scan showed", async ({ app }) => {
   const broker = await openWithExtra(app, "global", [HOOK]);
   await openSettings(app, "Maintenance");
-  await app.page.getByRole("button", { name: "Tidy up…" }).click();
-  const tidy = app.screen("S22 Tidy up");
+  await app.page.getByRole("button", { name: "Check now" }).click();
+  const tidy = app.screen("S22 Check-up");
   await expect(tidy).toBeVisible();
   await expect(tidy.locator('[data-tidy-summary="true"]')).toBeVisible();
 
@@ -54,5 +54,11 @@ test("Apply all moves lists each move, sends nothing until Apply, then sends the
   // The scan ran again and the confirm is gone; no value reached the page.
   await expect.poll(async () => (await broker.calls("vault_doctor_scan")).length).toBe(2);
   await expect(confirm).toHaveCount(0);
+  // The moves can be undone, with the plan the broker answered.
+  await tidy.getByRole("button", { name: "Undo these moves" }).click();
+  await expect(notice(app)).toContainText("moved back.");
+  expect(await broker.calls("vault_doctor_apply")).toHaveLength(2);
+  expect((await broker.state()).entries.global.map((e: { id: string }) => e.id)).toContain("e-g2");
+  await expect(tidy.locator("[data-tidy-undo]")).toHaveCount(0);
   expect(await app.page.content()).not.toContain(HOOK.value);
 });

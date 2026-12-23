@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-core"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "base32",
  "base64 0.22.1",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-ipc"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "libc",
  "zeroize",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-paths"
-version = "2.11.0"
+version = "2.12.0"
 
 [[package]]
 name = "crossbeam-channel"
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "2.11.0"
+version = "2.12.0"
 dependencies = [
  "base64 0.22.1",
  "block2",

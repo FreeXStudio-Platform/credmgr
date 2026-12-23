@@ -35,6 +35,17 @@ fn parse_backup_timestamp(file_name: &str) -> Option<i64> {
         .and_then(|s| s.parse::<i64>().ok())
 }
 
+/// ADR-194: the time a backup's bare file name carries, for a name a client sent: digits only, so it can hold no path.
+pub fn backup_time_of(file_name: &str) -> Option<i64> {
+    let digits = file_name
+        .strip_prefix("credmgr-backup-")?
+        .strip_suffix(".enc")?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
 /// Every file in `backups_dir()` matching this op's own naming scheme,
 /// oldest first — never a manually renamed or placed file (ADR-054's
 /// retention-pruning safety property).

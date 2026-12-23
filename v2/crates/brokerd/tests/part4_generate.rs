@@ -42,10 +42,10 @@ fn options_are_honoured_and_the_length_bounds_are_enforced() {
     let pron = gen_as_owner(&f, &owner, json!({ "length": 20, "pronounceable": true })).unwrap();
     assert_eq!(pron["value"].as_str().unwrap().matches('-').count(), 4);
     assert!(gen_as_owner(&f, &owner, json!({ "length": 8 })).is_ok());
-    assert!(gen_as_owner(&f, &owner, json!({ "length": 128 })).is_ok());
+    assert!(gen_as_owner(&f, &owner, json!({ "length": 1024 })).is_ok());
     for bad in [
         json!({ "length": 7 }),
-        json!({ "length": 129 }),
+        json!({ "length": 1025 }),
         json!({ "length": -1 }),
         json!({ "length": "20" }),
         json!({ "symbols": "yes" }),
@@ -120,7 +120,7 @@ fn the_value_reaches_a_field_only_through_the_broker_and_never_the_audit_log() {
 #[test]
 fn hex_makes_lower_case_hex_of_the_asked_length_and_refuses_a_contradiction() {
     let (f, owner, _) = with_acme();
-    for length in [8usize, 20, 64, 128] {
+    for length in [8usize, 20, 64, 1024] {
         let r = gen_as_owner(&f, &owner, json!({ "hex": true, "length": length })).unwrap();
         let v = r["value"].as_str().unwrap();
         assert_eq!(v.len(), length);
@@ -141,7 +141,7 @@ fn hex_makes_lower_case_hex_of_the_asked_length_and_refuses_a_contradiction() {
     // Same bounds as every other mode; contradictions are refused.
     for bad in [
         json!({ "hex": true, "length": 7 }),
-        json!({ "hex": true, "length": 129 }),
+        json!({ "hex": true, "length": 1025 }),
         json!({ "hex": "yes" }),
         json!({ "hex": true, "pronounceable": true }),
         json!({ "hex": true, "symbols": true }),
@@ -153,4 +153,34 @@ fn hex_makes_lower_case_hex_of_the_asked_length_and_refuses_a_contradiction() {
     let a = gen_as_owner(&f, &owner, json!({ "hex": true })).unwrap();
     let b = gen_as_owner(&f, &owner, json!({ "hex": true })).unwrap();
     assert_ne!(a["value"], b["value"]);
+}
+
+#[test]
+fn base64url_makes_url_safe_text_of_the_asked_length_and_refuses_a_contradiction() {
+    let (f, owner, _) = with_acme();
+    for length in [8usize, 43, 1024] {
+        let r = gen_as_owner(&f, &owner, json!({ "base64url": true, "length": length })).unwrap();
+        let v = r["value"].as_str().unwrap();
+        assert_eq!(v.len(), length);
+        assert!(v
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+        assert_eq!(r["base64url"], true);
+        assert_eq!(r["hex"], false);
+        assert_eq!(r["symbols"], false);
+        assert_eq!(r["entropyBits"], (length * 6) as u64);
+    }
+    let plain = gen_as_owner(&f, &owner, json!({})).unwrap();
+    assert_eq!(plain["base64url"], false);
+    gen_as_owner(&f, &owner, json!({ "base64url": true, "symbols": false })).expect("no conflict");
+    for bad in [
+        json!({ "base64url": true, "symbols": true }),
+        json!({ "base64url": true, "pronounceable": true }),
+        json!({ "base64url": true, "hex": true }),
+        json!({ "base64url": "yes" }),
+        json!({ "base64url": true, "length": 1025 }),
+    ] {
+        let r = gen_as_owner(&f, &owner, bad.clone());
+        assert!(matches!(r, Err(OpError::Malformed(_))), "{bad}: {r:?}");
+    }
 }

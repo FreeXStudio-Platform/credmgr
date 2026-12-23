@@ -195,6 +195,6 @@ describe("the template", () => {
     expect(read("src/design/screens/S1-rail.html")).toContain("{{onNodeFilter}}");
     expect(read("src/design/screens/S4-inspector.html")).toContain("{{onNodeFind}}");
     expect(read("src/design/screens/S12-settings.html")).toContain("{{arRun}}");
-    expect(read("src/design/screens/S1-header.html")).toContain('placeholder="search… or #ref  /"');
+    expect(read("src/design/screens/S1-header.html")).toContain('placeholder="Search or type a command"');
   });
 });

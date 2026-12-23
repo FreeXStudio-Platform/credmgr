@@ -461,6 +461,8 @@ fn record_decision(
             Ok(answer) if op.starts_with("agent.token_") && op != "agent.token_status" => {
                 crate::ops::agent_token_audit_detail(op, answer)
             }
+            // ADR-193: which of the four fields, never their text.
+            Ok(_) if op == "entry.about_set" => crate::ops::node_memory::about_audit_detail(params),
             Ok(_) => {
                 let reason = params
                     .get("reason")

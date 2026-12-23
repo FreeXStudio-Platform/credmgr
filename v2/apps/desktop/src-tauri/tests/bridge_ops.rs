@@ -366,6 +366,14 @@ fn realistic(op: &str) -> Value {
         }),
         // ADR-167 (`ops/tags_ops.rs`) and ADR-168 (`ops/merge_ops.rs`): names, ids and keys, never a value. The
         // every-command sweep (ADR-164) refuses a dead fake broker, so each op it calls needs a shape.
+        "entry.about_set" => json!({
+            "node": "acme", "entry": "e1", "generation": 8,
+            "about": { "description": "Deploys the site", "url": null, "note": null, "favourite": true }
+        }),
+        "maintenance.backup_check" => json!({
+            "file": "backup-1.age", "createdAt": 1_760_000_000, "restorable": true, "problems": [],
+            "complete": true, "projects": 3, "entries": 12, "needsVaultPassphrase": true
+        }),
         "entry.tag_set" => {
             json!({ "node": "acme", "entry": "e1", "generation": 5, "tags": ["prod"] })
         }
@@ -913,7 +921,16 @@ fn totp_search_and_audit_send_their_own_params() {
         "wired now, refused broker-side until presence exists"
     );
 
-    block_on(commands::search_at(&s, sock(&b), "deploy".into())).unwrap();
+    block_on(commands::search_at(
+        &s,
+        sock(&b),
+        "deploy".into(),
+        None,
+        None,
+        None,
+        None,
+    ))
+    .unwrap();
     assert_frame(&b, 3, "search", json!({ "term": "deploy" }));
 
     block_on(commands::audit_tail_at(&s, sock(&b), None)).unwrap();
@@ -944,6 +961,7 @@ fn maintenance_sends_its_own_params_and_omits_every_unset_option() {
         None,
         None,
         None,
+        None,
     ))
     .unwrap();
     assert_frame(&b, 2, "maintenance.doctor", json!({}));
@@ -955,13 +973,14 @@ fn maintenance_sends_its_own_params_and_omits_every_unset_option() {
         Some(true),
         Some("pw".into()),
         Some(true),
+        Some("acme".into()),
     ))
     .unwrap();
     assert_frame(
         &b,
         3,
         "maintenance.doctor",
-        json!({ "apply": false, "rebuildRegistry": true, "passphrase": "pw", "purgeExpiredSeals": true }),
+        json!({ "apply": false, "rebuildRegistry": true, "passphrase": "pw", "purgeExpiredSeals": true, "setAsideMemory": "acme" }),
     );
 
     block_on(commands::maintenance_backup_at(
@@ -1057,6 +1076,7 @@ fn util_generate_sends_only_the_options_it_was_given_and_returns_the_value_untou
         None,
         None,
         None,
+        None,
     ))
     .unwrap();
     assert_frame(&b, 1, "util.generate", json!({}));
@@ -1068,6 +1088,7 @@ fn util_generate_sends_only_the_options_it_was_given_and_returns_the_value_untou
         Some(32),
         Some(false),
         Some(true),
+        None,
         None,
     ))
     .unwrap();
@@ -1084,6 +1105,7 @@ fn util_generate_sends_only_the_options_it_was_given_and_returns_the_value_untou
         Some(false),
         None,
         Some(true),
+        None,
     ))
     .unwrap();
     assert_frame(
@@ -1950,7 +1972,7 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "search",
-        commands::search_at(&s, socket.clone(), "t".into())
+        commands::search_at(&s, socket.clone(), "t".into(), None, None, None, None)
     );
     sweep!(
         "audit_tail",
@@ -1966,7 +1988,7 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "maintenance_doctor",
-        commands::maintenance_doctor_at(&s, socket.clone(), None, None, None, None)
+        commands::maintenance_doctor_at(&s, socket.clone(), None, None, None, None, None)
     );
     sweep!(
         "maintenance_backup",
@@ -1974,7 +1996,7 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "util_generate",
-        commands::util_generate_at(&s, socket.clone(), None, None, None, None)
+        commands::util_generate_at(&s, socket.clone(), None, None, None, None, None)
     );
     sweep!(
         "entry_alias",
@@ -2026,7 +2048,16 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "entry_search",
-        commands::entry_search_at(&s, socket.clone(), "acme".into(), "k".into(), None)
+        commands::entry_search_at(
+            &s,
+            socket.clone(),
+            "acme".into(),
+            "k".into(),
+            None,
+            None,
+            None,
+            None
+        )
     );
     sweep!(
         "entry_get_by_ref",
@@ -2034,7 +2065,25 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "vault_doctor_scan",
-        commands::vault_doctor_scan_at(&s, socket.clone(), None, None, None)
+        commands::vault_doctor_scan_at(&s, socket.clone(), None, None, None, None)
+    );
+    sweep!(
+        "entry_about_set",
+        commands::entry_about_set_at(
+            &s,
+            socket.clone(),
+            "acme".into(),
+            "e1".into(),
+            7,
+            None,
+            None,
+            None,
+            Some(true)
+        )
+    );
+    sweep!(
+        "maintenance_backup_check",
+        commands::maintenance_backup_check_at(&s, socket.clone(), "p".into(), None)
     );
     sweep!(
         "entry_tag_set",
@@ -2173,7 +2222,7 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "audit_report",
-        commands::audit_report_at(&s, socket.clone(), 0, 1, None)
+        commands::audit_report_at(&s, socket.clone(), 0, 1, None, None)
     );
     sweep!(
         "node_gate_enroll_begin",
@@ -2336,6 +2385,9 @@ fn the_quick_win_commands_send_their_own_params_and_omit_every_unset_option() {
         "acme".into(),
         "str".into(),
         None,
+        None,
+        None,
+        None,
     ))
     .unwrap();
     assert_frame(
@@ -2397,6 +2449,109 @@ fn entry_move_sends_its_own_params_omits_an_unset_reason_and_passes_the_audit_id
 }
 
 #[test]
+fn the_search_filters_the_details_and_the_backup_check_send_exactly_what_was_given() {
+    // ADR-193, ADR-194, ADR-195.
+    let broker = realistic_broker();
+    let s = logged_in(&broker);
+    block_on(commands::search_at(
+        &s,
+        sock(&broker),
+        "".into(),
+        Some("prod".into()),
+        Some("wallet".into()),
+        Some(true),
+        Some(true),
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        1,
+        "search",
+        json!({ "term": "", "tag": "prod", "type": "wallet", "favourite": true, "unused": true }),
+    );
+    block_on(commands::entry_search_at(
+        &s,
+        sock(&broker),
+        "acme".into(),
+        "k".into(),
+        None,
+        Some("api".into()),
+        None,
+        Some(true),
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        2,
+        "entry.search",
+        json!({ "node": "acme", "term": "k", "type": "api", "unused": true }),
+    );
+    // An empty text clears, so it must reach the broker; what was not given must not.
+    block_on(commands::entry_about_set_at(
+        &s,
+        sock(&broker),
+        "acme".into(),
+        "e1".into(),
+        7,
+        Some("Deploys the site".into()),
+        Some("".into()),
+        None,
+        None,
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        3,
+        "entry.about_set",
+        json!({ "node": "acme", "entry": "e1", "generation": 7, "description": "Deploys the site", "url": "" }),
+    );
+    block_on(commands::maintenance_backup_check_at(
+        &s,
+        sock(&broker),
+        "pw".into(),
+        Some("backup-1.age".into()),
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        4,
+        "maintenance.backup_check",
+        json!({ "passphrase": "pw", "file": "backup-1.age" }),
+    );
+    block_on(commands::audit_report_at(
+        &s,
+        sock(&broker),
+        1,
+        2,
+        None,
+        Some(true),
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        5,
+        "audit.report",
+        json!({ "from": 1, "to": 2, "usage": true }),
+    );
+    block_on(commands::util_generate_at(
+        &s,
+        sock(&broker),
+        Some(1024),
+        None,
+        None,
+        None,
+        Some(true),
+    ))
+    .unwrap();
+    assert_frame(
+        &broker,
+        6,
+        "util.generate",
+        json!({ "length": 1024, "base64url": true }),
+    );
+}
+
+#[test]
 fn vault_doctor_scan_sends_only_the_windows_it_is_given_and_answers_the_report_as_is() {
     // ADR-161.
     let broker = realistic_broker();
@@ -2404,6 +2559,7 @@ fn vault_doctor_scan_sends_only_the_windows_it_is_given_and_answers_the_report_a
     let r = block_on(commands::vault_doctor_scan_at(
         &s,
         sock(&broker),
+        None,
         None,
         None,
         None,
@@ -2417,13 +2573,14 @@ fn vault_doctor_scan_sends_only_the_windows_it_is_given_and_answers_the_report_a
         Some(90),
         Some(7),
         Some(true),
+        Some(true),
     ))
     .unwrap();
     assert_frame(
         &broker,
         2,
         "vault.doctor_scan",
-        json!({ "staleDays": 90, "expiringDays": 7, "includeDismissed": true }),
+        json!({ "staleDays": 90, "expiringDays": 7, "includeDismissed": true, "fresh": true }),
     );
     assert!(
         !desktop_lib::commands::AUDIT_PASSTHROUGH.contains(&"vault.doctor_scan"),
@@ -2560,9 +2717,11 @@ fn an_agent_token_goes_to_the_concealed_clipboard_never_to_the_webview() {
         Some(3600),
     ))
     .unwrap();
+    // The clock is asked for before the token is made.
+    assert_eq!(b.received()[1]["op"], "settings.get");
     assert_frame(
         &b,
-        1,
+        2,
         "agent.token_issue",
         json!({ "node": "acme", "label": "ci", "capabilities": ["list", "read"], "expiresIn": 3600 }),
     );
@@ -2571,7 +2730,8 @@ fn an_agent_token_goes_to_the_concealed_clipboard_never_to_the_webview() {
         "{v}"
     );
     assert_eq!(v["copied"], json!(true));
-    assert_eq!(v["clearAfterSeconds"], json!(30));
+    // The stand-in answers 15 for every setting.
+    assert_eq!(v["clearAfterSeconds"], json!(15));
     assert_eq!(v["id"], json!("a_00000000000000a1"));
     let pasted = board.snapshot();
     assert_eq!(pasted.text.as_deref(), Some(AGENT_BEARER));
@@ -2588,7 +2748,7 @@ fn an_agent_token_goes_to_the_concealed_clipboard_never_to_the_webview() {
     .unwrap();
     assert_frame(
         &b,
-        2,
+        4,
         "agent.token_rotate",
         json!({ "id": "a_00000000000000a1" }),
     );
@@ -2642,7 +2802,10 @@ fn an_agent_token_that_cannot_be_copied_is_revoked_not_shown() {
     let ops: Vec<String> = (0..odd_named.received().len())
         .filter_map(|i| odd_named.op_on(i))
         .collect();
-    assert_eq!(ops, ["agent.token_issue", "agent.token_revoke"]);
+    assert_eq!(
+        ops,
+        ["settings.get", "agent.token_issue", "agent.token_revoke"]
+    );
     assert_eq!(board.snapshot().writes, 0);
 
     // A real lock while the broker answers: the ticket taken before dispatch is stale by the time
@@ -2693,7 +2856,10 @@ fn an_agent_token_that_cannot_be_copied_is_revoked_not_shown() {
     let ops: Vec<String> = (0..slow.received().len())
         .filter_map(|i| slow.op_on(i))
         .collect();
-    assert_eq!(ops, ["agent.token_issue", "agent.token_revoke"]);
+    assert_eq!(
+        ops,
+        ["settings.get", "agent.token_issue", "agent.token_revoke"]
+    );
 
     // The next login revokes it, and only once.
     // The queue lives on the session that minted the token.
@@ -2704,6 +2870,7 @@ fn an_agent_token_that_cannot_be_copied_is_revoked_not_shown() {
     assert_eq!(
         ops,
         [
+            "settings.get",
             "agent.token_issue",
             "agent.token_revoke",
             "vault.unlock",

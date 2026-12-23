@@ -109,7 +109,7 @@ export const gatesMethods = {
     this._tfRetry = null;
     const secs = given && Number.isFinite(given.expiresIn) && given.expiresIn > 0 ? given.expiresIn : 0;
     // A project's own code opens that project only, so the vault-wide countdown is not started by it.
-    const back = ['grant', 'move', 'agentToken', 'agentProject'].includes(t.back) ? t.back : null; // the dialog the refusal came from still holds what was typed
+    const back = ['grant', 'move', 'agentToken', 'agentProject', 'nodeOpts'].includes(t.back) ? t.back : null; // the dialog the refusal came from still holds what was typed
     this.setState({ dialog: retry ? null : back, tf: null, ...(t.scope ? {} : { tfUntil: secs ? Date.now() + secs * 1000 : 0, tfNow: Date.now() }) });
     if(secs && !t.scope) this.tfTick();
     if(retry) retry();

@@ -88,7 +88,7 @@ test("copy goes through the shell: the value is on the (modelled) concealed past
   expect(app.shim.clipboard.history.map((h: { kind: string }) => h.kind)).toEqual(["secret", "clear"]);
 });
 
-test("Operations against the real vault: Verify says what the broker found, Doctor has nothing to fix, Back up writes an encrypted archive inside the vault directory", async ({ app }) => {
+test("Operations against the real vault: Check-up looks at the files and the entries and changes nothing, Back up writes an encrypted archive inside the vault directory", async ({ app }) => {
   const { page } = app;
   const value = fixtureSecret("backed-up-value");
   const backupPhrase = fixtureSecret("backup-phrase");
@@ -97,22 +97,18 @@ test("Operations against the real vault: Verify says what the broker found, Doct
 
   await openFromMenu(app, "Operations");
   await expect(app.screen("S14 Operations")).toBeVisible();
-  const result = page.locator('[data-ops-result="true"]');
-  await page.getByRole("button", { name: "Verify integrity" }).click();
-  await expect(result).toContainText("ok · 2 nodes checked");
-  expect(app.frames("maintenance.verify")).toHaveLength(1);
-
-  await page.getByRole("button", { name: "Doctor", exact: true }).click();
-  await expect(result).toContainText("Doctor · checked");
+  await page.getByRole("button", { name: "Check-up" }).click();
+  const check = app.screen("S22 Check-up");
+  await expect(check).toContainText("There is no backup yet."); // from the real doctor's answer
+  await expect(check.locator("[data-check-answer]")).toContainText("attention");
+  expect(app.frames("vault.doctor_scan")).toHaveLength(1);
   expect(app.frames("maintenance.doctor").map((f) => f.params)).toEqual([{ apply: false }]); // a dry run first; a plain run never asks for the purge list
-  await expect(result.getByRole("button")).toHaveCount(0); // nothing to apply on a healthy vault
+  await expect(check.getByRole("button", { name: "Fix what is safe…" })).toHaveCount(0); // nothing to apply on a healthy vault
   await page.keyboard.press("Escape");
 
   const settings = await openSettings(app, "Backup");
-  await expect(page.locator(".k-chip", { hasText: "ok · 2 nodes checked" })).toBeVisible(); // the answer Operations just got
-  await page.getByRole("button", { name: "Verify now" }).click();
-  await expect.poll(() => app.frames("maintenance.verify").length).toBe(2);
-  await expect(page.locator(".k-chip", { hasText: "ok · 2 nodes checked" })).toBeVisible();
+  await expect(page.locator(".k-chip", { hasText: "ok · 2 nodes checked" })).toBeVisible(); // the check the first visit runs by itself
+  expect(app.frames("maintenance.verify")).toHaveLength(1);
   await page.getByRole("button", { name: "Back up now" }).click();
   const prompt = app.screen("Passphrase prompt");
   await prompt.getByLabel("backup passphrase", { exact: true }).fill(backupPhrase);
@@ -133,10 +129,19 @@ test("Operations against the real vault: Verify says what the broker found, Doct
   const bytes = readFileSync(answer.path);
   expect(bytes.includes(Buffer.from(value))).toBe(false);
   expect(bytes.includes(Buffer.from(backupPhrase))).toBe(false);
+
+  // Test a backup: the broker opens the archive it just wrote, with this passphrase, and restores nothing
+  await page.getByRole("button", { name: "Check now" }).click();
+  const check2 = app.screen("S22 Check-up");
+  await check2.getByRole("button", { name: "Test a backup…" }).click();
+  await prompt.getByLabel("backup passphrase", { exact: true }).fill(backupPhrase);
+  await prompt.getByRole("button", { name: "Test", exact: true }).click();
+  await expect(check2.locator("[data-backup-test]")).toContainText("opens with that passphrase", KDF);
+  await expect(check2.locator("[data-backup-test]")).toContainText("1 entry");
   const dump = await app.pageDump();
   expect(dump).not.toContain(backupPhrase);
   expect(dump).not.toContain(value);
-  await closeSettings(app);
+  await page.keyboard.press("Escape");
 });
 
 async function backUpNow(app: RealApp): Promise<{ settings: Locator; answer: any }> {

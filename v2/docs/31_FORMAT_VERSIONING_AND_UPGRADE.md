@@ -100,7 +100,7 @@ Every path is a method of `VaultPaths` unless noted.
 | V12 | `nodes/<id>/entries/<eid>.env` | `CMV2` envelope (`core/src/envelope.rs:1-15`) | version byte 1 (raw value) or 2 (field document), inside the AAD | AEAD | entry ops → reveal | yes |
 | V13 | `nodes/<id>/pending/<eid>.env` and `<eid>.meta.json` | envelope; JSON `{v, name, type, sensitivity, fieldCount, created}` (`tray.rs:36-48`) | envelope byte; `v: 1` | AEAD; the sidecar is untrusted by design (ADR-069) | locked writes → `vault.pending_accept` | yes |
 | V14 | `nodes/<id>/notes.env` | envelope, version 1 | byte | AEAD; digest in the manifest | `notes.write` → `notes.read` | yes |
-| V15 | `nodes/<id>/merge.env` | envelope (ADR-168) | byte | AEAD; digest `mergeSha256` in the manifest | `merge.*` → `merge.*` | yes |
+| V15 | `nodes/<id>/merge.env` | envelope (ADR-168); from 2.12.0 also shape 2 with descriptions, addresses, notes and favourites (ADR-193), which older 2.x builds refuse to read and carry untouched | byte | AEAD; digest `mergeSha256` in the manifest | `merge.*` → `merge.*` | yes |
 | V16 | `nodes/<id>/manifest.json` | JSON body + `hmac` (`manifest.rs:28-119`) | **none** | HMAC over the re-serialised body; cross-bound by V3 | persist → unlock, locked reads | yes |
 | V17 | `totp/<node>/<item>.env` | reserved, unused (`02_ARCHITECTURE.md §7`) | — | — | none | — |
 | V18 | `audit/YYYY-MM.log` | JSON lines, hash-chained (`store/src/audit.rs:60-97`) | none | chain + V19 | every request → `credmgr verify`, `audit.*` | yes |
@@ -114,6 +114,8 @@ Every path is a method of `VaultPaths` unless noted.
 | V26 | `move-pending/<eid>/` (`from.manifest`, `to.manifest`, `plan.sealed`) | transient (ADR-158) | plan sealed | AEAD | `entry.move` → its recovery | no |
 | V27 | `orphan-destroy.pending` | JSON journal `{v, entries, archives}` sealed under RK (`paths.rs:213-217`, `destroy.rs:60-70`) | `v` | AEAD | `orphan.destroy` → its recovery | no |
 | V28 | `run/broker.sock`, `run/rotation.lock` | socket; empty lock file | — | — | runtime | no |
+| V30 | `registry.intent` | transient (ADR-196): JSON `{intent, hmac}`; the signed text is `{v, vaultGeneration, registrySha256, manifests{<node>: [{generation, manifestHmac}]}}` (`store/src/write_intent.rs`) | `v: 1` | HMAC `write-intent/v1` | a save that puts a manifest more than one generation ahead of V3 → unlock after a crash; builds up to 2.11.0 never open it | no; a backup levels the disk first, and the copy of §6.3 must too |
+| V31 | `nodes/<id>/merge.env.prev` | the previous V15, kept while a new one is being committed (ADR-193) | as V15 | as V15: accepted only when its digest is the recorded one | a write of V15 → settled at load, re-key, rotation, seal and backup; older builds never open it | no; settled before a backup |
 
 Inside V3, the documents with their own versions: the gate (`gate.twofa`, `v: 1`), each sealed record (`v: 1`). The
 switchboard settings (ADR-155) and app preferences are fields of `global`'s policy in V3; tags and aliases are fields
@@ -261,6 +263,7 @@ verify; it does not mean an older build keeps the change (§2).
 | `2.9.1` (2026-12-15; unsigned; dependency patch) | 2 | none: only third-party crates in the desktop shell changed (cookie, url, pin-project-lite); no vault, wire or file format changed | `CHANGELOG.md` `[2.9.1]` |
 | `2.10.0` (2026-12-23; unsigned) | 2 | none: turning the vault gate off (ADR-191) leaves the registry's `gate.twofa` absent, which every 2.x build already reads as "no gate" | `CHANGELOG.md` `[2.10.0]` |
 | `2.11.0` (2026-12-23; unsigned) | 2 | none: `presence.recover` (ADR-192) leaves an empty presence-key list, which every 2.x build already reads as "none enrolled" | `CHANGELOG.md` `[2.11.0]` |
+| `2.12.0` (2026-12-24; unsigned) | 2 | ADR-193: V15 shape 2, V31; ADR-196: V30. Older 2.x builds carry both untouched | `CHANGELOG.md` `[2.12.0]` |
 | the release that ships X17 (planned; ADR-189) | **3** | §6.6: wrap header v2 (V6–V8), registry `keystore` record and `vaultId`, durable agent tokens (`30` A-2), the settings `vault.folderScope` and `vault.loginBinding`, V29, per-vault counter S10, `vault.id` for every vault, rotation commit v2; from `33`: per-node `agentSecrets`, `use` in grant scopes and in agent-token `caps`, `vault.newNodeAgentSecrets`; **if they ship in 2.0.0**: `retiredRefHighWater` (number references, `33` R-12) and ADR-179's `auditSerialisedSince` with the audit-log meaning change (else each takes a later bump of its own); plus whatever else lands before the release, folded into 3 if it lands before 3 ships | this document; `29`; `30`; `33` §7; ADR-179 |
 
 The beta.1 → rc.3 rows share `format: 2` although an rc.3 vault holds state a beta.1 build would drop on its next

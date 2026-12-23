@@ -35,7 +35,9 @@
 //!   (the previous signed registry pair, and a manifest exactly one
 //!   generation ahead of its binding, are both accepted — each is still
 //!   authenticated under the root key, and the external counter still
-//!   refuses anything older than the last completed write).
+//!   refuses anything older than the last completed write). A manifest
+//!   further ahead is accepted only when a signed intent, written before it,
+//!   names exactly it and exactly this registry (ADR-196).
 //! * The vault gate is persisted in the registry's `gate.twofa` field
 //!   (ADR-064) — its TOTP secret sealed under a root-derived key, recovery
 //!   codes as the SHA-256 hashes the broker already keeps, and the last
@@ -63,9 +65,10 @@ use credmgr_store::error::StoreError;
 use credmgr_store::generation::{FileGenerationCounter, GenerationCounter, VAULT_GENERATION};
 use credmgr_store::manifest::{ManifestBody, ManifestDoc};
 use credmgr_store::registry_file::{
-    self, CreatedByHuman, GateDoc, GrantDoc, NodeDoc, RegistryDocument, REGISTRY_FORMAT,
-    SEALED_RECORD_VERSION,
+    self, CreatedByHuman, GateDoc, GrantDoc, ManifestBinding, NodeDoc, RegistryDocument,
+    REGISTRY_FORMAT, SEALED_RECORD_VERSION,
 };
+use credmgr_store::write_intent::{self, RegistryId};
 use credmgr_store::{atomic, manifest};
 
 use super::GATE_UNLOCK_TTL_SECONDS;
@@ -163,7 +166,8 @@ pub enum GateRecoverError {
 pub enum PersistFault {
     /// After every node key and every manifest is written, before the registry.
     /// The manifests are one generation ahead of the registry that binds them —
-    /// the interrupted-write shape the loader accepts (ADR-063).
+    /// the interrupted-write shape the loader accepts (ADR-063) — or further, and
+    /// then the write intent names them (ADR-196).
     BeforeRegistry,
     /// After the registry pair is written, before the external counter moves.
     AfterRegistryBeforeCounter,
@@ -172,6 +176,12 @@ pub enum PersistFault {
     /// The seal and restore that called it must roll their memory and their
     /// files back — the path a crash never takes.
     FailBeforeRegistry,
+    /// ADR-196: the write intent is on disk (when this write needs one), no manifest is.
+    AfterIntent,
+    /// ADR-196: one manifest of the write is on disk, the others are not.
+    AfterFirstManifest,
+    /// ADR-196: everything is committed, the counter included, and the intent is still there.
+    BeforeIntentCleared,
 }
 
 /// The complete next on-disk state, computed but not yet written — see
@@ -194,6 +204,8 @@ pub(super) struct LoadedVault {
     public_only: Vec<(String, PublicKey)>,
     gates: Vec<(String, GateEnrollment, Option<u64>)>,
     highest_ref: u32,
+    /// ADR-196: a manifest was accepted on the word of `registry.intent`, so the file stays until the next write.
+    pub intent_in_use: bool,
 }
 
 impl BrokerState {
@@ -429,10 +441,20 @@ impl BrokerState {
         crate::format3_seams::agent_tokens_loaded(&self.tokens, &loaded.doc);
         *self.registry_meta.write().expect("registry meta poisoned") = loaded.doc;
         self.durable.store(true, Ordering::SeqCst);
+        // ADR-196: an intent nothing on disk needed is left over from a write that finished, or was never its own.
+        if !loaded.intent_in_use {
+            write_intent::clear(&self.paths);
+        }
         // ADR-079: finish what an interrupted seal or restore left on the file
         // system. After everything signed has verified; best effort; it never
         // fails the unlock and never writes signed state.
         self.housekeep_after_load();
+        // ADR-193: and a project memory whose write did not commit gets its committed file back. Best effort: until
+        // it is settled the reader takes whichever file the manifest names.
+        {
+            let held = self.lock_persist();
+            let _ = self.settle_memories_locked(&held, root_key, None);
+        }
         // ADR-131: and finish a destroy of sealed entries the process did not live to finish.
         self.finish_interrupted_destroy(root_key);
         Ok(())
@@ -456,7 +478,7 @@ impl BrokerState {
             if std::env::var(ACCEPT_MISSING_COUNTER_ENV).as_deref() == Ok("1") {
                 return self.verify_registry_and_rest(
                     root_key,
-                    registry_file::load(&self.paths, root_key)?,
+                    registry_file::load_identified(&self.paths, root_key)?,
                 );
             }
             // ADR-148 amendment (K-23 (e)): a restore-scoped acceptance. `credmgr restore` wrote a
@@ -474,7 +496,7 @@ impl BrokerState {
             }
             let marker = atomic::read(&marker_path)?;
             let registry_json = atomic::read(&self.paths.registry())?;
-            let doc = registry_file::load(&self.paths, root_key)?;
+            let (doc, id) = registry_file::load_identified(&self.paths, root_key)?;
             let generation = credmgr_store::restore_marker::check_marker(
                 root_key,
                 &marker,
@@ -493,7 +515,7 @@ impl BrokerState {
                     ),
                 )
             })?;
-            let loaded = self.verify_registry_and_rest(root_key, doc)?;
+            let loaded = self.verify_registry_and_rest(root_key, (doc, id))?;
             // Consumed once: the counter first (so a crash between the two leaves a counter, which then
             // decides, and the marker is never consulted again), then the marker.
             counter.write(root_key, VAULT_GENERATION, generation)?;
@@ -501,35 +523,45 @@ impl BrokerState {
             return Ok(loaded);
         };
 
-        // Review H2: `registry.json`/`registry.sig` are two writes. If the
-        // current pair does not verify, the previous complete pair is tried
-        // — and used only if it is not older than the last completed write.
-        let doc = match registry_file::load(&self.paths, root_key) {
-            Ok(doc) => doc,
-            // ADR-079: a registry that authenticates but is a NEWER format is not
-            // an interrupted write — it is a vault a newer CredMgr wrote. Falling
-            // back to the previous pair would quietly open the older state of a
-            // vault whose newer state this build cannot read, and the next write
-            // would drop what it could not see. Refused by name instead.
-            Err(primary @ StoreError::RegistryFormatTooNew { .. }) => return Err(primary),
-            Err(primary) => match registry_file::load_previous(&self.paths, root_key) {
-                Ok(prev) if prev.vault_generation >= external => prev,
-                _ => return Err(primary),
-            },
-        };
+        let (doc, id) = self.registry_on_disk(root_key, external)?;
         if doc.vault_generation < external {
             return Err(StoreError::GenerationRolledBack {
                 on_disk: doc.vault_generation,
                 external,
             });
         }
-        self.verify_registry_and_rest(root_key, doc)
+        self.verify_registry_and_rest(root_key, (doc, id))
+    }
+
+    /// The registry a load would take from disk now. The write-through asks too (ADR-196): what it may leave behind
+    /// is said about this one, not about the copy in memory, which a failed save can leave behind the disk.
+    fn registry_on_disk(
+        &self,
+        root_key: &[u8; 32],
+        external: u64,
+    ) -> Result<(RegistryDocument, RegistryId), StoreError> {
+        // Review H2: `registry.json`/`registry.sig` are two writes. If the
+        // current pair does not verify, the previous complete pair is tried
+        // — and used only if it is not older than the last completed write.
+        match registry_file::load_identified(&self.paths, root_key) {
+            Ok(found) => Ok(found),
+            // ADR-079: a registry that authenticates but is a NEWER format is not
+            // an interrupted write — it is a vault a newer CredMgr wrote. Falling
+            // back to the previous pair would quietly open the older state of a
+            // vault whose newer state this build cannot read, and the next write
+            // would drop what it could not see. Refused by name instead.
+            Err(primary @ StoreError::RegistryFormatTooNew { .. }) => Err(primary),
+            Err(primary) => match registry_file::load_previous_identified(&self.paths, root_key) {
+                Ok(prev) if prev.0.vault_generation >= external => Ok(prev),
+                _ => Err(primary),
+            },
+        }
     }
 
     fn verify_registry_and_rest(
         &self,
         root_key: &[u8; 32],
-        doc: RegistryDocument,
+        (doc, registry_id): (RegistryDocument, RegistryId),
     ) -> Result<LoadedVault, StoreError> {
         // ADR-079: the seal records are part of the signed registry, so what they
         // say is authentic — but an id is joined into filesystem paths, and a
@@ -555,6 +587,8 @@ impl BrokerState {
         // ADR-158: likewise an `entry.move`, by the manifest generations the registry binds.
         self.recover_interrupted_moves(root_key, &doc)?;
 
+        let allowed = write_intent::allowed(&self.paths, root_key, &registry_id);
+        let mut intent_in_use = false;
         let mut manifests = HashMap::new();
         let mut highest_ref = 0u32;
         for node_id in doc.nodes.keys() {
@@ -564,11 +598,17 @@ impl BrokerState {
                 // An interrupted write: manifests are written before the
                 // registry that binds them. A manifest exactly one generation
                 // ahead of its binding — still authenticated under the root
-                // key by `manifest::load` — is that case and nothing else can
-                // produce it; anything behind, or further ahead, is refused.
+                // key by `manifest::load` — is that case. ADR-196: one further
+                // ahead is that case only when the write-through said so before it
+                // wrote, naming this registry and this manifest. Anything else, and
+                // anything behind, is refused.
                 Err(e) => {
                     let bound = doc.manifests.get(node_id).map(|b| b.generation);
-                    if bound != Some(manifest_doc.body.generation.saturating_sub(1)) {
+                    if is_further_ahead(bound, manifest_doc.body.generation)
+                        && write_intent::names(&allowed, &manifest_doc)
+                    {
+                        intent_in_use = true;
+                    } else if bound != Some(manifest_doc.body.generation.saturating_sub(1)) {
                         return Err(e);
                     }
                 }
@@ -661,6 +701,7 @@ impl BrokerState {
             public_only,
             gates,
             highest_ref,
+            intent_in_use,
         })
     }
 
@@ -739,12 +780,18 @@ impl BrokerState {
         let counter = FileGenerationCounter::new(self.state_dir());
 
         // --- write, in `04 §2.3`'s order ------------------------------------
+        // ADR-196: before the first manifest, what a crash among them may leave.
+        self.write_intent_before(root_key, external, &manifests, &doc)?;
+        #[cfg(feature = "test-utils")]
+        self.trip_persist_fault(PersistFault::AfterIntent)?;
         for (id, wrapped) in &wrapped_keys {
             atomic::write(&self.paths.node_key(id), &wrapped.to_bytes())?;
         }
         for (id, body) in &manifests {
             let binding = manifest::save(&self.paths, root_key, body)?;
             doc.manifests.insert(id.clone(), binding);
+            #[cfg(feature = "test-utils")]
+            self.trip_persist_fault(PersistFault::AfterFirstManifest)?;
         }
         edit(&mut doc);
         #[cfg(feature = "test-utils")]
@@ -759,6 +806,9 @@ impl BrokerState {
         if doc.vault_generation > external {
             counter.write(root_key, VAULT_GENERATION, doc.vault_generation)?;
         }
+        #[cfg(feature = "test-utils")]
+        self.trip_persist_fault(PersistFault::BeforeIntentCleared)?;
+        write_intent::clear(&self.paths);
 
         // Keep memory in step with what is now on disk.
         {
@@ -769,6 +819,126 @@ impl BrokerState {
         }
         *self.registry_meta.write().expect("registry meta poisoned") = doc;
         Ok(())
+    }
+
+    /// ADR-196: say, before a manifest is written, which ones a crash may leave more than one generation ahead of the
+    /// registry on disk. Writes nothing for the ordinary write, where none is.
+    ///
+    /// On a retry after a failed save (or on the first save after a crash) manifests of that earlier attempt lie on
+    /// disk, and until each is replaced it is what a crash leaves; so one the present intent names stays named beside
+    /// its successor. Only what is really on disk is carried over: an intent never grows with the attempts, and never
+    /// names a manifest that no longer exists.
+    fn write_intent_before(
+        &self,
+        root_key: &[u8; 32],
+        external: u64,
+        next: &HashMap<String, ManifestBody>,
+        doc: &RegistryDocument,
+    ) -> Result<(), StoreError> {
+        // The cheap question first. The bindings in memory are the disk's, or older (a save whose registry landed and
+        // whose counter did not), so this can ask for the look at the disk in vain but never skip a needed one.
+        let maybe_ahead = next.iter().any(|(id, body)| {
+            doc.manifests
+                .get(id)
+                .is_none_or(|b| is_further_ahead(Some(b.generation), body.generation))
+        });
+        if !maybe_ahead && !atomic::exists(&self.paths.write_intent()) {
+            return Ok(());
+        }
+        let (on_disk, id) = match self.registry_on_disk(root_key, external) {
+            Ok(found) => found,
+            // There, but not readable just now: a later start may well read it, so nothing may be written ahead of it.
+            Err(e @ StoreError::Io { .. }) if atomic::exists(&self.paths.registry()) => {
+                return Err(e)
+            }
+            // No registry a load would take: nothing on disk to be ahead of, and this write is what repairs it.
+            Err(_) => return Ok(()),
+        };
+        let bound = |node: &str| on_disk.manifests.get(node).map(|b| b.generation);
+        let before = write_intent::allowed(&self.paths, root_key, &id);
+        let mut allowed = write_intent::Allowed::new();
+        for node in before.keys().filter(|n| on_disk.nodes.contains_key(*n)) {
+            let Ok(lying) = manifest::load(&self.paths, root_key, node) else {
+                continue;
+            };
+            if is_further_ahead(bound(node), lying.body.generation)
+                && write_intent::names(&before, &lying)
+            {
+                allowed
+                    .entry(node.clone())
+                    .or_default()
+                    .push(ManifestBinding {
+                        generation: lying.body.generation,
+                        manifest_hmac: lying.hmac,
+                    });
+            }
+        }
+        for (node, body) in next {
+            if !is_further_ahead(bound(node), body.generation) {
+                continue;
+            }
+            let (_, binding) = manifest::signed_bytes(&self.paths, root_key, body)?;
+            let list = allowed.entry(node.clone()).or_default();
+            if !list.contains(&binding) {
+                list.push(binding);
+            }
+        }
+        if allowed.is_empty() || allowed == before {
+            return Ok(());
+        }
+        write_intent::save(&self.paths, root_key, &id, &allowed)
+    }
+
+    /// Whether `manifest` is ahead of the registry on disk only as an unfinished write leaves it, which is what a load
+    /// accepts: one generation, or named by the intent. For `maintenance.verify` to tell that from damage.
+    pub(crate) fn is_unfinished_write(&self, root_key: &[u8; 32], manifest: &ManifestDoc) -> bool {
+        // This process knows of its own unfinished save. A manifest newer than memory was put there by something else.
+        let known = self
+            .manifests
+            .read()
+            .expect("manifests poisoned")
+            .get(&manifest.body.node_id)
+            .is_some_and(|m| m.generation >= manifest.body.generation);
+        if !known {
+            return false;
+        }
+        let Ok((on_disk, id)) = registry_file::load_identified(&self.paths, root_key) else {
+            return false;
+        };
+        let bound = on_disk
+            .manifests
+            .get(&manifest.body.node_id)
+            .map(|b| b.generation);
+        bound.is_some_and(|b| b.checked_add(1) == Some(manifest.body.generation))
+            || (is_further_ahead(bound, manifest.body.generation)
+                && write_intent::names(
+                    &write_intent::allowed(&self.paths, root_key, &id),
+                    manifest,
+                ))
+    }
+
+    /// [`BrokerState::is_unfinished_write`] for the test suite.
+    #[cfg(feature = "test-utils")]
+    pub fn is_unfinished_write_for_test(&self, root_key: &[u8; 32], node: &str) -> bool {
+        manifest::load(&self.paths, root_key, node)
+            .is_ok_and(|m| self.is_unfinished_write(root_key, &m))
+    }
+
+    /// Bring the disk level with memory after a save that failed or a start that took an interrupted write: every
+    /// manifest bound by the registry, no intent left. A backup needs that (ADR-196): an archive carries no intent, so
+    /// one taken over manifests further ahead would not open.
+    pub(crate) fn level_on_disk(&self, now: i64) -> Result<(), StoreError> {
+        let level = {
+            let manifests = self.manifests.read().expect("manifests poisoned");
+            let meta = self.registry_meta.read().expect("registry meta poisoned");
+            manifests.iter().all(|(id, body)| {
+                meta.manifests.get(id).map(|b| b.generation) == Some(body.generation)
+            })
+        };
+        if level && !atomic::exists(&self.paths.write_intent()) {
+            return Ok(());
+        }
+        self.persist(now)
     }
 
     /// Compute — touching nothing on disk and nothing in memory — the whole
@@ -1067,6 +1237,11 @@ impl BrokerState {
         }
         Ok(from_passphrase)
     }
+}
+
+/// ADR-196: more than one generation ahead of its binding. A node the registry does not bind has nothing to be ahead of.
+fn is_further_ahead(bound: Option<u64>, generation: u64) -> bool {
+    bound.is_some_and(|b| generation > b.saturating_add(1))
 }
 
 /// The persisted form of one confirmed gate (ADR-064): the TOTP secret

@@ -695,7 +695,7 @@ machines without its state directory), or (ADR-148 amendment) a restore left a o
 ticket verifies under RK for exactly the registry on disk and its generation (§7). The counter only moves forward; a write interrupted between its
 manifests and its registry is recovered from the previous signed registry pair
 (`registry.json.prev`/`registry.sig.prev`) and a manifest exactly one generation ahead of its
-binding — each still authenticated under RK, and the counter still refusing anything older than
+binding, or further ahead when a signed intent names it (ADR-196) — each still authenticated under RK, and the counter still refusing anything older than
 the last completed write.
 
 **The audit log gets the same treatment, one layer further.** Each line's `prev` is the SHA-256

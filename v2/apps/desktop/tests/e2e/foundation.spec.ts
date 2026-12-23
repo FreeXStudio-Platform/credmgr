@@ -203,7 +203,7 @@ test("an already-open broker session is loaded without asking for a passphrase",
 });
 
 test("unlocked by another process (status says open, but this process holds no login) still shows the lock screen", async ({ app }) => {
-  const broker = (await app.open({ broker: { locked: true }, script: { vault_status: [{ result: { locked: false, authenticated: false, initialized: true, brokerVersion: "2.11.0" } }] } }))!;
+  const broker = (await app.open({ broker: { locked: true }, script: { vault_status: [{ result: { locked: false, authenticated: false, initialized: true, brokerVersion: "2.12.0" } }] } }))!;
   await expect(app.screen("S16 Lock screen")).toBeVisible();
   expect(await broker.commands()).toEqual(["vault_status"]);
 });

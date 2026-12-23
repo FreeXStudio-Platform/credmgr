@@ -206,6 +206,7 @@ test.describe("Generate in Add field", () => {
     await dlg.getByLabel("symbols").uncheck();
     await dlg.getByLabel("pronounceable").check();
     await expect(dlg.getByLabel("symbols")).not.toBeChecked();
+    await expect(dlg.getByLabel("symbols")).toBeDisabled(); // it has no effect on a pronounceable value
     await dlg.getByRole("button", { name: "Generate" }).click();
     expect((await broker.calls("util_generate")).at(-1)).toEqual({ cmd: "util_generate", args: { length: 40, symbols: false, pronounceable: true } });
     await expect(dlg.getByText(/40 characters · about \d+ bits of entropy/)).toBeVisible();
@@ -220,7 +221,7 @@ test.describe("Generate in Add field", () => {
     await expect(dlg.getByRole("button", { name: "Add field", exact: true })).toBeEnabled();
   });
 
-  test("a length outside 8..128 is clamped before it is sent; a refusal is a notice and leaves the value empty", async ({ app }) => {
+  test("a length outside 8..1024 is clamped before it is sent; a refusal is a notice and leaves the value empty", async ({ app }) => {
     const { page } = app;
     const broker = await openApp(app);
     await openEntryOf(app, "atlas", "pg-main");
@@ -230,9 +231,9 @@ test.describe("Generate in Add field", () => {
     await dlg.getByRole("button", { name: "Generate" }).click();
     expect((await broker.calls("util_generate")).at(-1)!.args).toMatchObject({ length: 8 });
     await dlg.getByRole("button", { name: "Clear", exact: true }).click();
-    await dlg.getByLabel("generated length").fill("500");
+    await dlg.getByLabel("generated length").fill("5000");
     await dlg.getByRole("button", { name: "Generate" }).click();
-    expect((await broker.calls("util_generate")).at(-1)!.args).toMatchObject({ length: 128 });
+    expect((await broker.calls("util_generate")).at(-1)!.args).toMatchObject({ length: 1024 });
     await dlg.getByRole("button", { name: "Clear", exact: true }).click();
     await broker.script("util_generate", { error: { code: "capability_not_held", detail: { rule: "create or update is not granted" } } });
     await dlg.getByRole("button", { name: "Generate" }).click();

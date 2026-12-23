@@ -25,5 +25,6 @@ pub mod restore_marker;
 pub mod rotation;
 pub mod rotation_history;
 pub mod verify;
+pub mod write_intent;
 
 pub use error::StoreError;

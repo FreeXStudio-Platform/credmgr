@@ -41,6 +41,15 @@ fn arm_body(source: &str, op: &str) -> String {
     lines[start..end].join("\n")
 }
 
+/// Keys an arm reads that its tool leaves out on purpose: the filters of `search` are for the CLI and the
+/// app (ADR-193; docs/37 §4 adds no MCP parameter), and three of them are refused to anyone but the owner.
+const NOT_FOR_AGENTS: &[(&str, &str)] = &[
+    ("search", "tag"),
+    ("search", "type"),
+    ("search", "favourite"),
+    ("search", "unused"),
+];
+
 /// `(key, required)` for every `params["k"]` / `params.get("k")` in `body`.
 fn params_read(body: &str) -> Vec<(String, bool)> {
     let joined = {
@@ -104,6 +113,9 @@ fn every_tool_schema_matches_the_params_its_op_reads() {
             }
         }
         for (key, arm_requires) in &read {
+            if !advertised.contains(key) && NOT_FOR_AGENTS.contains(&(tool.op, key.as_str())) {
+                continue;
+            }
             if !advertised.contains(key) {
                 problems.push(format!(
                     "the {} arm reads `{key}`, which {} does not advertise",

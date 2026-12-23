@@ -106,7 +106,7 @@ describe("Move to project… (entry.move)", () => {
     expect(logic.state.dialog).toBe("move");
     v = logic.renderVals();
     expect(v.dlgMove).toBe(true);
-    expect(v.mvEntry).toBe("stripe-live");
+    expect(v.mvWhat).toBe("the entry “stripe-live”");
     const ids = v.mvOpts.map((o: { id: string }) => o.id);
     expect(ids).not.toContain("atlas");
     expect(ids).not.toContain("cobalt"); // locked

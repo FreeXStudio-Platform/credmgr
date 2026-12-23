@@ -1155,3 +1155,370 @@ fn merge_suggests_dismisses_and_auto_all_is_a_dry_run_until_apply() {
         assert!(!out.stdout.contains("marker-value") && !out.stderr.contains("marker-value"));
     }
 }
+
+// ---- 2.12.0 (docs/37 §4) --------------------------------------------------
+
+/// A fresh vault with an owner login and one project, `acme`.
+fn owner_with_acme() -> (Fixture, String) {
+    let fixture = start_fixture_broker_on_empty_vault();
+    let init = run_credmgr_init(&fixture.vault_dir, PASSPHRASE, |c| c.to_string());
+    assert!(init.ok, "init: {}{}", init.stdout, init.stderr);
+    let token = unlock(&fixture.vault_dir, PASSPHRASE).expect("unlock");
+    let node = cli(
+        &fixture.vault_dir,
+        Some(&token),
+        &[
+            "node", "create", "acme", "--parent", "global", "--label", "acme",
+        ],
+        "",
+    );
+    assert!(node.ok, "{}", node.stderr);
+    (fixture, token)
+}
+
+#[test]
+fn about_from_stdin_json_refuses_unknown_keys_and_other_setters() {
+    let (fixture, token) = owner_with_acme();
+    let v = |args: &[&str], stdin: &str| cli(&fixture.vault_dir, Some(&token), args, stdin);
+    let set = v(&["set", "MAIL_KEY", "--node", "acme"], "about-value-3318\n");
+    assert!(set.ok, "{}", set.stderr);
+    let base = ["about", "MAIL_KEY", "--node", "acme", "--stdin-json"];
+
+    let json = r#"{"description":"--reads like a flag","note":"one\ntwo","favourite":true}"#;
+    let done = v(&base, json);
+    assert!(done.ok, "{}{}", done.stdout, done.stderr);
+    let shown = v(&["about", "MAIL_KEY", "--node", "acme"], "");
+    assert!(
+        shown.stdout.contains("description: --reads like a flag"),
+        "{}",
+        shown.stdout
+    );
+
+    for bad in [
+        r#"{"descripton":"unknown-key-text"}"#,
+        r#"["unknown-key-text"]"#,
+        "unknown-key-text",
+        "{}",
+    ] {
+        let refused = v(&base, bad);
+        assert!(!refused.ok, "{bad}");
+        assert!(
+            !refused.stderr.contains("unknown-key-text"),
+            "{}",
+            refused.stderr
+        );
+    }
+    for extra in [
+        &["--note-stdin"][..],
+        &["--favourite"],
+        &["--description", "x"],
+        &["--clear", "note"],
+    ] {
+        let mut args = base.to_vec();
+        args.extend_from_slice(extra);
+        assert!(!v(&args, json).ok, "{extra:?}");
+    }
+    let cleared = v(&base, r#"{"description":null}"#);
+    assert!(cleared.ok, "{}", cleared.stderr);
+}
+
+#[test]
+fn about_is_set_shown_and_cleared_and_search_filters_by_it() {
+    let (fixture, token) = owner_with_acme();
+    let v = |args: &[&str], stdin: &str| cli(&fixture.vault_dir, Some(&token), args, stdin);
+    for name in ["MAIL_KEY", "OTHER_KEY"] {
+        let set = v(
+            &["set", name, "--node", "acme"],
+            "about-marker-value-9921\n",
+        );
+        assert!(set.ok, "{}", set.stderr);
+    }
+    let set = v(
+        &[
+            "about",
+            "MAIL_KEY",
+            "--node",
+            "acme",
+            "--description",
+            "sends the newsletter",
+            "--url",
+            "https://mail.example.test",
+            "--note-stdin",
+            "--favourite",
+        ],
+        "first line\nsecond line\n",
+    );
+    assert!(set.ok, "{}{}", set.stdout, set.stderr);
+    let shown = v(&["about", "MAIL_KEY", "--node", "acme"], "");
+    for part in [
+        "description: sends the newsletter",
+        "url: https://mail.example.test",
+        "favourite: yes",
+        "first line\nsecond line",
+    ] {
+        assert!(shown.stdout.contains(part), "{part}: {}", shown.stdout);
+    }
+    for args in [
+        &["search", "newsletter"][..],
+        &["search", "--favourites"],
+        &["search", "--favourites", "--node", "acme"],
+    ] {
+        let found = v(args, "");
+        assert!(found.ok, "{args:?}: {}", found.stderr);
+        assert!(
+            found.stdout.contains("MAIL_KEY"),
+            "{args:?}: {}",
+            found.stdout
+        );
+        assert!(
+            !found.stdout.contains("OTHER_KEY"),
+            "{args:?}: {}",
+            found.stdout
+        );
+    }
+    // A new vault's log cannot show that anything is unused, and the command says so.
+    let unused = v(&["search", "--unused"], "");
+    assert!(unused.ok, "{}", unused.stderr);
+    assert!(unused.stderr.contains("not known"), "{}", unused.stderr);
+    assert!(unused.stdout.is_empty(), "{}", unused.stdout);
+
+    let cleared = v(
+        &[
+            "about",
+            "MAIL_KEY",
+            "--node",
+            "acme",
+            "--clear",
+            "note",
+            "--clear",
+            "url",
+            "--no-favourite",
+        ],
+        "",
+    );
+    assert!(cleared.ok, "{}", cleared.stderr);
+    assert!(!cleared.stdout.contains("first line"), "{}", cleared.stdout);
+    assert!(!cleared.stdout.contains("https://"), "{}", cleared.stdout);
+
+    for args in [
+        &["about", "MAIL_KEY", "--node", "acme", "--clear", "value"][..],
+        &[
+            "about", "MAIL_KEY", "--node", "acme", "--url", "x", "--clear", "url",
+        ],
+        &["search"],
+        &["search", "--deep", "--favourites"],
+    ] {
+        let out = v(args, "");
+        assert!(!out.ok, "{args:?}: {}", out.stdout);
+    }
+    let usage = v(&["audit", "usage", "--days", "7"], "");
+    assert!(usage.ok, "{}", usage.stderr);
+    assert!(usage.stdout.contains("no use is on record") || usage.stdout.contains("uses\t"));
+    let got = v(&["get", "MAIL_KEY", "--node", "acme"], "");
+    assert!(got.ok, "{}", got.stderr);
+    let usage = v(&["audit", "usage"], "");
+    assert!(usage.stdout.contains("acme/MAIL_KEY"), "{}", usage.stdout);
+    for out in [&shown, &usage, &cleared] {
+        assert!(!out.stdout.contains("about-marker") && !out.stderr.contains("about-marker"));
+    }
+}
+
+#[test]
+fn import_env_update_asks_before_it_replaces_and_says_how_to_undo() {
+    let (fixture, token) = owner_with_acme();
+    let v = |args: &[&str], stdin: &str| cli(&fixture.vault_dir, Some(&token), args, stdin);
+    let first = "KEEP=update-marker-1\nCHANGE=update-marker-2\n";
+    let done = v(&["import-env", "-", "--node", "acme"], first);
+    assert!(done.ok, "{}", done.stderr);
+    let next = "KEEP=update-marker-1\nCHANGE=update-marker-3\nADD=update-marker-4\n";
+    let args = [
+        "import-env",
+        "-",
+        "--node",
+        "acme",
+        "--on-conflict",
+        "update",
+    ];
+    let asked = v(&args, next);
+    assert!(
+        !asked.ok && asked.stderr.contains("nothing written"),
+        "{}",
+        asked.stderr
+    );
+    assert_eq!(
+        v(&["get", "CHANGE", "--node", "acme"], "").stdout.trim(),
+        "update-marker-2"
+    );
+
+    let mut yes = args.to_vec();
+    yes.push("--yes");
+    let applied = v(&yes, next);
+    assert!(applied.ok, "{}{}", applied.stdout, applied.stderr);
+    assert!(
+        applied
+            .stdout
+            .contains("updated  CHANGE (undo with `credmgr undo "),
+        "{}",
+        applied.stdout
+    );
+    assert!(
+        applied.stdout.contains("created  ADD"),
+        "{}",
+        applied.stdout
+    );
+    assert_eq!(
+        v(&["get", "CHANGE", "--node", "acme"], "").stdout.trim(),
+        "update-marker-3"
+    );
+    for out in [&done, &asked, &applied] {
+        assert!(!out.stdout.contains("update-marker") && !out.stderr.contains("update-marker"));
+    }
+    let lone = v(&["import-env", "-", "--node", "acme", "--yes"], next);
+    assert!(!lone.ok, "{}", lone.stdout);
+}
+
+#[test]
+fn backup_check_generate_multi_move_and_undo_files_refuse_what_they_should() {
+    let (fixture, token) = owner_with_acme();
+    let v = |args: &[&str], stdin: &str| cli(&fixture.vault_dir, Some(&token), args, stdin);
+
+    let long = v(&["generate", "--length", "1024", "--base64url"], "");
+    assert!(long.ok, "{}", long.stderr);
+    assert_eq!(long.stdout.trim().len(), 1024);
+    assert!(long
+        .stdout
+        .trim()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    assert!(!v(&["generate", "--hex", "--base64url"], "").ok);
+
+    for name in ["ONE", "TWO"] {
+        let set = v(&["set", name, "--node", "global"], "move-marker-value-1\n");
+        assert!(set.ok, "{}", set.stderr);
+    }
+    let backup = v(&["backup"], "a backup passphrase 1\n");
+    assert!(backup.ok, "{}", backup.stderr);
+    let good = v(&["backup", "--check"], "a backup passphrase 1\n");
+    assert!(good.ok, "{}{}", good.stdout, good.stderr);
+    assert!(
+        good.stdout.contains("complete and undamaged"),
+        "{}",
+        good.stdout
+    );
+    assert!(good.stdout.contains("the signatures"), "{}", good.stdout);
+    assert!(!v(&["backup", "--check"], "not the passphrase\n").ok);
+    let path = v(&["backup", "--check", "/tmp/credmgr-backup-1.enc"], "x\n");
+    assert!(
+        !path.ok && path.stderr.contains("bare name"),
+        "{}",
+        path.stderr
+    );
+
+    // Several names are one plan; without a presence key the broker moves none of them.
+    let moved = v(
+        &["move", "ONE", "TWO", "--node", "global", "--to", "acme"],
+        "",
+    );
+    assert!(
+        !moved.ok && moved.stderr.contains("presence_required"),
+        "{}",
+        moved.stderr
+    );
+    let missing = v(
+        &["move", "ONE", "NOPE", "--node", "global", "--to", "acme"],
+        "",
+    );
+    assert!(
+        !missing.ok && missing.stderr.contains("NOPE"),
+        "{}",
+        missing.stderr
+    );
+
+    let undo = fixture.vault_dir.with_file_name("undo.json");
+    let undo_arg = undo.to_str().unwrap();
+    let bad = v(&["doctor", "--undo", undo_arg, "--yes"], "");
+    assert!(!bad.ok, "{}", bad.stdout);
+    std::fs::write(&undo, "{\"moves\":[{\"node\":\"global\"}]}").unwrap();
+    let shape = v(&["doctor", "--undo", undo_arg, "--yes"], "");
+    assert!(
+        !shape.ok && shape.stderr.contains("not an undo plan"),
+        "{}",
+        shape.stderr
+    );
+    // An existing file is never written over, and nothing moves.
+    let taken = v(
+        &[
+            "doctor",
+            "--scan",
+            "--apply",
+            "--yes",
+            "--save-undo",
+            undo_arg,
+        ],
+        "",
+    );
+    assert!(
+        taken.ok || taken.stderr.contains("nothing was moved"),
+        "{}",
+        taken.stderr
+    );
+}
+
+#[test]
+fn doctor_check_answers_without_a_login_and_says_what_it_did_not_look_at() {
+    let (fixture, token) = owner_with_acme();
+    // A made-up home and a bare PATH: the installation part must not depend on this machine's own.
+    let home = fixture.vault_dir.with_file_name("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let check = |token: Option<&str>, args: &[&str]| {
+        let mut cmd = common::credmgr();
+        cmd.args(args)
+            .env("CREDMGR_VAULT_DIR", &fixture.vault_dir)
+            .env(
+                "CREDMGR_STATE_DIR",
+                fixture.vault_dir.with_file_name("state"),
+            )
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env_remove("CREDMGR_TOKEN")
+            .stdin(Stdio::null());
+        if let Some(t) = token {
+            cmd.env("CREDMGR_TOKEN", t);
+        }
+        let out = cmd.output().expect("launch credmgr");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+        )
+    };
+    let (code, text) = check(None, &["doctor", "--check"]);
+    assert_eq!(code, Some(2), "{text}");
+    assert!(text.contains("not checked: integrity"), "{text}");
+    assert!(text.contains("not checked: content"), "{text}");
+
+    let (code, json) = check(Some(&token), &["doctor", "--check", "--json"]);
+    let report: serde_json::Value = serde_json::from_str(json.trim()).expect("json");
+    assert!(matches!(code, Some(0 | 1)), "{code:?} {json}");
+    let findings = report["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| f["id"] == "backup_none"),
+        "a new vault has no backup: {json}"
+    );
+    assert_eq!(code, Some(1), "{json}");
+}
+
+/// A project whose texts can be read has nothing to set aside, and the dry run is the default.
+#[test]
+fn setting_a_readable_memory_aside_is_refused() {
+    let (fixture, token) = owner_with_acme();
+    let v = |args: &[&str]| cli(&fixture.vault_dir, Some(&token), args, "");
+    let out = v(&["doctor", "--set-aside-memory", "acme"]);
+    assert!(
+        !out.ok && out.stderr.contains("nothing to set aside"),
+        "{}{}",
+        out.stdout,
+        out.stderr
+    );
+    let unknown = v(&["doctor", "--set-aside-memory", "nowhere", "--apply"]);
+    assert!(!unknown.ok, "{}", unknown.stdout);
+}

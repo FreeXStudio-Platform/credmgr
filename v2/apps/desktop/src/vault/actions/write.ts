@@ -121,10 +121,15 @@ export async function reorderFields(m: VaultModel, node: string, entry: string, 
  * as long as the dialog is open and to show MASKED; it enters a field only through {@link addFields} / {@link updateField}, is never put in a
  * notice, a log or storage, and is not audited.  `entropyBits` is the broker's estimate.
  */
-export async function generatePassword(m: VaultModel, length: number, symbols: boolean, pronounceable: boolean): Promise<live.GeneratedPassword> {
+export async function generatePassword(m: VaultModel, length: number, symbols: boolean, pronounceable: boolean, base64url = false): Promise<live.GeneratedPassword> {
   if (m.kind !== "bridge") throw new NotWiredError("util.generate");
-  return live.utilGenerate(Math.max(8, Math.min(128, Math.round(length) || 20)), symbols, pronounceable);
+  const n = Math.max(8, Math.min(GENERATE_MAX, Math.round(length) || 20));
+  // "Letters, digits, - and _" is an alphabet of its own: the broker takes it alone (ADR-195).
+  return base64url ? live.utilGenerate(n, undefined, undefined, undefined, true) : live.utilGenerate(n, symbols, pronounceable);
 }
+
+/** The longest value the generator makes (ADR-195). */
+export const GENERATE_MAX = 1024;
 
 /**
  * The audit record of a change, which is what `entry.undo` is asked to undo: the `audit` member of the change's own answer (the shell passes
@@ -151,6 +156,18 @@ export type EnvRead = live.EnvPreview;
 export async function setAliases(m: VaultModel, node: string, entry: string, aliases: string[]): Promise<Written<AliasesSet>> {
   const r = await live.entryAlias(node, entry, generationOf(m, node, entry), aliases);
   return thenReread(m, r, fieldsTouched(node, entry));
+}
+
+export type AboutPatch = { description?: string; url?: string; note?: string; favourite?: boolean };
+export type AboutSet = Awaited<ReturnType<typeof live.entryAboutSet>>;
+
+/**
+ * Changes an entry's details (ADR-193): only the keys given, "" clears one.  Metadata, no value is read.  Echoes the node's generation; the
+ * list (favourite, description) and the entry's own detail are read again.
+ */
+export async function setAbout(m: VaultModel, node: string, entry: string, patch: AboutPatch): Promise<Written<AboutSet>> {
+  const r = await live.entryAboutSet(node, entry, generationOf(m, node, entry), patch);
+  return thenReread(m, r, { nodes: [node], details: [{ node, entry }] });
 }
 
 export type TagsSet = Awaited<ReturnType<typeof live.entryTagSet>>;
@@ -187,6 +204,12 @@ export async function mergeApply(m: VaultModel, node: string, keep: string, drop
 /** Remembers that a merge suggestion was rejected (`merge.dismiss`, ADR-168); it is not suggested again. */
 export async function mergeDismiss(m: VaultModel, node: string, key: string): Promise<Written<Awaited<ReturnType<typeof live.mergeDismiss>>>> {
   const r = await live.mergeDismiss(node, key);
+  return thenReread(m, r, { nodes: [node] });
+}
+
+/** Forget every dismissal of one project (`merge.restore_all`, ADR-168). */
+export async function mergeRestoreAll(m: VaultModel, node: string): Promise<Written<Awaited<ReturnType<typeof live.mergeRestoreAll>>>> {
+  const r = await live.mergeRestoreAll(node);
   return thenReread(m, r, { nodes: [node] });
 }
 
@@ -230,11 +253,11 @@ export type DoctorMove = live.DoctorMove;
 /**
  * Applies every move of one doctor plan (`vault.doctor_apply`, ADR-169).  `moves` is sent exactly as the scan carried it, generations
  * included: the plan the person confirmed is the plan the broker checks and the Touch ID proof signs.  The broker stops at the first move
- * that fails and says what was applied, so every node the plan names, the grant list and the graph are read again either way.
+ * that fails and says what was applied (and which moves put that back), so every node the plan names, the grant list and the graph are read again either way.
  */
-export async function applyDoctorPlan(m: VaultModel, moves: DoctorMove[]): Promise<Written<DoctorApplied>> {
+export async function applyDoctorPlan(m: VaultModel, moves: DoctorMove[], reason?: string): Promise<Written<DoctorApplied>> {
   const plan = moves.map((mv) => ({ node: mv.node, entry: mv.entry, to: mv.to, generation: mv.generation }));
-  const r = await live.vaultDoctorApply(plan);
+  const r = await (reason === undefined ? live.vaultDoctorApply(plan) : live.vaultDoctorApply(plan, reason));
   const nodes = [...new Set(plan.flatMap((mv) => [mv.node, mv.to]))];
   return thenReread(m, r, { graph: true, grants: true, nodes });
 }
@@ -304,21 +327,23 @@ export async function readEnv(m: VaultModel, text: string): Promise<EnvRead> {
  * The import's preview (`entry.import_env` with `dryRun`): for every pair, what it would become (new, exists, duplicate, empty, invalid) and which
  * existing names it resembles.  Writes nothing; the answer carries no value.
  */
-export async function planImport(m: VaultModel, node: string, pairs: live.EnvPair[]): Promise<ImportPlan> {
+export async function planImport(m: VaultModel, node: string, pairs: live.EnvPair[], update = false): Promise<ImportPlan> {
   if (m.kind !== "bridge") throw new NotWiredError("entry.import_env");
-  return live.entryImportEnv(node, pairs, true);
+  return update ? live.entryImportEnv(node, pairs, true, "update") : live.entryImportEnv(node, pairs, true);
 }
 
 /**
  * The import itself: each `new` pair becomes its own entry with its own audit record.  `onConflict: "refuse"` writes nothing if any name
- * conflicts; `"skip"` leaves the conflicting ones out.  `complete: false` means a write failed part-way; `created` lists what was saved.
+ * conflicts; `"skip"` leaves the conflicting ones out; `"update"` gives an existing entry the new value (ADR-195), each undoable.  `complete: false` means a write failed part-way; `created` lists what was saved.
  */
-export async function runImport(m: VaultModel, node: string, pairs: live.EnvPair[], onConflict: "refuse" | "skip"): Promise<Written<ImportPlan>> {
+export async function runImport(m: VaultModel, node: string, pairs: live.EnvPair[], onConflict: "refuse" | "skip" | "update"): Promise<Written<ImportPlan>> {
   const r = await live.entryImportEnv(node, pairs, undefined, onConflict);
   const spec: RefreshSpec = {};
-  if ((r.created ?? []).some((c) => !c.pending)) {
+  for (const u of r.updated ?? []) m.dropEntrySecrets(node, u.entry); // what was on screen is the old value now
+  if ((r.created ?? []).some((c) => !c.pending) || (r.updated ?? []).length) {
     spec.graph = true;
     spec.nodes = [node];
+    if (r.updated?.length) spec.details = r.updated.filter((u) => m.detail(node, u.entry)).map((u) => ({ node, entry: u.entry }));
   }
   if ((r.created ?? []).some((c) => c.pending)) spec.pending = true;
   return spec.graph || spec.pending ? thenReread(m, r, spec) : r;
@@ -452,6 +477,39 @@ export async function createNode(m: VaultModel, input: NodeInput): Promise<Writt
  */
 export async function setNodePolicy(m: VaultModel, node: string, reason: string, patch: live.NodePolicyPatch): Promise<Written<Awaited<ReturnType<typeof live.nodePolicy>>>> {
   const r = await live.nodePolicy(node, reason, patch);
+  return thenReread(m, r, { graph: true });
+}
+
+// ───────────────────────────── the rare project changes (Project options > More options; register F35) ─────────────────────────────
+
+/** Replaces the project's work folders; an empty list clears them.  Answers what the broker stored. */
+export async function setWorkFolders(_m: VaultModel, node: string, folders: string[]): Promise<string[]> {
+  const r = await live.nodeSetWorkdirs(node, (await resolveWorkdirs(folders)) ?? []);
+  return Array.isArray(r.workdirs) ? r.workdirs : [];
+}
+
+/** Moves the project under another one (Touch ID). */
+export async function reparentNode(m: VaultModel, node: string, newParent: string): Promise<Written<Record<string, unknown>>> {
+  const r = await live.nodeReparent(node, newParent, "moved in the app");
+  return thenReread(m, r, { graph: true });
+}
+
+/** A new key for the project: everything in it is sealed again (a fresh second factor, Touch ID).  Generations move, so its list is read again. */
+export async function rekeyNode(m: VaultModel, node: string): Promise<Written<Awaited<ReturnType<typeof live.nodeRekey>>>> {
+  const r = await live.nodeRekey(node);
+  return thenReread(m, r, { graph: true, nodes: [node] });
+}
+
+/** The project's own second factor (ADR-135).  Begin answers the QR code's text; confirm the recovery codes, once: show them and let them go. */
+export const beginNodeGate = (node: string) => live.nodeGateEnrollBegin(node);
+export async function confirmNodeGate(m: VaultModel, node: string, code: string): Promise<Written<Awaited<ReturnType<typeof live.nodeGateEnrollConfirm>>>> {
+  const r = await live.nodeGateEnrollConfirm(node, code.trim());
+  return thenReread(m, r, { graph: true });
+}
+/** Its own code opens the project for five minutes, which is what removing the second factor needs (with Touch ID). */
+export async function removeNodeGate(m: VaultModel, node: string, code: string): Promise<Written<Awaited<ReturnType<typeof live.nodeGateRemove>>>> {
+  await live.nodeGateVerify(node, code.trim());
+  const r = await live.nodeGateRemove(node);
   return thenReread(m, r, { graph: true });
 }
 

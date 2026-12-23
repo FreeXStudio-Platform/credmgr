@@ -2,7 +2,7 @@
 
 # CredMgr help
 
-What CredMgr 2.11.0 can do, and where to find each thing: which screen, button, menu, shortcut or command.
+What CredMgr 2.12.0 can do, and where to find each thing: which screen, button, menu, shortcut or command.
 
 This file is generated from `docs/help/features.json` by `tools/gen_help.py`; edit that file, never this one. The desktop app's Help (the **?** button in the header) holds the same list with a search box. An AI agent should read `docs/llm/credmgr-capabilities.json` instead.
 
@@ -16,7 +16,7 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [Unlocking, locking and the menu-bar icon](#unlocking-locking-and-the-menu-bar-icon) | 10 |
 | [Graph, tree and search](#graph-tree-and-search) | 8 |
 | [Projects and nodes](#projects-and-nodes) | 13 |
-| [Entries and notes](#entries-and-notes) | 33 |
+| [Entries and notes](#entries-and-notes) | 34 |
 | [Fields, reveal and copy](#fields-reveal-and-copy) | 9 |
 | [Authenticator codes you store](#authenticator-codes-you-store) | 4 |
 | [The vault's second factor](#the-vaults-second-factor) | 10 |
@@ -25,7 +25,7 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [Grants](#grants) | 4 |
 | [Sealing and restoring](#sealing-and-restoring) | 6 |
 | [Audit](#audit) | 5 |
-| [Backup, checks and maintenance](#backup-checks-and-maintenance) | 10 |
+| [Backup, checks and maintenance](#backup-checks-and-maintenance) | 11 |
 | [Importing](#importing) | 2 |
 | [Settings](#settings) | 19 |
 | [Cosmetics, games and donations](#cosmetics-games-and-donations) | 4 |
@@ -35,7 +35,7 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [About, privacy and licence](#about-privacy-and-licence) | 4 |
 | [Planned, not in this build](#planned-not-in-this-build) | 7 |
 
-203 topics in 22 sections.
+205 topics in 22 sections.
 
 ## First run and recovery
 
@@ -265,12 +265,13 @@ Right-clicking a node (or the three-dot button in the tree) offers Open, New ent
 
 The header search box finds node names in the page and entry names through the broker's search. It matches names only: field labels and values are never searched. It shows up to nine rows and says how many more there are. With an empty box it offers 'Add new' and recent nodes. A number (1042 or #1042) is also looked up as an entry's reference. The rail has its own filter that narrows the node list by name without asking the broker.
 
-- **Where:** App: header search box, or press / to focus it. CLI: credmgr search <term>
+- **Where:** App: the box at the top; press Cmd+K or / to focus it. CLI: credmgr search [<term>] [--tag <t>] [--type <t>] [--favourites] [--unused]
 - **How:**
   1. Press / (or click the box) and type.
   2. Choose a row to select the node or open the entry.
   3. To narrow the node list instead, type in filter nodes at the top of the rail.
-- **Command line:** `credmgr search <term> [--json]`
+  4. Type tag:billing or type:wallet to narrow it; with the box empty, choose Favourites, Expiring or Unused.
+- **Command line:** `credmgr search [<term>] [--tag <t>] [--type <t>] [--favourites] [--unused] [--json]`
 - **AI agents:** An AI agent can use this through MCP to read names, ids and labels, never a value.
 - **Also searched as:** find, lookup, search bar, filter, entry name
 
@@ -431,9 +432,9 @@ Notes are written on the command line: credmgr notes set takes the text from a f
 
 ### Move a node under a different parent
 
-Re-parenting changes which nodes can read a node, which is a grant by another name, so it needs Admin, a reason and a Touch ID proof (the command asks for it itself). A cycle, Global and Orphaned are refused. With no Touch ID set up the broker refuses. The app has no control for it.
+Re-parenting changes which nodes can read a node, which is a grant by another name, so it needs Admin, a reason and a Touch ID proof (the command asks for it itself). A cycle, Global and Orphaned are refused. With no Touch ID set up the broker refuses.
 
-- **Where:** CLI: credmgr node reparent <id> --to <parent> --reason "...". No control in the app
+- **Where:** App: a project's panel > Project options… > More options > Parent project. CLI: credmgr node reparent <id> --to <parent> --reason "..."
 - **How:**
   1. Run credmgr node reparent <id> --to <parent> --reason "...".
   2. Approve Touch ID.
@@ -445,7 +446,7 @@ Re-parenting changes which nodes can read a node, which is a grant by another na
 
 Gives one project a new encryption key and re-seals everything that was sealed to the old one: entries, the note, kept history and removed entries. A crash at any point leaves the node either exactly as it was or completely re-keyed. It costs a fresh second factor and a Touch ID check every time.
 
-- **Where:** CLI: credmgr node rekey <id> (no screen yet)
+- **Where:** App: a project's panel > Project options… > More options > New key for this project. CLI: credmgr node rekey <id>
 - **How:**
   1. Unlock as the owner.
   2. Run credmgr node rekey <id>.
@@ -576,14 +577,27 @@ Lists the entries whose expiry falls within the next N days (30 unless you say),
 
 Moves one entry to another project (node). The value is sealed again with that project's key inside the broker, in one step that survives a crash: the entry is never readable in both projects and never lost. Its name, other names, expiry and reference number go with it. Grants on the entry are revoked and earlier values kept for Undo are dropped. A name the other project already uses is refused. Your login only, with a fresh second-factor code when one is set up and Touch ID every time; no agent can move an entry.
 
-- **Where:** App: entry detail > Move to project…. CLI: credmgr move <name> --node <id> --to <id>
+- **Where:** App: entry detail > Move to project…; for several, a project's list > Select > Move. CLI: credmgr move <name> [<name>…] --node <id> --to <id>
 - **How:**
   1. In the app, open the entry, choose Move to project…, pick the project and choose Move entry. Touch ID is asked for.
   2. On the command line, run credmgr move stripe --node acme --to billing.
   3. If the other project already has an entry with that name or one of its other names, rename one of them first.
-- **Command line:** `credmgr move <name> [--node <id>] --to <id> [--reason <text>] [--json]`
+- **Command line:** `credmgr move <name> [<name>…] [--node <id>] --to <id> [--reason <text>] [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** move, move entry, reassign, wrong project, misfiled, transfer
+
+### Description, address, note and favourite
+
+Every credential can carry a description, a web address, a private note and a favourite star. They are encrypted with the project. An agent that can read the project can read the description and the address; only your own login can read the note and the star. Do not put a secret in the description or the address: use a field for that. Versions before 2.12.0 keep these texts but do not show them.
+
+- **Where:** App: entry detail > Edit details, and the star beside the name. CLI: credmgr about <name>
+- **How:**
+  1. Open the entry and choose Edit details, or the star.
+  2. On the command line, credmgr about stripe --node acme shows the texts; add --description, --url, --note-stdin or --favourite to set them.
+  3. --clear description, url or note removes one.
+- **Command line:** `credmgr about <name> [--node <id>] [--description <text>] [--url <url>] [--note-stdin | --stdin-json] [--favourite | --no-favourite] [--clear <field>] [--json]`
+- **AI agents:** Only you can do this. An AI agent cannot.
+- **Also searched as:** description, note, url, web address, favourite, star, details, about, label
 
 ### An entry's history
 
@@ -660,12 +674,12 @@ Undo reverses a rotation, a field change or a removal, addressed by the audit re
 
 The broker can generate a random password of 8 to 128 characters, with symbols on or off, a pronounceable form, or lower-case hex only (--hex), and tells you its strength. On the command line, --copy puts the value on the macOS clipboard instead of stdout and clears it after 30 seconds if it is unchanged. The value appears in the answer only; it is not stored or audited until you save it in a field.
 
-- **Where:** App: Add field dialog > Generate. CLI: credmgr generate
+- **Where:** App: Add entry or Add field > Generate. CLI: credmgr generate
 - **How:**
   1. Open + Add field.
   2. Set the length and options.
   3. Choose Generate, then save the field.
-- **Command line:** `credmgr generate [--length <n>] [--no-symbols] [--pronounceable | --hex] [--copy | --json]`
+- **Command line:** `credmgr generate [--length <8-1024>] [--no-symbols | --base64url] [--pronounceable | --hex] [--copy | --json]`
 - **Also searched as:** generate, random password, password generator, entropy, pronounceable, strong password
 
 ### Entry and node name rules
@@ -677,28 +691,28 @@ Names are compared in one canonical form, so a look-alike of an existing name (d
 - **AI agents:** An AI agent can do this through MCP, only inside the node it is scoped to.
 - **Also searched as:** duplicate, look-alike, homoglyph, mixed script, entry exists, unicode, name length
 
-### Tidy up (the doctor's scan of your entries)
+### Check-up (called Tidy up before 2.12.0): your entries
 
-Scans the vault for entries that share a value, near-identical names, entries in Global named for one project, weak passwords, values stored as the wrong kind (a whole otpauth:// link as a password, a live key in a test project), and entries that are expired, about to expire or not rotated for a year. It never shows a value: shared values are found inside the broker with a key made for that one scan and thrown away after it. It changes nothing. Suggestions you dismissed stay out; Show dismissed brings them back into view. Where moving an entry fixes a finding, Move to <project> opens the entry's Move dialog with that project chosen, and the move asks for Touch ID as always. Nodes it could not read (locked, or waiting for their own second factor) are listed. Your login only; no agent can run it.
+Scans the vault for entries that share a value, near-identical names, entries in Global named for one project, weak passwords, values stored as the wrong kind (a whole otpauth:// link as a password, a live key in a test project), and entries that are expired, about to expire, not rotated for a year, never used, without a description, empty or holding a placeholder, wallets with a part missing, notes that look like secrets, and one recovery phrase kept in several entries. It never shows a value: shared values are found inside the broker with a key made for that one scan and thrown away after it. It changes nothing. Suggestions you dismissed stay out; Show dismissed brings them back into view. Where moving an entry fixes a finding, Move to <project> opens the entry's Move dialog with that project chosen, and the move asks for Touch ID as always. Nodes it could not read (locked, or waiting for their own second factor) are listed. Your login only; no agent can run it.
 
-- **Where:** App: Settings > Backup > More options > Tidy up…, or Operations (Cmd+Shift+O) > Tidy up. CLI: credmgr doctor --scan
+- **Where:** App: Settings > Backup > Check-up, or Operations (Cmd+Shift+O) > Check-up. CLI: credmgr doctor --check, or --scan for the entries only
 - **How:**
-  1. In the app, open Tidy up and read the findings by kind; each says what to do.
+  1. In the app, open Check-up and read the findings by kind; each says what to do.
   2. Choose Move to <project> on a finding to move that entry; after the move the scan runs again.
   3. On the command line, run credmgr doctor --scan; add --stale-days 180 or --expiring-days 14 to change the windows, --dismissed to list dismissed groups too, or --json for the report.
 - **Command line:** `credmgr doctor --scan [--stale-days N] [--expiring-days N] [--dismissed] [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
-- **Also searched as:** tidy, tidy up, duplicates, shared value, reused password, weak password, stale, expired, misfiled, clean up, doctor scan
+- **Also searched as:** tidy, tidy up, duplicates, shared value, reused password, weak password, stale, expired, misfiled, clean up, doctor scan, check-up, checkup, health, tidy
 
-### Apply all the moves Tidy up proposes
+### Apply all the moves Check-up proposes
 
-Moves every entry Tidy up proposes to move, in one step: the entries in Global named for one project, and one copy of a value two sub-projects of a project share. Before anything moves you see the whole list, each entry with where it comes from and where it goes, and confirm it; exactly that list is sent. One authenticator code (when a second factor is on) and one Touch ID check cover the whole list. Each entry is moved the way Move moves one: re-encrypted to its new project's key, keeping its name, reference and expiry; grants on it are revoked and its Undo history stays behind. If the vault changed since the scan, nothing moves. If a move fails part-way, the moves before it stay made and you are told which ones; move one back with Move. Your login only; no agent can do it.
+Moves every entry Check-up proposes to move, in one step: the entries in Global named for one project, and one copy of a value two sub-projects of a project share. Before anything moves you see the whole list, each entry with where it comes from and where it goes, and confirm it; exactly that list is sent. One authenticator code (when a second factor is on) and one Touch ID check cover the whole list. Each entry is moved the way Move moves one: re-encrypted to its new project's key, keeping its name, reference and expiry; grants on it are revoked and its Undo history stays behind. If the vault changed since the scan, nothing moves. If a move fails part-way, the moves before it stay made and you are told which ones; move one back with Move. Your login only; no agent can do it.
 
-- **Where:** App: Tidy up > Apply all moves. CLI: credmgr doctor --scan --apply
+- **Where:** App: Check-up > Apply all moves. CLI: credmgr doctor --scan --apply
 - **How:**
-  1. In the app, open Tidy up, press Apply all moves (N), read the list and press Apply.
+  1. In the app, open Check-up, press Apply all moves (N), read the list and press Apply.
   2. On the command line, run credmgr doctor --scan --apply, read the plan it prints and answer y; --yes applies the plan shown without asking.
-  3. To undo one move, open the entry and Move it back.
+  3. To take the moves back, choose Undo these moves in Check-up before the vault locks, or on the command line save the plan with --save-undo <file> and run credmgr doctor --scan --undo <file>.
 - **Command line:** `credmgr doctor --scan --apply [--yes] [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** tidy, apply all, apply plan, move all, misfiled, clean up, doctor apply
@@ -754,10 +768,10 @@ An entry can carry up to 16 tags: short labels such as prod or team:payments. A 
 
 Lists entries inside one project that look like one thing: identical values, a value in common, or names one letter apart. Values are compared inside the broker and never shown. Each suggestion names the entry it would keep (the oldest).
 
-- **Where:** App: Tidy up > Merge / Dismiss. CLI: credmgr merge suggest --node <id>
+- **Where:** App: Check-up > Merge / Dismiss. CLI: credmgr merge suggest --node <id>
 - **How:**
   1. On the command line, run credmgr merge suggest --node acme.
-  2. In the app, open Tidy up: copies inside one project offer Merge and Dismiss.
+  2. In the app, open Check-up: copies inside one project offer Merge and Dismiss.
 - **Command line:** `credmgr merge suggest --node <id> [--include-dismissed] [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** merge, duplicates, dedupe, same value, suggestions
@@ -766,7 +780,7 @@ Lists entries inside one project that look like one thing: identical values, a v
 
 Keeps one entry and folds the others into it: their names become its other names (aliases), their tags join its tags, and they are removed. Each removed entry can be brought back for 7 days with undo, under its own name. Needs a fresh second-factor code when one is set up.
 
-- **Where:** App: Tidy up > Merge / Dismiss. CLI: credmgr merge apply --node <id> --keep <name> --drop <name>
+- **Where:** App: Check-up > Merge / Dismiss. CLI: credmgr merge apply --node <id> --keep <name> --drop <name>
 - **How:**
   1. Run credmgr merge apply --node acme --keep STRIPE_KEY --drop stripe-key.
   2. To take it back, run the credmgr undo line it prints.
@@ -778,7 +792,7 @@ Keeps one entry and folds the others into it: their names become its other names
 
 Merges one suggestion by its key, but only when every entry in it holds exactly the same values, so nothing is lost; it keeps the oldest entry.
 
-- **Where:** App: Tidy up > Merge / Dismiss. CLI: credmgr merge auto --node <id> --group <key>
+- **Where:** CLI: credmgr merge auto --node <id> --group <key>
 - **How:**
   1. Run credmgr merge suggest --node acme and copy the key of an identical group.
   2. Run credmgr merge auto --node acme --group <key>.
@@ -790,7 +804,7 @@ Merges one suggestion by its key, but only when every entry in it holds exactly 
 
 Plans every identical group in a project and changes nothing; with --apply it merges them all. Groups with a grant on an entry to be removed are skipped.
 
-- **Where:** App: Tidy up > Merge / Dismiss. CLI: credmgr merge auto-all --node <id> [--apply]
+- **Where:** CLI: credmgr merge auto-all --node <id> [--apply]
 - **How:**
   1. Run credmgr merge auto-all --node acme to see the plan.
   2. Run it again with --apply to merge.
@@ -802,9 +816,9 @@ Plans every identical group in a project and changes nothing; with --apply it me
 
 Tells CredMgr that a suggested group is not a duplicate. The project remembers it (sealed with the project's key) and it is not suggested again.
 
-- **Where:** App: Tidy up > Dismiss. CLI: credmgr merge dismiss --node <id> --group <key>
+- **Where:** App: Check-up > Dismiss. CLI: credmgr merge dismiss --node <id> --group <key>
 - **How:**
-  1. In Tidy up, choose Dismiss on the finding.
+  1. In Check-up, choose Dismiss on the finding.
   2. Or run credmgr merge dismiss --node acme --group <key>.
 - **Command line:** `credmgr merge dismiss --node <id> --group <key> [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
@@ -814,9 +828,9 @@ Tells CredMgr that a suggested group is not a duplicate. The project remembers i
 
 Forgets one dismissed merge suggestion, so it is suggested again.
 
-- **Where:** App: Tidy up > Show dismissed > Put back. CLI: credmgr merge undismiss --node <id> --group <key>
+- **Where:** App: Check-up > Dismissed > Put back, or Put all back. CLI: credmgr merge undismiss --node <id> --group <key>
 - **How:**
-  1. In Tidy up, choose Show dismissed, then Put back on the suggestion.
+  1. In Check-up, choose Show dismissed, then Put back on the suggestion.
   2. Or run credmgr merge dismissed --node acme to find the key.
   3. Run credmgr merge undismiss --node acme --group <key>.
 - **Command line:** `credmgr merge undismiss --node <id> --group <key> [--json]`
@@ -1064,7 +1078,7 @@ The check is made by credmgrd, not by the encryption. Anyone who has your passph
 
 A project can have an authenticator of its own, with its own recovery codes. Its code is asked even of you, opens that project only for five minutes, and the vault's code never opens it. A project with one is not sealed, and a locked-vault approval is not opened for it. Lost authenticator: the passphrase plus the root recovery code remove it.
 
-- **Where:** CLI: credmgr gate enroll|verify|remove --node <id> (no screen yet)
+- **Where:** App: a project's panel > Project options… > More options > Own second factor. CLI: credmgr gate enroll|verify|remove --node <id>
 - **How:**
   1. Run credmgr gate enroll --node <id> and scan the key.
   2. Later give a code with credmgr gate verify --node <id> (it asks for the code, or reads it from stdin).
@@ -1076,7 +1090,7 @@ A project can have an authenticator of its own, with its own recovery codes. Its
 
 One valid code from the new authenticator turns the project's own second factor on and shows its ten recovery codes once.
 
-- **Where:** CLI: credmgr gate enroll --node <id> (no screen yet)
+- **Where:** App: a project's panel > Project options… > More options > Own second factor. CLI: credmgr gate enroll --node <id>
 - **How:**
   1. Type the 6-digit code when credmgr gate enroll --node <id> asks.
   2. Save the ten recovery codes.
@@ -1088,7 +1102,7 @@ One valid code from the new authenticator turns the project's own second factor 
 
 Proves the project's own second factor: that project opens for five minutes, for you and for agents, and no other project does.
 
-- **Where:** CLI: credmgr gate verify --node <id> (no screen yet)
+- **Where:** App: open the project; it asks for its own code. CLI: credmgr gate verify --node <id>
 - **How:** Run credmgr gate verify --node <id> and type the code (or pipe it on stdin).
 - **Command line:** `credmgr gate verify --node <id> [--code-on-argv <n>]`
 - **AI agents:** Only you can do this. An AI agent cannot.
@@ -1098,7 +1112,7 @@ Proves the project's own second factor: that project opens for five minutes, for
 
 Needs the project's fresh code and a Touch ID check, or, when the authenticator is lost, the vault passphrase and the root recovery code together. The vault's own second factor is untouched.
 
-- **Where:** CLI: credmgr gate remove [--last-door] --node <id> (no screen yet)
+- **Where:** App: a project's panel > Project options… > More options > Own second factor. CLI: credmgr gate remove [--last-door] --node <id>
 - **How:** Run credmgr gate remove --node <id>, or add --last-door and give the passphrase and the root recovery code on stdin.
 - **Command line:** `credmgr gate remove [--last-door] --node <id>`
 - **AI agents:** Only you can do this. An AI agent cannot.
@@ -1265,7 +1279,7 @@ Opens one entry of a sealed node. It costs a fresh second factor (when one is on
 
 Permanently deletes sealed entries and the archives kept behind them. You must name how many entries you were shown and type the confirmation word. It cannot be undone; an earlier backup still holds what it held.
 
-- **Where:** CLI: credmgr orphan ls, then credmgr orphan destroy (no screen yet)
+- **Where:** CLI: credmgr orphan ls, then credmgr orphan destroy (command line only)
 - **How:**
   1. List them with credmgr orphan ls.
   2. Run credmgr orphan destroy with --all or ids, --count and --confirm destroy-sealed-entries.
@@ -1346,6 +1360,18 @@ Writes a complete encrypted archive into the vault's backups folder (while the m
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** backup, export, archive, snapshot, copy vault, age, tar
 
+### Test a backup
+
+Checks a backup file without restoring it: it opens with the passphrase you give, it is complete, and every sealed file in it is undamaged. Nothing is written. It does not test signatures, and to restore you also need the vault passphrase of the day the backup was made.
+
+- **Where:** App: Check-up > Test a backup…. CLI: credmgr backup --check [<file>]
+- **How:**
+  1. Choose Test a backup… and type the backup passphrase. The newest backup is tested unless you name another.
+  2. On the command line, run credmgr backup --check.
+- **Command line:** `credmgr backup --check [<file>] [--json]`
+- **AI agents:** Only you can do this. An AI agent cannot.
+- **Also searched as:** test backup, check backup, backup works, restorable, verify backup
+
 ### Restore a backup
 
 Rebuilds a vault from a backup archive into an empty folder: the backup passphrase is never on a command line, nothing is merged into or written over an existing vault, and the archive is checked whole before a single file is written. A restore never runs beside a running broker: it is refused while credmgrd answers on the vault's socket, in the app and in the terminal alike (the app runs the same credmgr restore). Afterwards unlock with your vault passphrase and run verify. An existing generation counter on this machine is kept, so an archive older than it is refused as rolled back.
@@ -1371,8 +1397,10 @@ Keeps the 14 or 30 most recent archives.
 
 Checks every envelope against its manifest digest and the registry. Run it after copying or restoring files, or when something looks wrong. The result is ok or a count of problems.
 
-- **Where:** App: Settings > Backup > Verify now, or Operations > Verify integrity. CLI: credmgr verify
-- **How:** Choose Verify now.
+- **Where:** App: Check-up, part 2. CLI: credmgr verify
+- **How:**
+  1. Choose Check-up; the integrity check is its second part.
+  2. On the command line, run credmgr verify.
 - **Command line:** `credmgr verify [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** verify, check, integrity, tamper, checksum, health
@@ -1381,7 +1409,7 @@ Checks every envelope against its manifest digest and the registry. Run it after
 
 Checks the registry and every project, including that each secret is present and unaltered, and repairs what it can; a dry run shows what it would fix. What it cannot repair it names, with where to go next. It never purges anything on its own. Rebuilding the registry needs a Touch ID proof (and the passphrase of the backup it uses); with no Touch ID set up the broker refuses.
 
-- **Where:** App: Operations (Cmd+Shift+O) > Doctor. CLI: credmgr doctor [--dry-run]
+- **Where:** App: Check-up, parts 1 and 2. CLI: credmgr doctor --check, or credmgr doctor [--dry-run] to repair
 - **How:** Run with --dry-run first.
 - **Command line:** `credmgr doctor [--dry-run]`
 - **AI agents:** Only you can do this. An AI agent cannot.
@@ -1430,7 +1458,7 @@ Opens a locked vault with the recovery code you saved when you created it, when 
 
 ### The Operations panel
 
-A panel with Verify integrity, Doctor, Doctor with purge, Back up vault, Rotate root key and Audit report. It shows each result in place.
+A panel with Check-up, Back up vault, Rotate root key and Audit report. It shows each result in place.
 
 - **Where:** App: vault menu > Operations, or Cmd+Shift+O
 - **How:** Press Cmd+Shift+O.
@@ -1466,13 +1494,13 @@ Turns a .env-style file (NAME=value lines, # comments, export, quotes) into entr
 
 Reads the file, then shows every name and what it would become: new, already there, repeated in the file, empty (skipped), or resembling another name. A conflict writes nothing unless you choose to skip those names. Each new pair becomes its own entry with its own audit record. Values are never shown.
 
-- **Where:** App: inspector > Import .env... CLI: credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip]
+- **Where:** App: a project's panel > Import .env…, or drop the file on the window. CLI: credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip|update]
 - **How:**
   1. Select a node.
   2. Choose Import .env... and paste the text or choose the file.
   3. Choose Preview and read the names.
   4. Choose Import (or, if names conflict, choose skip them first).
-- **Command line:** `credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip] [--json]`
+- **Command line:** `credmgr import-env <file|-> --node <id> [--dry-run] [--on-conflict refuse|skip|update] [--json]`
 - **AI agents:** An AI agent can do this through MCP, only inside the node it is scoped to.
 - **Also searched as:** import, env, dotenv, preview, conflict, dry run, bulk load
 
@@ -1526,7 +1554,7 @@ Settings > Security > More options has two more choices for Confirm before showi
 
 Always on and not a choice: a copied secret is cleared after 30 seconds and when the vault locks, and never enters the window.
 
-- **Where:** App: Settings > Security > Concealed clipboard (shows 'on')
+- **Where:** App: Settings > Security > More options > Clear the clipboard after
 - **How:** Nothing to set.
 - **Also searched as:** clipboard clear, copy protection
 

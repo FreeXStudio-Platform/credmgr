@@ -16,6 +16,7 @@
 //! final hash, updated on every [`append`] — the same "unencrypted must not
 //! mean unprotected" pattern as the registry/manifest pair (`04 §6a`).
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
 /// edition2024/MSRV wall), and one caller needing "which month is this"
 /// doesn't justify pulling one in.
 pub fn year_month_for(now: i64) -> String {
+    month_name(civil_month(now))
+}
+
+fn month_name((y, m): (i64, i64)) -> String {
+    format!("{y:04}-{m:02}")
+}
+
+/// The UTC `(year, month)` of a unix time; see [`year_month_for`].
+fn civil_month(now: i64) -> (i64, i64) {
     let days = now.div_euclid(86_400);
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -60,7 +70,7 @@ pub fn year_month_for(now: i64) -> String {
     let mp = (5 * doy + 2) / 153; // [0, 11]
     let m = if mp < 10 { mp + 3 } else { mp - 9 }; // [1, 12]
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}")
+    (y, m)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -313,8 +323,8 @@ pub fn resigned_tip(
     verify(paths, old_root, year_month)?;
     let path = paths.audit_log(year_month);
     let tip_file = tip_path(&path);
-    // `verify` returns Ok for a log with no lines without reading the tip;
-    // there is nothing to re-sign then, and reading it below says so.
+    // `verify` is Ok for a log with neither lines nor a tip; there is nothing
+    // to re-sign then, and reading the tip below says so.
     let tip: TipDoc =
         serde_json::from_slice(&atomic::read(&tip_file)?).map_err(|e| json_err(&tip_file, e))?;
     let resigned = signed_tip(new_root, year_month, tip.line_count, tip.last_hash);
@@ -324,12 +334,37 @@ pub fn resigned_tip(
 /// Walk the chain from the first line to the last, verifying every `prev`
 /// link, then check the result against the signed `.tip` sidecar to catch
 /// truncation (or a tampered-and-not-re-signed final line) that an
-/// internally-consistent-but-short chain wouldn't otherwise reveal.
+/// internally-consistent-but-short chain wouldn't otherwise reveal. A log with
+/// no lines whose tip is there was emptied; with neither, the month never was.
 pub fn verify(paths: &VaultPaths, root_key: &[u8; 32], year_month: &str) -> Result<()> {
+    walk_month(paths, root_key, year_month, &mut |_| {
+        ControlFlow::Continue(())
+    })
+    .map(|_| ())
+}
+
+/// [`verify`], handing each record to `visit` on the way. `Break` from `visit` ends the walk there: nothing is then
+/// known of the rest, and the tip is not looked at.
+fn walk_month(
+    paths: &VaultPaths,
+    root_key: &[u8; 32],
+    year_month: &str,
+    visit: &mut dyn FnMut(&AuditRecord) -> ControlFlow<()>,
+) -> Result<ControlFlow<()>> {
     let path = paths.audit_log(year_month);
-    let lines = read_lines(&path)?;
+    let (lines, tip_bytes) = {
+        // An append writes the log and then its tip; read between the two, a healthy month would look cut.
+        let _no_append = APPEND_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (read_lines(&path)?, atomic::read(&tip_path(&path)))
+    };
     if lines.is_empty() {
-        return Ok(());
+        return if atomic::exists(&tip_path(&path)) {
+            Err(StoreError::AuditChainBroken { path, at_line: 0 })
+        } else {
+            Ok(ControlFlow::Continue(()))
+        };
     }
 
     let mut expected_prev = GENESIS_PREV.to_string();
@@ -342,13 +377,15 @@ pub fn verify(paths: &VaultPaths, root_key: &[u8; 32], year_month: &str) -> Resu
                 at_line: i,
             });
         }
+        if visit(&record).is_break() {
+            return Ok(ControlFlow::Break(()));
+        }
         last_hash = sha256_hex(line.as_bytes());
         expected_prev.clone_from(&last_hash);
     }
 
-    let tip_bytes = atomic::read(&tip_path(&path))?;
     let tip: TipDoc =
-        serde_json::from_slice(&tip_bytes).map_err(|e| json_err(&tip_path(&path), e))?;
+        serde_json::from_slice(&tip_bytes?).map_err(|e| json_err(&tip_path(&path), e))?;
     let tag = hexutil::decode_32(&tip.hmac).ok_or_else(|| StoreError::AuditChainBroken {
         path: tip_path(&path),
         at_line: lines.len(),
@@ -373,7 +410,56 @@ pub fn verify(paths: &VaultPaths, root_key: &[u8; 32], year_month: &str) -> Resu
         });
     }
 
-    Ok(())
+    Ok(ControlFlow::Continue(()))
+}
+
+/// What [`walk_window`] can say about a stretch of the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// Every month is there and verifies: what the walk did not meet did not happen.
+    Whole,
+    /// A month is missing, empty, unreadable or does not verify: nothing may be concluded from what was not met.
+    NotKnown,
+    /// `visit` ended the walk.
+    Stopped,
+}
+
+/// Whether the log is whole over the months from `from` to `to` (unix seconds, both included), newest month first, with
+/// each record handed to `visit` on the way (ADR-194 point 6). The one test behind every claim that something was *not* used.
+///
+/// Months are not chained to each other, so a deleted month cannot be told from one in which nothing was recorded:
+/// both are `NotKnown`. The month of `to` counts too: whoever asks has just signed in, which is a record.
+/// A record is handed over before its month's tip is checked, so only `Whole` makes a conclusion safe.
+pub fn walk_window(
+    paths: &VaultPaths,
+    root_key: &[u8; 32],
+    from: i64,
+    to: i64,
+    visit: &mut dyn FnMut(&AuditRecord) -> ControlFlow<()>,
+) -> Window {
+    let first = civil_month(from);
+    let mut month = civil_month(to);
+    let mut months = Vec::new();
+    while month >= first {
+        let name = month_name(month);
+        // The cheap question for every month before the first one is read.
+        if !std::fs::metadata(paths.audit_log(&name)).is_ok_and(|m| m.len() > 0) {
+            return Window::NotKnown;
+        }
+        months.push(name);
+        month = match month {
+            (y, 1) => (y - 1, 12),
+            (y, m) => (y, m - 1),
+        };
+    }
+    for name in &months {
+        match walk_month(paths, root_key, name, visit) {
+            Ok(ControlFlow::Continue(())) => {}
+            Ok(ControlFlow::Break(())) => return Window::Stopped,
+            Err(_) => return Window::NotKnown,
+        }
+    }
+    Window::Whole
 }
 
 /// `audit/*.log`'s year-month filenames sorted descending — lexicographic
@@ -477,6 +563,100 @@ mod tests {
             detail: None,
             generation: None,
         }
+    }
+
+    /// Mid-month in 2026-`month`.
+    fn at(month: i64) -> i64 {
+        1_767_225_600 + (month - 1) * 30 * 86_400 + 15 * 86_400
+    }
+
+    /// Three records in each of 2026-03 .. 2026-06.
+    fn four_months() -> (tempfile::TempDir, VaultPaths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = VaultPaths::new(dir.path().to_path_buf());
+        for month in 3..=6 {
+            for i in 0..3 {
+                let t = at(month) + i;
+                append(&paths, &[5; 32], &year_month_for(t), ev("entry.reveal"), t).unwrap();
+            }
+        }
+        (dir, paths)
+    }
+
+    fn window(paths: &VaultPaths, from: i64, to: i64) -> (Window, usize) {
+        let mut seen = 0;
+        let w = walk_window(paths, &[5; 32], from, to, &mut |_| {
+            seen += 1;
+            ControlFlow::Continue(())
+        });
+        (w, seen)
+    }
+
+    #[test]
+    fn a_window_is_whole_only_when_every_month_of_it_is_there_and_verifies() {
+        let (_d, paths) = four_months();
+        assert_eq!(year_months(&paths).unwrap().len(), 4);
+        assert_eq!(window(&paths, at(3), at(6)), (Window::Whole, 12));
+        assert_eq!(window(&paths, at(4), at(5)), (Window::Whole, 6));
+        assert_eq!(window(&paths, at(2), at(6)).0, Window::NotKnown);
+        assert_eq!(window(&paths, at(3), at(7)).0, Window::NotKnown);
+        let stopped = walk_window(&paths, &[5; 32], at(3), at(6), &mut |_| {
+            ControlFlow::Break(())
+        });
+        assert_eq!(stopped, Window::Stopped);
+        // Over a year's end.
+        let (dec, jan) = (at(1) - 30 * 86_400, at(1));
+        for t in [dec, jan] {
+            append(&paths, &[5; 32], &year_month_for(t), ev("vault.unlock"), t).unwrap();
+        }
+        assert_eq!(window(&paths, dec, jan), (Window::Whole, 2));
+    }
+
+    #[test]
+    fn a_log_that_was_cut_is_not_known() {
+        type Cut = fn(&Path);
+        let cuts: [(&str, Cut); 6] = [
+            ("deleted", |log| std::fs::remove_file(log).unwrap()),
+            ("emptied", |log| std::fs::write(log, b"").unwrap()),
+            ("emptied, and its tip deleted", |log| {
+                std::fs::write(log, b"").unwrap();
+                std::fs::remove_file(tip_path(log)).unwrap();
+            }),
+            ("without its tip", |log| {
+                std::fs::remove_file(tip_path(log)).unwrap();
+            }),
+            ("a line gone from the middle", |log| drop_line(log, 1)),
+            ("the last line gone", |log| drop_line(log, 2)),
+        ];
+        for (label, cut) in cuts {
+            let (_d, paths) = four_months();
+            cut(&paths.audit_log("2026-05"));
+            assert_eq!(window(&paths, at(3), at(6)).0, Window::NotKnown, "{label}");
+            assert_eq!(window(&paths, at(6), at(6)).0, Window::Whole, "{label}");
+        }
+    }
+
+    fn drop_line(log: &Path, n: usize) {
+        let text = std::fs::read_to_string(log).unwrap();
+        let kept: Vec<&str> = text
+            .lines()
+            .enumerate()
+            .filter(|(i, _)| *i != n)
+            .map(|(_, l)| l)
+            .collect();
+        std::fs::write(log, kept.join("\n") + "\n").unwrap();
+    }
+
+    #[test]
+    fn an_emptied_or_deleted_month_that_has_a_tip_does_not_verify() {
+        let (_d, paths) = four_months();
+        let log = paths.audit_log("2026-05");
+        std::fs::write(&log, b"").unwrap();
+        assert!(verify(&paths, &[5; 32], "2026-05").is_err());
+        assert!(resigned_tip(&paths, &[5; 32], &[6; 32], "2026-05").is_err());
+        std::fs::remove_file(&log).unwrap();
+        assert!(verify(&paths, &[5; 32], "2026-05").is_err());
+        verify(&paths, &[5; 32], "2026-08").expect("a month that never was");
     }
 
     #[test]

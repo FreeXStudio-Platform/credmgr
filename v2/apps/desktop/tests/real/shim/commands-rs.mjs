@@ -92,7 +92,7 @@ function parseBridgeOps(src) {
   while ((m = head.exec(body))) {
     const inner = balanced(body, m.index + m[0].length - 1);
     const params = splitTop(inner).map((a) => {
-      const am = /^(\w+)\s*:\s*(.+?)\s*=>\s*"(\w+)"\s*(\[optional\])?$/s.exec(a);
+      const am = /^(?:r#)?(\w+)\s*:\s*(.+?)\s*=>\s*"(\w+)"\s*(\[optional\])?$/s.exec(a);
       if (!am) throw new Error(`commands.rs: cannot read bridge_ops arg ${JSON.stringify(a)} in ${m[1]}`);
       const { kind, optional } = rustType(am[2]);
       // Optional-ness is stated twice in the source: `Option<T>` and `[optional]`. They must agree.
@@ -200,7 +200,7 @@ export function readShellSurface(sources = {}) {
   });
 
   const copyTextMax = Number(/pub const COPY_TEXT_MAX_BYTES:\s*usize\s*=\s*(\d+)/.exec(commands)?.[1]);
-  const clipboardTtl = Number(/pub const CLEAR_AFTER:\s*Duration\s*=\s*Duration::from_secs\((\d+)\)/.exec(clipboard)?.[1]);
+  const clipboardTtl = Number(/pub const CLEAR_AT_MOST:\s*Duration\s*=\s*Duration::from_secs\((\d+)\)/.exec(clipboard)?.[1]);
 
   return {
     broker: [...hand, ...generated],

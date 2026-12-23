@@ -9,7 +9,7 @@
 > **What the columns mean.** *Status* is only what the record states: a heading marked `SUPERSEDED` or `VOID`, a `**Status:**` line (`accepted`, `proposed`, `decided`), or another ADR saying "ADR-N is superseded". An ADR with none of these is `recorded`: the log gave most of its decisions no status line, and this index does not invent one. *Date* is the first date in the heading, else on a `**Decided`, `**Status` or `**Date` line; `-` when the record gives none. *Supersession* is read from the word "supersedes" and from "ADR-N is superseded"; "in part" marks a clause that narrows it (only, item, §, half, part). Supersession written in other words is not found. *Amended* counts the `### ADR-N amendment` and `addendum` sub-headings, and names an ADR that says "amends".
 
 <!-- adr-index:begin -->
-ADRs with a heading: 160 · highest: 192 · accepted: 12 · decided: 1 · proposed: 2 · recorded: 140 · superseded: 3 · void: 2
+ADRs with a heading: 164 · highest: 196 · accepted: 16 · decided: 1 · proposed: 2 · recorded: 140 · superseded: 3 · void: 2
 <!-- adr-index:end -->
 
 | ADR | Title | Status | Date | Supersession | Amended |
@@ -76,7 +76,7 @@ ADRs with a heading: 160 · highest: 192 · accepted: 12 · decided: 1 · propos
 | 060 | A figure's authoring artifact lives beside its document; `renders/golden/` is the engine's fixture set, not the project's figure registry | recorded | - | - | - |
 | 061 | Vault bootstrap (`credmgr init`) is broker-side, two-phase, and does not extend to a live daemon's `vault.unlock` | recorded | - | - | - |
 | 062 | The desktop bridge reaches every broker op, ahead of the screens that will drive them | recorded | - | - | - |
-| 063 | The live daemon opens its vault: request-scoped unlock, load-from-disk, and write-through | recorded | - | - | - |
+| 063 | The live daemon opens its vault: request-scoped unlock, load-from-disk, and write-through | recorded | - | - | amended by 196 |
 | 064 | The vault gate is persisted, re-enrolment cannot silently remove it, and the last door exists | recorded | - | - | - |
 | 065 | A real login reaches its owner's whole vault — every node but Orphaned | recorded | - | - | - |
 | 066 | Directories can be bound to a node | recorded | - | - | - |
@@ -148,7 +148,7 @@ ADRs with a heading: 160 · highest: 192 · accepted: 12 · decided: 1 · propos
 | 158 | `entry.move`: move an entry to another node, re-sealed to that node's key, in one crash-safe step | recorded | 2026-11-14 | - | - |
 | 159 | A diagnostic log with no names or values | recorded | 2026-11-14 | - | - |
 | 160 | Reading an authenticator QR-code image in Add entry | recorded | 2026-11-14 | - | - |
-| 161 | `vault.doctor_scan`: the doctor's tidy-up scan, phase 1: a read-only report with a preview plan whose moves apply one at a time through `entry.move` | recorded | 2026-11-14 | - | - |
+| 161 | `vault.doctor_scan`: the doctor's tidy-up scan, phase 1: a read-only report with a preview plan whose moves apply one at a time through `entry.move` | recorded | 2026-11-14 | - | amended by 194 |
 | 162 | The Mac App Store edition: a second, sandboxed flavour beside the Developer ID build, with every identifier in one file | recorded | 2026-11-14 | - | - |
 | 163 | Forgot the passphrase: the recovery code opens the vault, and the same step sets a new passphrase and a new code | recorded | 2026-11-14 | - | - |
 | 164 | Node-scoped agent tokens: `agent.token_issue\|status\|rotate\|revoke`, owner-only, one node, a short life, the secret shown once | recorded | 2026-11-14 | - | amended by 184 |
@@ -174,7 +174,11 @@ ADRs with a heading: 160 · highest: 192 · accepted: 12 · decided: 1 · propos
 | 190 | One minor version per landed feature batch since the public beta: this tree is 2.9.0 | accepted | 2026-12-14 | - | amends 189 |
 | 191 | Two-factor login can be turned off; Settings has six sections and no modes; a project id always fits | accepted | 2026-12-23 | - | - |
 | 192 | Everything that can be turned on can be turned off or put back; the doctor checks integrity; an update restarts the broker | accepted | 2026-12-23 | - | amends 148 |
+| 193 | A description, a note, a web address and a favourite mark live in the project's sealed memory | accepted | 2026-12-23 | - | - |
+| 194 | One check-up: installation, integrity and content | accepted | 2026-12-23 | - | amends 161 |
+| 195 | What returns from V1, what changes, and what waits for use-without-reveal | accepted | 2026-12-23 | - | - |
+| 196 | A manifest may be more than one generation ahead only if the vault said so first | accepted | 2026-12-23 | - | amends 063 |
 
 ## Numbers with no heading
 
-99–109, 116–119, 123–129, 136–139, 170–171, 181, 185–187. These numbers have no `## ADR-N` heading in `14_DECISIONS.md`; the record does not say why (register rows D21 and M17 note them). The next free number is 193, unless the register's status block reserves it first.
+99–109, 116–119, 123–129, 136–139, 170–171, 181, 185–187. These numbers have no `## ADR-N` heading in `14_DECISIONS.md`; the record does not say why (register rows D21 and M17 note them). The next free number is 197, unless the register's status block reserves it first.

@@ -715,3 +715,635 @@ fn a_dismissed_group_stays_out_until_it_is_put_back() {
     assert_eq!(back["dismissed"], 0);
     assert_eq!(one_node(&back).len(), one_node(&before).len());
 }
+
+// ---- ADR-194: the new kinds, the four phases, the cache ------------------------------------------------------------
+
+/// Twelve words in the shape of a recovery phrase; nobody's.
+fn phrase() -> String {
+    "alpha bravo delta gamma kilo lima mike oscar papa romeo tango zulu".to_string()
+}
+
+fn kind_names(r: &Value, kind: &str) -> Vec<String> {
+    let mut n: Vec<String> = of_kind(r, kind).iter().flat_map(|f| names(f)).collect();
+    n.sort();
+    n
+}
+
+/// A vault with one project, `acme`.
+fn small() -> (Vault, std::sync::Arc<BrokerState>, BrokerScope) {
+    let (v, state) = created_vault(None);
+    let owner = login(&state);
+    node(&state, &owner, "acme", "Acme", GLOBAL_ID);
+    (v, state, owner)
+}
+
+fn scan_at(state: &BrokerState, owner: &BrokerScope, now: i64, params: Value) -> Value {
+    call(state, owner, now, "vault.doctor_scan", params).expect("vault.doctor_scan")
+}
+
+#[test]
+fn one_wallets_seed_in_several_entries_is_a_group_and_not_a_duplicate() {
+    let (_v, state, owner) = small();
+    let (s, o) = (&state, &owner);
+    let seed = |value: String| json!([{ "label": "words", "value": value, "type": "seed-phrase" }]);
+    entry_at(s, o, NOW, "acme", "WALLET_MAIN", seed(phrase()));
+    let messy = format!(" {} ", phrase().to_uppercase().replace(' ', "  "));
+    entry_at(s, o, NOW, "acme", "SECOND_ACCOUNT", seed(messy));
+    let hex = "5e".repeat(32);
+    let key = |value: String| json!([{ "label": "k", "value": value, "type": "private-key" }]);
+    entry_at(s, o, NOW, "acme", "HOT_ONE", key(hex.clone()));
+    entry_at(s, o, NOW, GLOBAL_ID, "COLD_TWO", key(format!("0x{hex}")));
+    // A digest has the same shape, but its type says it is an ordinary value.
+    entry_at(s, o, NOW, "acme", "A_DIGEST", one("sum", &"7f".repeat(32)));
+    entry_at(s, o, NOW, "acme", "ITS_COPY", one("sum", &"7f".repeat(32)));
+
+    let r = scan(s, o);
+    let mut groups: Vec<Vec<String>> = of_kind(&r, "same_seed").iter().map(|f| names(f)).collect();
+    groups.sort();
+    assert_eq!(
+        groups,
+        vec![
+            vec!["acme/HOT_ONE".to_string(), "global/COLD_TWO".to_string()],
+            vec![
+                "acme/SECOND_ACCOUNT".to_string(),
+                "acme/WALLET_MAIN".to_string()
+            ],
+        ],
+        "{r}"
+    );
+    let f = of_kind(&r, "same_seed")[0];
+    assert_eq!(f["proposal"]["op"], "entry.tag_set");
+    assert_eq!(f["sharedTags"], json!([]));
+    assert_eq!(
+        kind_names(&r, "duplicate_value"),
+        vec!["acme/A_DIGEST", "acme/ITS_COPY"],
+        "{r}"
+    );
+    let text = r.to_string();
+    assert!(!text.contains("bravo") && !text.contains("5e5e") && !text.contains("7f7f"));
+
+    // Grouped: both carry one tag, and the finding says so.
+    for name in ["WALLET_MAIN", "SECOND_ACCOUNT"] {
+        let entry = of_kind(&r, "same_seed")
+            .iter()
+            .flat_map(|f| f["entries"].as_array().unwrap().clone())
+            .find(|e| e["name"] == name)
+            .unwrap()["entry"]
+            .clone();
+        let g = generation(s, o, "acme");
+        call(
+            s,
+            o,
+            NOW,
+            "entry.tag_set",
+            json!({ "node": "acme", "entry": entry, "generation": g, "tags": ["main-wallet"] }),
+        )
+        .expect("tag_set");
+    }
+    let r = scan(s, o);
+    assert!(
+        of_kind(&r, "same_seed")
+            .iter()
+            .any(|f| f["sharedTags"] == json!(["main-wallet"])),
+        "{r}"
+    );
+}
+
+#[test]
+fn a_seed_that_is_also_stored_as_a_password_is_still_a_duplicate() {
+    let (_v, state, owner) = small();
+    let hex = "5e".repeat(32);
+    let typed = |t: &str| json!([{ "label": "k", "value": hex, "type": t }]);
+    entry_at(&state, &owner, NOW, "acme", "HOT_ONE", typed("private-key"));
+    entry_at(&state, &owner, NOW, "acme", "ODD_COPY", typed("password"));
+    let r = scan(&state, &owner);
+    assert_eq!(of_kind(&r, "same_seed").len(), 0);
+    assert_eq!(of_kind(&r, "duplicate_value").len(), 1, "{r}");
+}
+
+#[test]
+fn placeholders_empty_entries_notes_and_incomplete_wallets_are_found_and_their_neighbours_are_not()
+{
+    let (_v, state, owner) = small();
+    let (s, o) = (&state, &owner);
+    let masked =
+        |value: &str| json!([{ "label": "v", "value": value, "type": "text", "masked": true }]);
+    let open =
+        |value: &str| json!([{ "label": "v", "value": value, "type": "text", "masked": false }]);
+    let page = "these are the steps for the server and who to ask about it\n".repeat(20);
+    entry_at(s, o, NOW, "acme", "UNFILLED", masked("ChangeMe"));
+    entry_at(s, o, NOW, "acme", "STARS", masked("********"));
+    entry_at(s, o, NOW, "acme", "SHOWN_TODO", open("todo"));
+    entry_at(s, o, NOW, "acme", "BLANK", masked("  \n "));
+    entry_at(s, o, NOW, "acme", "HIDDEN_PAGE", masked(&page));
+    entry_at(s, o, NOW, "acme", "SHOWN_PAGE", open(&page));
+    let wallet = |name: &str, fields: Value| {
+        call(
+            s,
+            o,
+            NOW,
+            "entry.create",
+            json!({ "node": "acme", "name": name, "entryType": "wallet", "fields": fields }),
+        )
+        .expect("entry.create");
+    };
+    let words = |w: String| json!({ "label": "anything", "value": w, "type": "seed-phrase" });
+    let address = json!({ "label": "else", "value": format!("0x{}", "1b".repeat(20)) });
+    let other = phrase().replace("zulu", "yankee");
+    let third = phrase().replace("zulu", "xray");
+    wallet("W_NO_KEY", json!([address]));
+    wallet("W_NO_ADDRESS", json!([words(other)]));
+    wallet("W_WHOLE", json!([words(third), address]));
+
+    let r = scan(s, o);
+    assert_eq!(
+        kind_names(&r, "placeholder"),
+        vec!["acme/STARS", "acme/UNFILLED"],
+        "{r}"
+    );
+    assert_eq!(of_kind(&r, "placeholder")[0]["fieldLabel"], "v");
+    assert_eq!(kind_names(&r, "empty"), vec!["acme/BLANK"], "{r}");
+    assert_eq!(
+        kind_names(&r, "note_as_secret"),
+        vec!["acme/HIDDEN_PAGE"],
+        "{r}"
+    );
+    let mut gaps: Vec<(String, String)> = of_kind(&r, "incomplete_wallet")
+        .iter()
+        .map(|f| {
+            (
+                names(f)[0].clone(),
+                f["reason"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    gaps.sort();
+    assert_eq!(
+        gaps,
+        vec![
+            ("acme/W_NO_ADDRESS".to_string(), "no_address".to_string()),
+            ("acme/W_NO_KEY".to_string(), "no_key".to_string()),
+        ],
+        "{r}"
+    );
+    let text = r.to_string();
+    assert!(!text.contains("ChangeMe") && !text.contains("steps for the server"));
+}
+
+/// One audit record as the server writes it.
+fn log(v: &Vault, at: i64, action: &str, entry: Option<&str>, decision: &str) {
+    use credmgr_store::audit::{append, year_month_for, NewEvent};
+    append(
+        &v.paths(),
+        &root_key(v),
+        &year_month_for(at),
+        NewEvent {
+            actor: "test".into(),
+            action: action.into(),
+            node_id: Some("acme".into()),
+            entry_id: entry.map(str::to_string),
+            decision: Some(decision.into()),
+            detail: None,
+            generation: None,
+        },
+        at,
+    )
+    .expect("audit append");
+}
+
+/// A record in every month of the last `days` days, as a vault in use leaves.
+fn log_every_month(v: &Vault, days: i64) {
+    for ago in (0..days).step_by(25) {
+        log(v, NOW - ago * DAY, "vault.unlock", None, "allow");
+    }
+}
+
+#[test]
+fn never_used_is_said_only_when_the_log_can_show_it() {
+    let (v, state, owner) = small();
+    let (s, o) = (&state, &owner);
+    let old = NOW - 200 * DAY;
+    let mk = |at: i64, name: &str| entry_at(s, o, at, "acme", name, one("token", name));
+    mk(old, "FORGOTTEN");
+    let revealed = mk(old, "REVEALED");
+    let coded = mk(old, "GAVE_A_CODE");
+    let denied = mk(old, "ONLY_DENIED");
+    let opened = mk(old, "ONLY_LOOKED_AT");
+    mk(NOW - 10 * DAY, "FRESHLY_CHANGED");
+
+    // No log: nothing to say, and nothing was cut.
+    let r = scan(s, o);
+    assert_eq!(of_kind(&r, "never_used").len(), 0, "{r}");
+    assert_eq!(r["truncatedPhases"]["usage"], false);
+
+    // A log that starts 80 days ago does not reach back far enough.
+    log(&v, NOW - 80 * DAY, "vault.unlock", None, "allow");
+    assert_eq!(of_kind(&scan(s, o), "never_used").len(), 0);
+    std::fs::remove_dir_all(v.paths().audit_dir()).unwrap();
+
+    log(&v, NOW - 190 * DAY, "vault.unlock", None, "allow");
+    log_every_month(&v, 190);
+    log(
+        &v,
+        NOW - 100 * DAY,
+        "entry.reveal",
+        Some(&revealed),
+        "allow",
+    );
+    log(&v, NOW - 95 * DAY, "totp.code", Some(&coded), "allow");
+    log(&v, NOW - 5 * DAY, "entry.reveal", Some(&denied), "deny");
+    log(&v, NOW - 4 * DAY, "entry.get", Some(&opened), "allow");
+    let r = scan(s, o);
+    assert_eq!(
+        kind_names(&r, "never_used"),
+        vec!["acme/FORGOTTEN", "acme/ONLY_DENIED", "acme/ONLY_LOOKED_AT"],
+        "{r}"
+    );
+    assert_eq!(of_kind(&r, "never_used")[0]["since"], NOW - 190 * DAY);
+
+    // A line that cannot be read could be the use: withheld whole, and said.
+    let month = v
+        .paths()
+        .audit_log(&credmgr_store::audit::year_month_for(NOW - 5 * DAY));
+    let mut bytes = std::fs::read(&month).unwrap();
+    bytes.extend_from_slice(b"{not a record\n");
+    std::fs::write(&month, bytes).unwrap();
+    let r = scan(s, o);
+    assert_eq!(of_kind(&r, "never_used").len(), 0, "{r}");
+    assert_eq!(r["truncatedPhases"]["usage"], true);
+}
+
+/// ADR-194 point 6: a log that was cut may have lost the use, so nothing is called unused, and the answer says so.
+#[test]
+fn never_used_is_withheld_when_the_log_was_cut() {
+    let month = |ago: i64| credmgr_store::audit::year_month_for(NOW - ago * DAY);
+    let cut = |label: &str, ago: i64, edit: &dyn Fn(&std::path::Path)| {
+        let (v, state, owner) = small();
+        entry_at(
+            &state,
+            &owner,
+            NOW - 200 * DAY,
+            "acme",
+            "IDLE",
+            one("token", "IDLE"),
+        );
+        let used = entry_at(
+            &state,
+            &owner,
+            NOW - 200 * DAY,
+            "acme",
+            "USED",
+            one("token", "USED"),
+        );
+        log(&v, NOW - 190 * DAY, "vault.unlock", None, "allow");
+        log_every_month(&v, 190);
+        log(&v, NOW - 100 * DAY, "entry.reveal", Some(&used), "allow");
+        log(&v, NOW - 100 * DAY, "vault.unlock", None, "allow");
+        let whole = scan(&state, &owner);
+        assert_eq!(kind_names(&whole, "never_used"), vec!["acme/IDLE"]);
+        assert_eq!(whole["truncatedPhases"]["usage"], false);
+
+        edit(&v.paths().audit_log(&month(ago)));
+        let r = scan(&state, &owner);
+        assert_eq!(of_kind(&r, "never_used").len(), 0, "{label}: {r}");
+        assert_eq!(r["truncatedPhases"]["usage"], true, "{label}");
+    };
+    let delete = |log: &std::path::Path| {
+        std::fs::remove_file(log).unwrap();
+        std::fs::remove_file(log.with_extension("tip")).unwrap();
+    };
+    cut("a deleted month", 100, &delete);
+    cut("the newest month deleted", 0, &delete);
+    cut("an emptied month", 100, &|log| {
+        std::fs::write(log, b"").unwrap();
+    });
+    cut("the use removed from the middle", 100, &|log| {
+        let text = std::fs::read_to_string(log).unwrap();
+        let kept: String = text
+            .lines()
+            .filter(|l| !l.contains("entry.reveal"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(kept, text);
+        std::fs::write(log, kept).unwrap();
+    });
+}
+
+#[test]
+fn an_agent_token_nobody_uses_is_named_by_its_public_id() {
+    let (_v, state, owner) = small();
+    let issue = |node: &str, label: &str, at: i64| {
+        state
+            .tokens
+            .issue_agent(node, vec![Capability::List], label, at, 90 * DAY)
+            .expect("issue_agent")
+    };
+    // In the order of their dates: the store drops a token made in its future.
+    let (used_bearer, _) = issue("acme", "old and used", NOW - 60 * DAY);
+    let (stale_bearer, _) = issue("acme", "used long ago", NOW - 60 * DAY);
+    state.tokens.lookup_agent(&stale_bearer, NOW - 40 * DAY);
+    let (bearer, idle) = issue("acme", "old and idle", NOW - 20 * DAY);
+    issue("acme", "new", NOW - 5 * DAY);
+    state.tokens.lookup_agent(&used_bearer, NOW - 3 * DAY);
+
+    let r = scan(&state, &owner);
+    let mut labels: Vec<&str> = of_kind(&r, "unused_agent_token")
+        .iter()
+        .map(|f| f["token"]["label"].as_str().unwrap())
+        .collect();
+    labels.sort_unstable();
+    assert_eq!(labels, vec!["old and idle", "used long ago"], "{r}");
+    let f = of_kind(&r, "unused_agent_token")
+        .into_iter()
+        .find(|f| f["token"]["label"] == "old and idle")
+        .unwrap();
+    assert_eq!(f["token"]["id"], idle.public_id);
+    assert_eq!(f["token"]["lastUsedAt"], Value::Null);
+    assert_eq!(f["proposal"]["op"], "agent.token_revoke");
+    assert!(!r.to_string().contains(bearer.as_str()));
+
+    call(
+        &state,
+        &owner,
+        NOW,
+        "vault.node_lock",
+        json!({ "node": "acme" }),
+    )
+    .expect("lock");
+    let r = scan(&state, &owner);
+    assert_eq!(
+        of_kind(&r, "unused_agent_token").len(),
+        0,
+        "a locked project contributes nothing"
+    );
+}
+
+#[test]
+fn each_phase_has_its_own_clock() {
+    use std::time::Duration;
+    let (v, state, owner) = planted();
+    log(&v, NOW - 380 * DAY, "vault.unlock", None, "allow");
+    log_every_month(&v, 380);
+    let whole = scan(&state, &owner);
+    assert_eq!(
+        whole["truncatedPhases"],
+        json!({ "metadata": false, "values": false, "names": false, "usage": false })
+    );
+    assert_eq!(of_kind(&whole, "never_used").len(), 1, "OLD_THING: {whole}");
+    let count = |r: &Value, kind: &str| of_kind(r, kind).len();
+    let long = Duration::from_secs(60);
+    let cut = |phase: usize| {
+        let mut budgets = [long; 4];
+        budgets[phase] = Duration::ZERO;
+        state.set_doctor_scan_budgets_for_test(Some(budgets));
+        let r = scan_at(&state, &owner, NOW, json!({ "fresh": true }));
+        assert_eq!(r["truncated"], true);
+        for (i, name) in ["metadata", "values", "names", "usage"].iter().enumerate() {
+            assert_eq!(r["truncatedPhases"][name], i == phase, "{name}: {r}");
+        }
+        r
+    };
+    // Names that take too long leave the values complete: the reason for separate clocks (F46).
+    let r = cut(2);
+    assert_eq!(count(&r, "similar_names"), 0);
+    assert_eq!(r["valuesChecked"], 16);
+    assert_eq!(
+        count(&r, "duplicate_value"),
+        count(&whole, "duplicate_value")
+    );
+    assert_eq!(count(&r, "misfiled"), 1, "cheap, so it comes first");
+
+    let r = cut(1);
+    assert_eq!(r["valuesChecked"], 0);
+    assert_eq!(count(&r, "similar_names"), count(&whole, "similar_names"));
+    let r = cut(0);
+    assert_eq!(count(&r, "stale"), 0);
+    assert_eq!(count(&r, "weak"), 1);
+    let r = cut(3);
+    assert_eq!(count(&r, "never_used"), 0, "withheld, not guessed");
+    assert_eq!(count(&r, "stale"), 1);
+}
+
+/// Make every envelope of `node` unreadable on disk without touching its manifest: only a cache can still know them.
+fn spoil(v: &Vault, node: &str) {
+    for f in std::fs::read_dir(v.paths().node_dir(node).join("entries")).unwrap() {
+        std::fs::write(f.unwrap().path(), b"spoiled").unwrap();
+    }
+}
+
+#[test]
+fn an_unchanged_project_is_not_decrypted_again_and_a_changed_one_is() {
+    let (v, state, owner) = planted();
+    let first = scan(&state, &owner);
+    assert_eq!(first["cachedProjects"], 0);
+    let second = scan(&state, &owner);
+    assert_eq!(second["cachedProjects"], 6);
+    assert_eq!(first["findings"], second["findings"]);
+
+    // Served from memory: the files are not even readable any more.
+    spoil(&v, "acme-web");
+    let third = scan(&state, &owner);
+    assert_eq!(third["findings"], first["findings"]);
+    let fresh = scan_at(&state, &owner, NOW, json!({ "fresh": true }));
+    assert_eq!(fresh["cachedProjects"], 0);
+    assert_eq!(fresh["valuesChecked"], 15, "fresh reads the files: {fresh}");
+
+    // Any change of a project drops it: here one more entry, which is compared with the rest at once.
+    entry_at(
+        &state,
+        &owner,
+        NOW,
+        "beta",
+        "ONE_MORE",
+        one("token", DUP_CROSS),
+    );
+    let r = scan(&state, &owner);
+    assert_eq!(
+        r["cachedProjects"], 4,
+        "not beta, and not the unreadable one"
+    );
+    assert!(of_kind(&r, "duplicate_value")
+        .iter()
+        .any(|f| names(f).contains(&"beta/ONE_MORE".to_string())));
+
+    let bad = call(
+        &state,
+        &owner,
+        NOW,
+        "vault.doctor_scan",
+        json!({ "fresh": "yes" }),
+    );
+    assert!(matches!(bad, Err(OpError::Malformed(_))), "{bad:?}");
+}
+
+#[test]
+fn the_cache_is_gone_after_a_lock_and_after_thirty_idle_minutes() {
+    let (_v, state, owner) = planted();
+    scan(&state, &owner);
+    assert_eq!(state.scan_cache_nodes_for_test().unwrap().len(), 6);
+
+    // One project locks: that project only.
+    call(
+        &state,
+        &owner,
+        NOW,
+        "vault.node_lock",
+        json!({ "node": "beta" }),
+    )
+    .expect("node_lock");
+    let left = state.scan_cache_nodes_for_test().unwrap();
+    assert_eq!(left.len(), 5);
+    assert!(!left.contains(&"beta".to_string()));
+
+    // A project that changed goes on the timer, before anybody scans again.
+    entry_at(
+        &state,
+        &owner,
+        NOW,
+        "acme",
+        "NEWER",
+        one("token", "n3w-value"),
+    );
+    state.expire_scan_cache_for_test(NOW);
+    assert!(!state
+        .scan_cache_nodes_for_test()
+        .unwrap()
+        .contains(&"acme".to_string()));
+
+    // Idle: kept at 29 minutes, gone at 30.
+    state.expire_scan_cache_for_test(NOW + 29 * 60);
+    assert!(state.scan_cache_nodes_for_test().is_some());
+    state.expire_scan_cache_for_test(NOW + 30 * 60);
+    assert_eq!(state.scan_cache_nodes_for_test(), None);
+
+    // The vault locks: everything, and a new login starts from nothing.
+    scan(&state, &owner);
+    assert!(state.scan_cache_nodes_for_test().is_some());
+    state.lock();
+    assert_eq!(state.scan_cache_nodes_for_test(), None);
+    let owner = login(&state);
+    assert_eq!(scan(&state, &owner)["cachedProjects"], 0);
+}
+
+#[test]
+fn a_cached_project_whose_second_factor_expired_is_denied_like_any_other() {
+    let (_v, state, owner) = planted();
+    enrol_node_gate(&state, &owner, "beta");
+    // What a right code does: beta is open, scanned and cached.
+    state.elevate("beta", NOW, state.elevation_seconds());
+    let open = scan(&state, &owner);
+    let beta_values = |r: &Value| {
+        ["duplicate_value", "weak", "mistyped"]
+            .iter()
+            .flat_map(|k| kind_names(r, k))
+            .filter(|n| n.starts_with("beta/"))
+            .count()
+    };
+    assert!(beta_values(&open) > 0);
+    assert!(state
+        .scan_cache_nodes_for_test()
+        .unwrap()
+        .contains(&"beta".to_string()));
+
+    // Within the idle time of the cache, and after the factor's window.
+    let later = NOW + state.elevation_seconds() + 1;
+    let r = scan_at(&state, &owner, later, json!({}));
+    assert_eq!(beta_values(&r), 0, "the cache answers no access question");
+    assert!(r["skipped"].as_array().unwrap().iter().any(|s| {
+        s["node"] == "beta" && s["reason"] == "second_factor" && s["what"] == "values"
+    }));
+    assert!(!state
+        .scan_cache_nodes_for_test()
+        .unwrap()
+        .contains(&"beta".to_string()));
+
+    // And the timer drops it without a scan.
+    let (_v, state, owner) = planted();
+    enrol_node_gate(&state, &owner, "beta");
+    state.elevate("beta", NOW, state.elevation_seconds());
+    scan(&state, &owner);
+    state.expire_scan_cache_for_test(NOW + 1);
+    assert_eq!(state.scan_cache_nodes_for_test().unwrap().len(), 6);
+    state.expire_scan_cache_for_test(NOW + state.elevation_seconds() + 1);
+    assert!(!state
+        .scan_cache_nodes_for_test()
+        .unwrap()
+        .contains(&"beta".to_string()));
+}
+
+#[test]
+fn undescribed_is_one_line_per_project_and_a_description_a_note_or_a_tag_ends_it() {
+    let (v, state, owner) = small();
+    let mut ids = Vec::new();
+    for name in ["BARE", "DESCRIBED", "NOTED", "TAGGED", "ADDRESSED"] {
+        ids.push(create_entry(
+            &state,
+            &owner,
+            "acme",
+            name,
+            "fixture-value-7Qe",
+        ));
+    }
+    node(&state, &owner, "beta", "Beta", GLOBAL_ID);
+    create_entry(&state, &owner, "beta", "OTHER", "fixture-value-9Rt");
+    let about = |entry: &str, field: &str, text: &str| {
+        let generation = generation(&state, &owner, "acme");
+        call(
+            &state,
+            &owner,
+            NOW,
+            "entry.about_set",
+            json!({ "node": "acme", "entry": entry, "generation": generation, field: text }),
+        )
+        .expect("about_set");
+    };
+    about(&ids[1], "description", "SENTINEL-description");
+    about(&ids[2], "note", "SENTINEL-note");
+    about(&ids[4], "url", "https://sentinel.test/");
+    let generation = generation(&state, &owner, "acme");
+    call(
+        &state,
+        &owner,
+        NOW,
+        "entry.tag_set",
+        json!({ "node": "acme", "entry": ids[3], "tags": ["work"], "generation": generation }),
+    )
+    .expect("tag_set");
+
+    let r = scan(&state, &owner);
+    let found = of_kind(&r, "undescribed");
+    assert_eq!(found.len(), 2, "one per project: {r}");
+    assert_eq!(found[0]["node"], "acme");
+    assert_eq!(found[0]["nodeLabel"], "Acme");
+    assert_eq!(found[0]["count"], 2);
+    let mut listed = names(found[0]);
+    listed.sort();
+    assert_eq!(
+        listed,
+        vec!["acme/ADDRESSED", "acme/BARE"],
+        "an address alone does not say what it is"
+    );
+    assert_eq!(found[1]["count"], 1);
+    assert!(!r.to_string().to_lowercase().contains("sentinel"), "{r}");
+
+    // A memory that cannot be read says nothing about its entries, and that is said.
+    std::fs::write(v.paths().merge_env("acme"), b"damaged").unwrap();
+    std::fs::remove_file(v.paths().merge_env_prev("acme")).ok();
+    let r = scan(&state, &owner);
+    assert_eq!(of_kind(&r, "undescribed").len(), 1, "beta only: {r}");
+    let skipped = r["skipped"].as_array().unwrap();
+    assert!(
+        skipped
+            .iter()
+            .any(|s| s["node"] == "acme" && s["reason"] == "about_unreadable"),
+        "{r}"
+    );
+
+    // Out of time: withheld, and the clock's flag says so.
+    let zero = std::time::Duration::ZERO;
+    let long = std::time::Duration::from_secs(60);
+    state.set_doctor_scan_budgets_for_test(Some([zero, long, long, long]));
+    let r = scan(&state, &owner);
+    assert_eq!(of_kind(&r, "undescribed").len(), 0);
+    assert_eq!(r["truncatedPhases"]["metadata"], true);
+}

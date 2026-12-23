@@ -56,6 +56,26 @@
         <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{noChildren}}" onChange="{{onNoChildren}}" style="width:auto">This project can read its sub-projects</label>
       </sc-if>
     </sc-if>
+    <sc-if value="{{noReady}}" hint-placeholder-val="{{true}}">
+      <button class="k-btn" data-no-more="1" onClick="{{noMoreToggle}}" aria-expanded="{{noMoreOpen}}" style="align-self:flex-start">{{noMoreLabel}}</button>
+      <sc-if value="{{noMoreOpen}}" hint-placeholder-val="{{false}}"><div data-no-more-body="1" style="display:flex;flex-direction:column;gap:14px;border-top:1px solid var(--hair);padding-top:14px">
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <label style="display:flex;flex-direction:column;gap:6px"><span>Work folders</span><textarea aria-label="work folders, one per line" value="{{nmFolders}}" onChange="{{onNmFolders}}" rows="2" placeholder="~/projects/linux" style="font-family:var(--f-mono);font-size:var(--fs-sm);resize:vertical"></textarea></label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><span class="t-caption">Agents started in these folders use this project. The app cannot show the folders set now: this replaces them.</span><button class="k-btn" onClick="{{nmFoldersGo}}" disabled="{{nmBusy}}" style="flex:none">{{nmFoldersLabel}}</button></div>
+        </div>
+        <sc-if value="{{nmParentShow}}" hint-placeholder-val="{{true}}"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <label style="display:flex;flex-direction:column;gap:6px;min-width:0;flex:1"><span>Parent project</span><select aria-label="parent project" value="{{nmParent}}" onChange="{{onNmParent}}" style="font-family:var(--f-mono)"><sc-for list="{{nmParentOpts}}" as="o" hint-placeholder-count="3"><option value="{{o.id}}">{{o.label}}</option></sc-for></select></label>
+          <button class="k-btn" onClick="{{nmParentGo}}" disabled="{{nmParentDisabled}}" style="flex:none;align-self:flex-end">Move project</button>
+        </div></sc-if>
+        <div style="display:flex;flex-direction:column;gap:8px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div><div>Own second factor</div><div class="t-caption">a separate authenticator code for this project, asked of you too</div></div><div style="display:flex;gap:6px;flex:none"><button class="k-btn" onClick="{{nmGateSet}}" disabled="{{nmBusy}}" aria-label="set up this project’s own second factor">Set up…</button><button class="k-btn" onClick="{{nmGateAsk}}" disabled="{{nmBusy}}" aria-label="remove this project’s own second factor">Remove…</button></div></div>
+          <sc-if value="{{nmGateOpen}}" hint-placeholder-val="{{false}}"><div style="display:flex;gap:6px"><input data-nm-code="1" aria-label="this project’s own code or a backup code" value="{{nmCode}}" onChange="{{onNmCode}}" maxLength="48" autoComplete="off" placeholder="the project’s 6-digit code" style="flex:1;min-width:0;font-family:var(--f-mono)"><button class="k-btn" data-variant="danger" onClick="{{nmGateRemove}}" disabled="{{nmGateRemoveDisabled}}" style="flex:none">Remove it</button></div></sc-if>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><div><div>New key for this project</div><div class="t-caption">{{nmKeyText}}</div></div><button class="k-btn" onClick="{{nmKeyGo}}" disabled="{{nmBusy}}" style="flex:none">{{nmKeyLabel}}</button></div>
+        <sc-if value="{{nmErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{nmErr}}</div></sc-if>
+        <sc-if value="{{nmNoteShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status" data-nm-note="1" style="overflow-wrap:anywhere">{{nmNote}}</div></sc-if>
+      </div></sc-if>
+    </sc-if>
     <sc-if value="{{noWarnShow}}" hint-placeholder-val="{{false}}"><div class="t-body-sm" role="status" data-node-opts-warn="1" style="color:var(--warn)">{{noWarn}}</div></sc-if>
     <sc-if value="{{noErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{noErr}}</div></sc-if>
     <div style="display:flex;gap:8px;justify-content:flex-end">

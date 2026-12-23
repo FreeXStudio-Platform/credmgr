@@ -206,10 +206,82 @@ fn entry_copy_puts_the_secret_on_the_concealed_clipboard_and_returns_none_of_it(
 
     // And how it got there: through the audited reveal, with the session token
     // the shell holds attached Rust-side (the webview never had it).
-    assert_eq!(h.ops(), vec!["vault.unlock", "entry.reveal"]);
-    assert_eq!(h.broker.token_on(1).as_deref(), Some(TOKEN));
-    let reveal = &h.broker.received()[1];
+    // The clock's setting is asked first (ADR-195): this broker does not know it, so the default applies.
+    assert_eq!(
+        h.ops(),
+        vec!["vault.unlock", "settings.get", "entry.reveal"]
+    );
+    assert_eq!(h.broker.token_on(2).as_deref(), Some(TOKEN));
+    let reveal = &h.broker.received()[2];
     assert_eq!(reveal["params"], json!({ "node": "acme", "entry": "e_1" }));
+}
+
+#[test]
+fn the_owner_chooses_the_clock_the_page_cannot_and_no_answer_goes_past_the_limits() {
+    for (stored, secs) in [
+        (json!(10), 10),
+        (json!(90), 90),
+        (json!(3), 10),
+        (json!(86_400), 90),
+        (json!("never"), 30),
+    ] {
+        let h = harness_with(
+            desktop_lib::clipboard::CLEAR_AT_MOST,
+            move |request| match request["op"].as_str() {
+                Some("settings.get") => {
+                    ok(json!({ "id": "app.clipboardClearSecs", "value": stored }))
+                }
+                _ => broker_handler(request),
+            },
+        );
+        h.log_in();
+        let receipt = h
+            .invoke(
+                "entry_copy",
+                json!({ "node": "acme", "entry": "e_1", "seconds": 9999, "clearAfterSeconds": 9999 }),
+            )
+            .expect("copy");
+        assert_eq!(receipt["clearAfterSeconds"], json!(secs));
+        assert_eq!(
+            h.broker.received()[1]["params"],
+            json!({ "id": "app.clipboardClearSecs" })
+        );
+    }
+}
+
+#[test]
+fn a_login_that_ended_is_reported_before_the_secret_is_asked_for() {
+    let h = harness_with(Duration::from_secs(30), |request| {
+        match request["op"].as_str() {
+            Some("settings.get") => err("session_expired", json!({})),
+            _ => broker_handler(request),
+        }
+    });
+    h.log_in();
+    let e = h
+        .invoke("entry_copy", json!({ "node": "acme", "entry": "e_1" }))
+        .expect_err("the login is gone");
+    assert_eq!(e["code"], "session_expired");
+    assert_eq!(h.ops(), vec!["vault.unlock", "settings.get"]);
+    assert_eq!(h.board.snapshot().writes, 0);
+}
+
+#[test]
+fn install_check_answers_a_report_without_a_login_and_refuses_a_repair_it_does_not_have() {
+    // Reads this Mac's own installation; what it finds is not asserted, only the shape and that nothing is changed.
+    let h = harness();
+    let e = h
+        .invoke("install_check", json!({ "repair": "everything" }))
+        .expect_err("no such repair");
+    assert_eq!(e["code"], "unknown_repair");
+    assert!(h.ops().is_empty(), "refused before anything is asked");
+    let report = h.invoke("install_check", json!({})).expect("a report");
+    assert!(
+        report["findings"].is_array() && report["skipped"].is_array(),
+        "{report}"
+    );
+    assert!(report.get("repaired").is_none());
+    assert!(h.ops().iter().all(|op| op == "vault.status"));
 }
 
 #[test]
@@ -393,7 +465,7 @@ fn entry_copy_of_one_field_asks_for_only_that_field_and_the_value_never_crosses_
     );
     assert_eq!(h.board.snapshot().text.as_deref(), Some(SECRET));
     // The reveal was narrowed on the wire: the other field's value never came this way.
-    let reveal = &h.broker.received()[1];
+    let reveal = &h.broker.received()[2];
     assert_eq!(reveal["op"], "entry.reveal");
     assert_eq!(
         reveal["params"],
@@ -424,7 +496,7 @@ fn entry_copy_of_a_several_field_entry_with_no_field_is_refused_and_copies_nothi
     assert_eq!(h.board.snapshot().writes, 0, "nothing was copied");
     // No `fieldIds` went out: the app asked for the whole entry, and was refused locally.
     assert_eq!(
-        h.broker.received()[1]["params"],
+        h.broker.received()[2]["params"],
         json!({ "node": "acme", "entry": "e_1" })
     );
 }

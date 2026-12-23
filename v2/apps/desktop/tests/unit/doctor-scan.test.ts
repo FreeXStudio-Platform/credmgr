@@ -67,7 +67,7 @@ async function booted(plant = true) {
   await logic.model.boot();
   logic.state = { ...logic.state, screen: "app", selected: "atlas", dialog: null };
   logic.renderVals();
-  await flush();
+  await flush(16);
   return { logic, notes, ...fx };
 }
 
@@ -91,18 +91,20 @@ describe("what a finding says", () => {
     expect(tidyAdvice({ proposal: { action: "merge", op: null } })).toMatch(/aliases/);
     expect(tidyAdvice({ proposal: { action: "share", op: null } })).toMatch(/grant/);
     expect(tidyAdvice({ proposal: { action: "remove_copies", op: null, keep: { node: "atlas" } } })).toMatch(/atlas/);
-    expect(TIDY_KINDS.map((k) => k.kind)).toEqual(["duplicate_value", "misfiled", "similar_names", "weak", "mistyped", "expired", "expiring", "stale"]);
+    expect(TIDY_KINDS.map((k) => k.kind)).toEqual([
+      "duplicate_value", "same_seed", "misfiled", "similar_names", "weak", "mistyped", "placeholder", "note_as_secret", "empty", "incomplete_wallet", "expired", "expiring", "stale", "never_used", "unused_agent_token", "undescribed",
+    ]);
   });
 });
 
-describe("Tidy up (vault.doctor_scan)", () => {
+describe("Check-up, the entries (vault.doctor_scan)", () => {
   it("is reachable from the Operations panel and Settings → Backup, and scans when it opens", async () => {
     const { logic, calls } = await booted();
-    const row = logic.renderVals().opsRows.find((r: { name: string }) => r.name === "Tidy up");
+    const row = logic.renderVals().opsRows.find((r: { name: string }) => r.name === "Check-up");
     expect(row).toBeTruthy();
     row.run();
     expect(logic.state.overlay).toBe("tidy");
-    await flush();
+    await flush(16);
     const sent = calls.filter((c) => c.cmd === "vault_doctor_scan");
     expect(sent).toHaveLength(1);
     expect(sent[0].args).toEqual({});
@@ -111,13 +113,13 @@ describe("Tidy up (vault.doctor_scan)", () => {
     expect(v.tidySummaryShow).toBe(true);
     const kinds = v.tidyGroups.map((gr: { kind: string }) => gr.kind);
     expect(kinds.slice(0, 2)).toEqual(["duplicate_value", "misfiled"]);
-    // Reopening a ready report does not scan again; Scan again does.
+    // Reopening a ready report does not scan again; Check again does, and asks for a fresh read.
     logic.setState({ overlay: null });
     logic.renderVals().openTidy();
-    await flush();
+    await flush(16);
     expect(calls.filter((c) => c.cmd === "vault_doctor_scan")).toHaveLength(1);
-    await logic.renderVals().tidyRescan();
-    expect(calls.filter((c) => c.cmd === "vault_doctor_scan")).toHaveLength(2);
+    await logic.renderVals().chkRun();
+    expect(calls.filter((c) => c.cmd === "vault_doctor_scan").map((c) => c.args)).toEqual([{}, { fresh: true }]);
     // Nothing on screen is a value.
     expect(JSON.stringify(logic.renderVals().tidyGroups)).not.toMatch(/fixture-value/);
   });
@@ -125,7 +127,7 @@ describe("Tidy up (vault.doctor_scan)", () => {
   it("a move proposal opens the Move dialog with its project chosen, and after the move the scan runs again", async () => {
     const { logic, calls, notes } = await booted();
     logic.renderVals().openTidy();
-    await flush();
+    await flush(16);
     const dup = logic.renderVals().tidyGroups.find((gr: { kind: string }) => gr.kind === "duplicate_value");
     const moveRow = dup.rows.find((r: { moveShow: boolean }) => r.moveShow);
     expect(moveRow.moveLabel).toBe("Move to atlas");
@@ -136,7 +138,7 @@ describe("Tidy up (vault.doctor_scan)", () => {
     expect(v.dlgMove).toBe(true);
     expect(v.mvTo).toBe("atlas");
     await v.saveMoveForm();
-    await flush();
+    await flush(16);
     const moved = calls.filter((c) => c.cmd === "entry_move");
     expect(moved).toHaveLength(1);
     expect(moved[0].args).toMatchObject({ to: "atlas" });
@@ -153,7 +155,7 @@ describe("Tidy up (vault.doctor_scan)", () => {
   it("a misfiled entry in global offers its project", async () => {
     const { logic } = await booted();
     logic.renderVals().openTidy();
-    await flush();
+    await flush(16);
     const mis = logic.renderVals().tidyGroups.find((gr: { kind: string }) => gr.kind === "misfiled");
     expect(mis.rows).toHaveLength(1);
     expect(mis.rows[0].text).toBe("global · atlas-hook");
@@ -164,7 +166,7 @@ describe("Tidy up (vault.doctor_scan)", () => {
     const { logic, failNext } = await booted();
     failNext.vault_doctor_scan = "rate_limited";
     logic.renderVals().openTidy();
-    await flush();
+    await flush(16);
     const v = logic.renderVals();
     expect(v.tidyErrShow).toBe(true);
     expect(v.tidyErr).toMatch(/already running/);
@@ -177,9 +179,11 @@ describe("Tidy up (vault.doctor_scan)", () => {
     for (const k of Object.keys(S.entries)) for (const en of S.entries[k]) en.modified = Math.floor(Date.now() / 1000);
     for (const k of Object.keys(S.entries)) for (const en of S.entries[k]) en.rotatedAt = null;
     logic.renderVals().openTidy();
-    await flush();
+    await flush(16);
     const v = logic.renderVals();
-    expect(v.tidyEmpty).toBe(true);
+    expect(v.tidyGroups).toEqual([]);
+    // part of the vault was not read, so the answer does not claim all of it
+    expect(v.chkAnswer).not.toBe("Everything is in order");
     // A locked node is said to be skipped.
     expect(v.tidySkipped.map((s: { text: string }) => s.text)).toContain("cobalt: not read (locked)");
   });
@@ -188,8 +192,8 @@ describe("Tidy up (vault.doctor_scan)", () => {
 describe("the template", () => {
   it("the overlay is included, and the Operations row and Settings button open it", () => {
     expect(read("src/design/app.template.html")).toContain('<sc-include src="./screens/S22-tidy.html"></sc-include>');
-    expect(read("src/design/screens/S12-settings.html")).toContain("{{openTidy}}");
+    expect(read("src/design/screens/S12-settings.html")).toContain("{{openCheckup}}");
     const ov = read("src/design/screens/S22-tidy.html");
-    for (const b of ["{{tidyRescan}}", "{{tidyGroups}}", "{{r.move}}", "{{r.moveLabel}}", "{{closeOverlay}}"]) expect(ov).toContain(b);
+    for (const b of ["{{chkRun}}", "{{tidyGroups}}", "{{r.move}}", "{{r.moveLabel}}", "{{closeOverlay}}"]) expect(ov).toContain(b);
   });
 });

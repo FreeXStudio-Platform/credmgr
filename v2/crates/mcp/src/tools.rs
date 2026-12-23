@@ -747,6 +747,8 @@ pub const FORBIDDEN_OPS: &[&str] = &[
     "maintenance.verify",
     "maintenance.doctor",
     "maintenance.backup",
+    // ADR-194: it takes the vault passphrase of a backup.
+    "maintenance.backup_check",
     // ADR-064/066: resetting the 2FA gate and re-pointing a node's
     // directories are policy changes (`§3.2`) — human-only, never a tool.
     "vault.gate_recover",
@@ -848,6 +850,8 @@ pub const FORBIDDEN_OPS: &[&str] = &[
     "grant.list",
     "entry.alias",
     "entry.tag_set",
+    // ADR-193: an agent reads a description, it never writes one.
+    "entry.about_set",
     "notes.write",
 ];
 

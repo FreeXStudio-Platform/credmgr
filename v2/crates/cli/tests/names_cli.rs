@@ -582,7 +582,7 @@ fn import_env_reads_stdin_refuses_bad_options_and_never_echoes_a_bad_line() {
                 "--on-conflict",
                 "overwrite",
             ],
-            "--on-conflict takes refuse or skip",
+            "--on-conflict takes refuse, skip or update",
         ),
     ] {
         let out = run(&fx, &args, Some(&owner), None);

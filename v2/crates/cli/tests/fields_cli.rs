@@ -1473,7 +1473,7 @@ fn generate_hex_prints_lower_case_hex_and_refuses_contradictions() {
         &["generate", "--hex", "--pronounceable"][..],
         &["generate", "--copy", "--json"][..],
         &["generate", "--hex", "--length", "7"][..],
-        &["generate", "--hex", "--length", "129"][..],
+        &["generate", "--hex", "--length", "1025"][..],
     ] {
         let bad = run(&fx, &t, args, None);
         assert!(!bad.ok, "{args:?} should be refused");

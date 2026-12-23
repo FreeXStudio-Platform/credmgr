@@ -37,6 +37,39 @@ export async function searchEntries(m: VaultModel, term: string): Promise<Array<
   return results.map((r) => ({ node: r.node, id: r.id, name: r.name }));
 }
 
+export type SearchFilter = live.SearchFilter;
+
+/**
+ * A search with a filter (ADR-195: favourites, unused, a type, a tag); the words may be empty.  `usageUnknown`: the audit log is too short or
+ * fails its check, so nothing can be called unused: the caller says that, not "nothing found".
+ */
+export async function searchFiltered(m: VaultModel, term: string, filter: SearchFilter): Promise<{ hits: live.SearchHit[]; usageUnknown: boolean }> {
+  needsBroker(m, "search");
+  const r = await live.search(term.trim(), filter);
+  return { hits: Array.isArray(r.results) ? r.results : [], usageUnknown: r.usageUnknown === true };
+}
+
+/** What expires within `days` (30 when left out) or already did, soonest first (`entry.expiring`).  Names and dates. */
+export async function expiringEntries(m: VaultModel, days?: number): Promise<live.ExpiringEntry[]> {
+  needsBroker(m, "entry.expiring");
+  const r = await live.entryExpiring(undefined, days);
+  return Array.isArray(r.entries) ? r.entries : [];
+}
+
+/** The longest span `audit.report` takes. */
+const USAGE_DAYS = 366;
+
+/** How often one entry was used, from the local audit log (ADR-194).  `null`: the broker did not say, or cannot (its log was cut short). */
+export async function entryUsage(m: VaultModel, node: string, entry: string): Promise<{ uses: number; since: number; lastUsedAt: number | null } | null> {
+  needsBroker(m, "audit.report");
+  const to = Math.floor(m.options.now() / 1000) + 1;
+  const { usage } = await live.auditReport(to - USAGE_DAYS * 86_400, to, node, true);
+  if (!usage || !Array.isArray(usage.entries) || typeof usage.since !== "number") return null;
+  const row = usage.entries.find((u) => u.node === node && u.entry === entry);
+  if (!row) return usage.truncated ? null : { uses: 0, since: usage.since, lastUsedAt: null };
+  return { uses: row.uses, since: usage.since, lastUsedAt: row.lastUsedAt };
+}
+
 /** A reference the header search reads as one: `1042` or `#1042` (the CLI's `credmgr ref <number>`). */
 export const REF_TERM = /^#?(\d{1,9})$/;
 

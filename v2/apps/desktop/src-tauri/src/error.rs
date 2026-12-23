@@ -128,6 +128,8 @@ pub const BRIDGE_LOCAL_CODES: &[&str] = &[
     "restore_target_not_empty",
     "restore_failed",
     "restore_unavailable",
+    // ADR-194: `install_check` was asked for a repair it does not have. Nothing was changed.
+    "unknown_repair",
 ];
 
 /// Broker denials that mean "the token you presented is no longer a login
