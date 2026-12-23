@@ -89,6 +89,13 @@ fn read_memory(state: &BrokerState, node: &str) -> Result<Memory, OpError> {
         .map_err(|_| OpError::Internal("the merge memory is not in the expected shape".into()))
 }
 
+/// The groups dismissed on `node`, for the tidy-up scan (ADR-192); none when the memory cannot be read.
+pub(super) fn dismissed_keys(state: &BrokerState, node: &str) -> std::collections::HashSet<String> {
+    read_memory(state, node)
+        .map(|m| m.dismissed.into_iter().map(|d| d.key).collect())
+        .unwrap_or_default()
+}
+
 /// Seal `memory` to the node's key (or remove the file when it is empty) and record its digest; returns the
 /// node's new generation. The caller holds the node's write lock.
 fn write_memory(state: &BrokerState, node: &str, memory: &Memory) -> Result<u64, OpError> {

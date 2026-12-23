@@ -226,7 +226,8 @@ older one" is not a mitigation for anything fixed in beta.1.
 
 | Line | Status |
 |---|---|
-| `2.10.0` (this tree, GitHub pre-release, unsigned) | supported; fixes land here first (ADR-189, ADR-190) |
+| `2.11.0` (this tree, GitHub pre-release, unsigned) | supported; fixes land here first (ADR-189, ADR-190) |
+| `2.10.0` (GitHub pre-release, 2026-12-23, unsigned) | not supported once `2.11.0` is out: upgrade |
 | `2.9.1` (GitHub pre-release, 2026-12-15, unsigned) | not supported once `2.10.0` is out: upgrade |
 | `2.9.0` (GitHub pre-release, 2026-12-15) | not supported once `2.9.1` is out: upgrade (2.9.1 fixes three dependency advisories in the desktop app) |
 | `2.0.0-beta.1` (pre-release, 2026-11-01) | not supported: upgrade |

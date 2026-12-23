@@ -51,6 +51,11 @@ export function nextApprovalState(st, list){
   return { aprWaiting: list, aprReq: '', aprPass: '', aprCode: '', aprErr: 'The request you picked is no longer waiting. Pick one again.' };
 }
 
+/** What a second-factor field keeps of what was typed: the authenticator's 6 digits, or a backup code (hex groups with dashes).  Pure. */
+export const cleanFactor = (v) => String(v || '').replace(/[^0-9A-Za-z-]/g, '').slice(0, 48);
+/** True when it could be either of the two.  Pure. */
+export const factorReady = (v) => /^\d{6}$/.test(v || '') || String(v || '').replace(/-/g, '').length >= 16;
+
 export const gatesMethods = {
   // ───────────────────────────── S5c: the second factor after the login ─────────────────────────────
 
@@ -61,7 +66,7 @@ export const gatesMethods = {
   askSecondFactor(ctx){
     this._tfRetry = ctx && typeof ctx.retry === 'function' ? ctx.retry : null;
     // `give`: the owner chose to give the factor (the chip's action), not a refused call asking for it.
-    this.setState({ dialog: 'tf', tf: { node: (ctx && ctx.node) || '', code: '', err: '', busy: false, give: !!(ctx && ctx.give) }, ctx: null, fieldMenu: null });
+    this.setState({ dialog: 'tf', tf: { node: (ctx && ctx.node) || '', scope: (ctx && ctx.scope) || '', back: (ctx && ctx.back) || null, again: !!(ctx && ctx.again), code: '', err: '', busy: false, give: !!(ctx && ctx.give) }, ctx: null, fieldMenu: null });
   },
   closeSecondFactor(){
     this._tfRetry = null;
@@ -83,11 +88,11 @@ export const gatesMethods = {
   },
   async verifySecondFactor(){
     const t = this.state.tf;
-    if(!t || t.busy || t.code.length !== 6) return;
+    if(!t || t.busy || !factorReady(t.code)) return;
     this.setState((st) => ({ tf: st.tf ? { ...st.tf, busy: true, err: '' } : null }));
     let given = null;
     try{
-      given = await session.stepUp(this.model, t.code);
+      given = await session.stepUp(this.model, t.code, t.scope);
     }catch(e){
       const r = classifyError(e, { op: 'vault.gate_verify', field: 'code' });
       if(r.route === 'inline'){
@@ -103,9 +108,15 @@ export const gatesMethods = {
     const retry = this._tfRetry;
     this._tfRetry = null;
     const secs = given && Number.isFinite(given.expiresIn) && given.expiresIn > 0 ? given.expiresIn : 0;
-    this.setState({ dialog: null, tf: null, tfUntil: secs ? Date.now() + secs * 1000 : 0, tfNow: Date.now() });
-    if(secs) this.tfTick();
+    // A project's own code opens that project only, so the vault-wide countdown is not started by it.
+    const back = ['grant', 'move', 'agentToken', 'agentProject'].includes(t.back) ? t.back : null; // the dialog the refusal came from still holds what was typed
+    this.setState({ dialog: retry ? null : back, tf: null, ...(t.scope ? {} : { tfUntil: secs ? Date.now() + secs * 1000 : 0, tfNow: Date.now() }) });
+    if(secs && !t.scope) this.tfTick();
     if(retry) retry();
+    else if(t.again){
+      if(t.back && !back) this.openAdminPass(t.back);
+      this.notify('success', 'Code accepted. Repeat what you were doing within ' + minutesText(given && given.expiresIn) + '.');
+    }
     else if(t.give) this.notify('success', 'Second factor accepted. For ' + minutesText(given && given.expiresIn) + ', agents and other tools can reveal from every node that asks for one. Locking the vault ends it.');
   },
 
@@ -172,21 +183,28 @@ export const gatesMethods = {
       dlgTf: s.dialog === 'tf' && !!t,
       tfNode: t ? t.node : '',
       tfCode: t ? t.code : '',
-      onTfCode: (ev) => this.setState((st) => (st.tf ? { tf: { ...st.tf, code: ev.target.value.replace(/\D/g, '').slice(0, 6), err: '' } } : null)),
-      tfDisabled: !t || t.busy || t.code.length !== 6,
+      onTfCode: (ev) => this.setState((st) => (st.tf ? { tf: { ...st.tf, code: cleanFactor(ev.target.value), err: '' } } : null)),
+      tfDisabled: !t || t.busy || !factorReady(t.code),
       tfVerify: () => this.verifySecondFactor(),
       tfErrShow: !!(t && t.err),
       tfErr: t ? t.err : '',
       // Given on purpose by the owner (the chip), or asked for by a refused call: the first says what the factor does and for whom.
       tfTitle: t && t.give ? 'Give second factor' : 'Second factor needed',
-      tfSub: t && t.give ? 'opens a 5-minute window for agents and other callers' : 'the node “' + (t ? t.node : '') + '” requires a second factor to reveal',
+      tfSub: t && t.give ? 'opens a 5-minute window for agents and other callers'
+        : t && t.scope ? 'the project “' + this.labelOf(t.scope) + '” has a second factor of its own'
+        : t && t.again ? 'this change asks for a fresh code'
+        : 'the node “' + (t ? t.node : '') + '” requires a second factor to reveal',
       tfIntro: t && t.give
         ? 'Enter the 6-digit code from your authenticator. For the next 5 minutes any agent, MCP or CLI caller passes the second factor on every node of this vault (vault.gate_verify). You are not asked when you reveal a value yourself.'
-        : 'The broker answered two_factor_required. Enter the 6-digit code from your authenticator. Nothing is revealed before then.',
+        : t && t.scope ? 'Enter the 6-digit code from this project’s own entry in your authenticator (not the vault’s), or one of the project’s backup codes.'
+        : t && t.again ? 'Enter the 6-digit code from your authenticator, or one of your backup codes. Nothing has been changed yet.'
+        : 'The broker answered two_factor_required. Enter the 6-digit code from your authenticator, or one of your backup codes. Nothing is revealed before then.',
       tfNote: t && t.give
         ? 'It holds for the whole vault and for every caller, 300 s. It ends early when the vault locks or any node policy changes. Level reveal covers reveals; level always also covers lists, gets and notes.'
+        : t && t.scope ? 'It opens this project only, for five minutes. A backup code works once.'
+        : t && t.again ? 'It holds for five minutes. A backup code works once.'
         : 'Level reveal covers reveals. Level always also covers lists, gets and notes. Once given, it holds for five minutes.',
-      tfVerifyLabel: t && t.give ? 'Give second factor' : 'Verify and reveal',
+      tfVerifyLabel: t && t.give ? 'Give second factor' : t && t.again ? 'Verify' : 'Verify and reveal',
 
       aprLinkShow: onLock && !s.aprOpen && s.lockStep === LOCK_PHRASE,
       aprLinkText: (s.aprWaiting || []).length ? (s.aprWaiting.length === 1 ? '1 agent request is waiting for approval' : s.aprWaiting.length + ' agent requests are waiting for approval') : 'an agent is waiting for approval?',

@@ -20,8 +20,10 @@
             </div>
           </div>
           <div class="t-caption" data-lvl-caption="1">{{lvlCaption}}</div>
+          <sc-if value="{{lvlAskShow}}" hint-placeholder-val="{{false}}"><div role="alert" data-lvl-ask="1" style="display:flex;flex-direction:column;gap:8px"><div class="t-body-sm">{{lvlAskText}}</div><div style="display:flex;gap:8px"><button class="k-btn" data-variant="primary" data-lvl-ask-go="1" onClick="{{lvlAskGo}}">Set it</button><button class="k-btn" onClick="{{lvlAskNo}}">Cancel</button></div></div></sc-if>
         </div>
         </sc-if>
+        <sc-if value="{{nodeOptsShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-node-opts="1" onClick="{{openNodeOpts}}" title="node.policy: agent access, second factor, private name and sharing" style="margin-top:8px">Project options…</button></sc-if>
         <div style="display:flex;gap:8px;margin-top:12px">
           <button class="k-btn" onClick="{{openAddEntry}}" style="flex:1;text-align:left">+ New entry</button>
           <button class="k-btn" onClick="{{openAddNote}}" style="flex:1;text-align:left">+ New note</button>

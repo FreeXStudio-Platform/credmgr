@@ -141,6 +141,32 @@ pub fn find_note_mismatch(
     })
 }
 
+/// ADR-168: the node's dismissal memory (`merge.env`) against the digest its manifest records, as
+/// [`find_note_mismatch`] does for the note.
+pub fn find_merge_mismatch(
+    paths: &VaultPaths,
+    node_id: &str,
+    manifest: &ManifestBody,
+) -> Result<Option<&'static str>> {
+    let path = paths.merge_env(node_id);
+    let on_disk = if path.exists() {
+        Some(crate::hexutil::encode(&Sha256::digest(
+            crate::atomic::read(&path)?,
+        )))
+    } else {
+        None
+    };
+    Ok(match (&manifest.merge_sha256, on_disk) {
+        (None, None) => None,
+        (Some(_), None) => Some("the file is missing"),
+        (None, Some(_)) => Some("a file exists that the manifest does not record"),
+        (Some(want), Some(got)) if *want != got => {
+            Some("the file does not match the digest its manifest records")
+        }
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

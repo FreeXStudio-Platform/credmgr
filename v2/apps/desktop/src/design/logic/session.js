@@ -57,6 +57,7 @@ export const freshEphemeral = () => ({
   undo: null, undoDone: null, tf: null, tfUntil: 0, tfNow: 0, // the Undo offer (an audit id of this login), and the second-factor dialog
   aprOpen: false, aprReq: '', aprPass: '', aprCode: '', aprResult: '', aprErr: '', aprBusy: false, aprWaiting: [], // the locked-approval panel: a typed passphrase and code die with the screen
   sealTarget: null, sealTyped: '', newNodeName: '', newNodeParent: 'global', newNodeFolders: [''],
+  touchRecoverBusy: false, nodeOpts: null, lvlAsk: null, // ADR-192: the lost-key dialog, a project's options and the level about to be set
   gateFlow: null, // the Settings second-factor dialog: its authenticator secret, QR and recovery codes die with the session
   donateToastOpen: false, donateView: 'main', donateCode: '', donateCodeErr: false, donateCodeOk: false, donateNoCrypto: false, donateMs: null, flourishOn: false, // the reminder and the unlock flourish never outlive a session
   gameScreen: 'library', gameId: 'credpong', gameLast: null,
@@ -89,6 +90,7 @@ export const sessionMethods = {
       else if(st==='locked'){ this.showLock(reloadNote); }
       else if(st==='uninitialized'){ this.setState({screen:'firstrun',fr:freshFirstRun(),fieldErrors:{}}); }
       else if(st==='broker-down'){ this.showBrokerDown(); }
+      this.refreshOldBroker(); // ADR-192: after an update
     }finally{ this._booting=false; }
   },
   retryBoot(){ if(this._booting)return; this.setState({screen:'boot'}); return this.bootModel(); },
@@ -456,8 +458,8 @@ export const sessionMethods = {
       passInput:s.passInput||'',
       onPassInput:(ev)=>this.setState({passInput:ev.target.value}),
       onPassKey:enter(()=>this.doUnlock()),
-      passDisabled:!(s.passInput||'').trim()||!!s.lockBusy||!!s.lockWait||retryOn,
-      lockBusyLabel:s.lockBusy?'Unlocking…':s.lockWait?'Locking…':'Unlock',
+      passDisabled:!(s.passInput||'').trim()||!!s.lockBusy||!!s.lockWait||!!s.brokerRestarting||retryOn,
+      lockBusyLabel:s.brokerRestarting?'Restarting…':s.lockBusy?'Unlocking…':s.lockWait?'Locking…':'Unlock',
       submitPass:()=>this.doUnlock(),
       // The identity icon sits beside the passphrase field whether or not it is set up, so the way in is always visible.  Not set up:
       // it looks dimmed and a press says how to turn it on.  The glyph is a fingerprint today; Face ID and the Windows and Android
@@ -466,7 +468,7 @@ export const sessionMethods = {
       biometricLabel:(this.model&&this.model.touchIdUnlock)?'Unlock with '+biometricName():biometricName()+' is not set up yet',
       biometricStyle:(this.model&&this.model.touchIdUnlock)?'':'opacity:.45;',
       submitTouch:()=>{ if(this.model&&this.model.touchIdUnlock)this.doUnlockTouch(); else this.setState({lockNote:biometricName()+' is not set up yet. Unlock with your passphrase, then open Settings, Security, Set up '+biometricName()+'.'}); },
-      touchDisabled:!!s.lockBusy||!!s.lockWait||retryOn,
+      touchDisabled:!!s.lockBusy||!!s.lockWait||!!s.brokerRestarting||retryOn,
       lockErrPass:fe.passphrase||fe._||'',
       twofaInput:s.twofa||'',
       onTwofa:(ev)=>{
@@ -477,7 +479,7 @@ export const sessionMethods = {
       },
       onTwofaKey:enter(()=>this.doGateVerify((this.state.twofa||'').trim())),
       submitTwofa:()=>this.doGateVerify((this.state.twofa||'').trim()),
-      twofaDisabled:(s.twofa||'').trim().length<6||!!s.lockBusy||!!s.lockWait||retryOn,
+      twofaDisabled:(s.twofa||'').trim().length<6||!!s.lockBusy||!!s.lockWait||!!s.brokerRestarting||retryOn,
       lockErrCode:fe.code||fe._||'',
       gotoPassphrase:()=>this.setState({...freshForgot(),lockStep:LOCK_PHRASE,passInput:'',twofa:'',recoverPass:'',recoverCode:'',fieldErrors:{}}),
       gotoRecover:()=>this.setState({lockStep:LOCK_RECOVER,twofa:'',recoverPass:'',recoverCode:'',fieldErrors:{}}),
@@ -487,7 +489,7 @@ export const sessionMethods = {
       onRecoverCode:(ev)=>this.setState({recoverCode:ev.target.value}),
       onRecoverKey:enter(()=>this.doRecover()),
       submitRecover:()=>this.doRecover(),
-      recoverDisabled:!(s.recoverPass||'')||!(s.recoverCode||'').trim()||!!s.lockBusy||!!s.lockWait||retryOn,
+      recoverDisabled:!(s.recoverPass||'')||!(s.recoverCode||'').trim()||!!s.lockBusy||!!s.lockWait||!!s.brokerRestarting||retryOn,
       lockErrRecover:fe.recovery||fe.passphrase||fe._||'',
       // ── ADR-163: "Forgot passphrase?" — the recovery code alone, a new passphrase, then the new code shown once
       gotoForgot:()=>this.gotoForgot(),
@@ -506,7 +508,7 @@ export const sessionMethods = {
       forgotFactor:s.forgotFactor||'',
       onForgotFactor:(ev)=>this.setState({forgotFactor:ev.target.value.replace(/[^0-9A-Za-z-]/g,'').slice(0,48)}),
       submitForgot:()=>this.doForgot(),
-      forgotDisabled:!(s.forgotCode||'').trim()||forgotPass.length<PASSPHRASE_MIN||forgotPass!==forgotRepeat||(!!s.forgotNeedFactor&&(s.forgotFactor||'').trim().length<6)||!!s.lockBusy||!!s.lockWait||retryOn,
+      forgotDisabled:!(s.forgotCode||'').trim()||forgotPass.length<PASSPHRASE_MIN||forgotPass!==forgotRepeat||(!!s.forgotNeedFactor&&(s.forgotFactor||'').trim().length<6)||!!s.lockBusy||!!s.lockWait||!!s.brokerRestarting||retryOn,
       forgotLabel:s.lockBusy?'Opening…':'Set the new passphrase and unlock',
       lockErrForgot:fe.forgot||fe._||'',
       forgotNewCode:s.forgotNewCode||'',

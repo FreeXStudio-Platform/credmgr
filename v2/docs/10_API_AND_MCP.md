@@ -83,7 +83,7 @@ last_reviewed: 2026-08-19
 Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
 
 <!-- counts:begin -->
-broker ops: 112 · MCP tools: 22 · error codes: 28 · highest ADR: 191
+broker ops: 113 · MCP tools: 22 · error codes: 28 · highest ADR: 192
 <!-- counts:end -->
 
 ---
@@ -759,7 +759,7 @@ level, and no guidance field.
 `18_ENDPOINT_INDEX.md` maps V1's surface onto V2's and is the index. This section is the
 inventory: what the broker dispatches, what it refuses, and what the finished surface will be.
 
-### 4.1 Built and reachable — 112 operations
+### 4.1 Built and reachable — 113 operations
 
 | Namespace | Operations |
 |---|---|
@@ -1048,6 +1048,7 @@ then shows the new recovery code once.
 | `presence.challenge` | `{op, params}` → a single-use 32-byte nonce, the digest to sign and a sentence for the Touch ID dialog; 60 seconds. With `possession: true` (only for `op: "presence.enrol"`, ADR-148) → the challenge the key being enrolled signs, issued with nothing enrolled yet | the owner's login; only for the presence-gated ops |
 | `presence.enrol` | `{publicKey (base64 P-256 point), label?, possession: {nonce, signature}}` → the enrolment (key id, label, date). `possession` is the new key's own signature over a possession challenge for exactly these params (ADR-148); without it `malformed_request`, a wrong or spent one `presence_failed`. The enrolled list is kept in the signed registry, so deleting or replaying `keys/presence.enroll` changes nothing | the first key: `admin`, a human and a fresh second factor; any later one needs a proof from an existing key too. CLI `credmgr presence enrol` and the app sign the possession challenge themselves |
 | `presence.unenrol` | `{id}` | a proof from an enrolled key. CLI `credmgr presence unenrol` |
+| `presence.recover` (ADR-192) | `{passphrase, recoveryCode}` | the owner's login and both secrets, no proof: the last door when the enrolled key is lost. CLI `credmgr presence recover` |
 | `device.enrol` | `{}` → seals the resident root key to the Secure Enclave key into `keys/root.wrap.se` (Touch ID unlock) | the vault open, `admin`, a fresh second factor and, once a presence key exists, a proof. CLI `credmgr touch-id enable` |
 | `device.remove` | `{}` → deletes `keys/root.wrap.se` | same gate as `device.enrol`. CLI `credmgr touch-id disable` |
 | `orphan.list` | `{}` → the sealed entries: id, name, ref, type, modified — no value | the owner's login. No CLI command |

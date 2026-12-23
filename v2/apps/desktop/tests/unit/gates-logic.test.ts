@@ -91,14 +91,18 @@ describe("the locked-approval panel (S16a)", () => {
 });
 
 describe("the second-factor dialog (S5c)", () => {
-  it("opens for a node with the refused call remembered, takes six digits, and shows its refusal inside", async () => {
+  it("opens for a node with the refused call remembered, takes a code, and shows its refusal inside", async () => {
     const l = await logic();
     let ran = 0;
     l.askSecondFactor({ node: "atlas", retry: () => { ran++; } });
     expect(l.state).toMatchObject({ dialog: "tf", tf: { node: "atlas", code: "", err: "", busy: false } });
     let v = l.renderVals();
     expect(v).toMatchObject({ dlgTf: true, tfNode: "atlas", tfCode: "", tfDisabled: true, tfErrShow: false });
-    v.onTfCode(typing("12 34x56789"));
+    v.onTfCode(typing("12 34 5"));
+    expect(l.renderVals()).toMatchObject({ tfCode: "12345", tfDisabled: true });
+    v.onTfCode(typing("ABCD-EF01-2345-6789-ABCD")); // ADR-192: a backup code is taken too
+    expect(l.renderVals()).toMatchObject({ tfCode: "ABCD-EF01-2345-6789-ABCD", tfDisabled: false });
+    v.onTfCode(typing("12 34 56"));
     v = l.renderVals();
     expect(v).toMatchObject({ tfCode: "123456", tfDisabled: false });
     l.state = { ...l.state, tf: { ...l.state.tf, err: "That code was not accepted." } };
@@ -161,12 +165,16 @@ describe("the second-factor dialog (S5c)", () => {
     expect(l.state.dialog).toBeNull();
   });
 
-  it("a read that is refused without anything to repeat keeps the older advice instead of opening a dialog that could not finish", async () => {
+  it("a read that is refused without anything to repeat asks for the code in place and says to repeat (ADR-192)", async () => {
     const l = await logic();
     const e = { source: "broker", code: "two_factor_required", message: "x" };
     expect(l.routeReadError(e, { op: "entry.reveal", node: "atlas", entry: "e1" })).toMatchObject({ route: "two-factor" });
-    expect(l.state.dialog).not.toBe("tf");
-    expect(l.state.notice.text).toContain("This needs a fresh second factor.");
+    expect(l.state).toMatchObject({ dialog: "tf", tf: { again: true, scope: "" } });
+    // A project with a second factor of its own names itself: its code is wanted, not the vault's.
+    const own = { ...e, detail: { challenge: "totp", scope: "atlas" } };
+    l.routeReadError(own, { op: "entry.reveal", node: "atlas", entry: "e1", retry: () => {} });
+    expect(l.state.tf).toMatchObject({ scope: "atlas" });
+    expect(l.renderVals().tfSub).toMatch(/has a second factor of its own/);
     expect(l.routeReadError(e, { op: "entry.reveal", node: "atlas", entry: "e1", retry: () => {} })).toEqual({ route: "two-factor" });
     expect(l.state.dialog).toBe("tf");
   });

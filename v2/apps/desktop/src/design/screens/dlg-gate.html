@@ -8,6 +8,10 @@
     <sc-if value="{{gateReplaceNote}}" hint-placeholder-val="{{false}}"><div class="t-body-sm">A second factor is already in force. Confirming a new one replaces it: the authenticator you use now stops working for this vault.</div></sc-if>
     <sc-if value="{{gateStepLoading}}" hint-placeholder-val="{{false}}"><div class="t-body-sm" role="status">Preparing the second factor…</div></sc-if>
     <sc-if value="{{gateStepError}}" hint-placeholder-val="{{false}}"><div class="t-body-sm" role="status" data-gate-error="true">{{gateErrorText}}</div></sc-if>
+    <sc-if value="{{gateStepFactor}}" hint-placeholder-val="{{false}}">
+      <div class="t-body-sm">First enter a code from the authenticator you use now, or one of your backup codes.</div>
+      <input data-gate-factor="1" value="{{gateFactor}}" onChange="{{onGateFactor}}" onKeyDown="{{onGateFactorKey}}" maxLength="48" autoComplete="off" aria-label="current authenticator code or a backup code" placeholder="6-digit code or a backup code" style="font-family:var(--f-mono);letter-spacing:.1em;text-align:center">
+    </sc-if>
     <sc-if value="{{gateStepQr}}" hint-placeholder-val="{{false}}">
       <div class="t-body-sm">Scan this with an authenticator app, then enter one code from it. The code is drawn on this screen; nothing is sent anywhere.</div>
       <div style="display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap">
@@ -31,6 +35,7 @@
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
       <sc-if value="{{gateCanCancel}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{gateCancel}}">Cancel</button></sc-if>
       <sc-if value="{{gateCanRetry}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-variant="primary" onClick="{{gateRetry}}">Try again</button></sc-if>
+      <sc-if value="{{gateStepFactor}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-variant="primary" onClick="{{gateFactorGo}}" disabled="{{gateFactorDisabled}}">Continue</button></sc-if>
       <sc-if value="{{gateStepQr}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-variant="primary" onClick="{{gateConfirm}}" disabled="{{gateConfirmDisabled}}">{{gateConfirmLabel}}</button></sc-if>
       <sc-if value="{{gateStepCodes}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{gateDone}}">Skip for now</button></sc-if>
       <sc-if value="{{gateStepCodes}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-variant="primary" onClick="{{gateDone}}" disabled="{{gateDoneDisabled}}">Done</button></sc-if>
@@ -45,9 +50,9 @@
   <div class="cm-modal-panel" data-screen-label="Turn off two-factor login" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-gate-off-title" style="width:440px;max-width:94vw;max-height:90vh;overflow-y:auto;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:12px">
     <span id="dlg-gate-off-title" class="t-eyebrow">turn off two-factor login</span>
     <div class="t-body-sm">After this, your passphrase (or Touch ID, if you use it) opens the vault without a code. The authenticator entry and its recovery codes stop working. You can turn it on again at any time.</div>
-    <input data-gate-off-code="1" value="{{gateOffCode}}" onChange="{{onGateOffCode}}" onKeyDown="{{onGateOffKey}}" maxLength="6" autoComplete="off" inputMode="numeric" aria-label="current authenticator code" placeholder="6-digit code" style="font-family:var(--f-mono);letter-spacing:.4em;text-align:center">
+    <input data-gate-off-code="1" value="{{gateOffCode}}" onChange="{{onGateOffCode}}" onKeyDown="{{onGateOffKey}}" maxLength="48" autoComplete="off" aria-label="current authenticator code or a backup code" placeholder="6-digit code or a backup code" style="font-family:var(--f-mono);letter-spacing:.1em;text-align:center">
     <sc-if value="{{gateOffErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{gateOffErr}}</div></sc-if>
-    <div class="t-caption">No authenticator any more? Lock the vault and choose “lost your authenticator?” on the Lock screen; your passphrase and recovery code turn it off there.</div>
+    <div class="t-caption">No authenticator any more? One of your backup codes works here too. Without those, lock the vault and choose “lost your authenticator?” on the Lock screen; your passphrase and recovery code turn it off there.</div>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">
       <button class="k-btn" onClick="{{gateOffCancel}}">Cancel</button>
       <button class="k-btn" data-variant="danger" data-gate-off-confirm="1" onClick="{{gateOffConfirm}}" disabled="{{gateOffDisabled}}">{{gateOffLabel}}</button>

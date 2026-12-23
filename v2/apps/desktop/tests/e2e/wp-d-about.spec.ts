@@ -37,7 +37,7 @@ test("About shows the real configured version when nothing is scripted", async (
   const { page } = app;
   await open(app);
   await openFromMenu(app, "About CredMgr");
-  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.10.0");
+  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.11.0");
 });
 
 test("a shell that cannot report its version is shown as unknown, not as a guess", async ({ app }) => {
@@ -193,7 +193,7 @@ test("the presence notice dialog explains the refusal and offers nothing to pres
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText("open a sealed item");
   await expect(dialog).toContainText("Sealed values cannot be opened from this app.");
-  await expect(dialog).toContainText("This needs Touch ID. Set it up in Settings → Security, then try again. Nothing was changed.");
+  await expect(dialog).toContainText("This needs Touch ID. Set it up in Settings → Security, then try again. If it was set up on another Mac, choose “Lost the key?” there. Nothing was changed.");
   await expect(dialog.getByRole("button")).toHaveCount(1);
   await expect(dialog.getByRole("textbox")).toHaveCount(0); // no 2FA code field
   await dialog.getByRole("button", { name: "Close" }).click();

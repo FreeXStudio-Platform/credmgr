@@ -6,7 +6,7 @@
       <div class="t-caption">{{tfSub}}</div>
     </div>
     <div class="t-body-sm">{{tfIntro}}</div>
-    <input aria-label="second factor code" value="{{tfCode}}" onChange="{{onTfCode}}" maxLength="6" autocomplete="off" inputmode="numeric" style="font-family:var(--f-mono);font-size:var(--fs-xl);letter-spacing:.5em;text-align:center" placeholder="______">
+    <input aria-label="second factor code" value="{{tfCode}}" onChange="{{onTfCode}}" maxLength="48" autocomplete="off" style="font-family:var(--f-mono);font-size:var(--fs-xl);letter-spacing:.1em;text-align:center" placeholder="______">
     <div class="t-caption">{{tfNote}}</div>
     <sc-if value="{{tfErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{tfErr}}</div></sc-if>
     <div style="display:flex;gap:8px;justify-content:flex-end">

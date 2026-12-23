@@ -15,6 +15,9 @@
 
 import { admin, write } from "../../vault/index";
 
+/** True only in a development or test build, which may run on the in-memory example vault with no broker. Folds to `false` in a release build. */
+const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
+
 const LEVELS = [
   {id:'open', label:'Open', rank:0, caption:'Agents read and write as their access allows, without asking you.'},
   {id:'guarded', label:'Guarded', rank:1, caption:'Agents read low and medium values freely; a high or critical value waits for your one-tap approval.'},
@@ -224,9 +227,10 @@ export const agentsMethods = {
   /** The dialog's state must not outlive it: any close (Done, Cancel, Escape, a lock) leaves no form and no summary behind. */
   scheduleAgentTokenWipe(){
     const st=this.state;
-    if(this._atWipeQueued||st.dialog==='agentToken'||!(st.atForm||st.atIssued))return;
+    const waits=(x)=>x.dialog==='agentToken'||(x.dialog==='tf'&&!!x.tf&&x.tf.back==='agentToken'); // asked for a code: the form is still wanted
+    if(this._atWipeQueued||waits(st)||!(st.atForm||st.atIssued))return;
     this._atWipeQueued=true;
-    queueMicrotask(()=>{ this._atWipeQueued=false; if(this.state.dialog!=='agentToken'&&(this.state.atForm||this.state.atIssued))this.setState({atForm:null,atIssued:null}); });
+    queueMicrotask(()=>{ this._atWipeQueued=false; if(!waits(this.state)&&(this.state.atForm||this.state.atIssued))this.setState({atForm:null,atIssued:null}); });
   },
   setAgentTokenForm(patch){
     this.setState((st)=>({atForm:{...(st.atForm||{}), err:null, ...patch}}));
@@ -274,10 +278,69 @@ export const agentsMethods = {
     }
   },
 
+  /**
+   * Raising the level needs nothing and lowering it needs Touch ID, so a raise is asked first, with what the way back costs (ADR-192).
+   * Without a Touch ID key the broker refuses the way back, and the words say so.
+   */
+  askNodeLevel(id, level){
+    const cur=levelOf(this.node(id)), to=LEVELS.find((l)=>l.id===level);
+    if(!to||level===cur)return;
+    if(to.rank<LEVELS.find((l)=>l.id===cur).rank)return this.setNodeLevel(id,level);
+    this.loadTouch();
+    this.setState({lvlAsk:{node:id,level}});
+  },
+  /** What going back costs, for the level and the project options.  '' when nothing is known yet to add. */
+  wayBackText(){
+    const t=this.state.touch;
+    if(!t||!t.status||!Array.isArray(t.status.enrolled))return 'Undoing it later needs Touch ID.';
+    const keys=t.status.enrolled.length;
+    if(keys&&t.probe&&!t.probe.keyOnThisMac)return 'Undoing it later needs a Touch ID key that is not on this Mac. Replace it first (Settings, Security, Lost the key?).';
+    return !keys?'Undoing it later needs Touch ID, which is not set up yet (Settings, Security).':'Undoing it later asks for Touch ID.';
+  },
+  // ───────────── a project's options after it was made (ADR-192) ─────────────
+  /** Open the dialog and read what the broker holds.  An answer for a dialog closed meanwhile is dropped. */
+  async openNodeOpts(id){
+    const n=this.node(id);
+    if(!n)return;
+    if(DEMO_BUILD&&this.model.kind!=='bridge'){ this.notify('info','Project options need the CredMgr app: this page has no broker. Nothing was changed.'); return; }
+    this.loadTouch();
+    this.setState({dialog:'nodeOpts',nodeOpts:{node:id,from:null,to:null,busy:true,err:''}});
+    const mine=(st)=>st.nodeOpts&&st.nodeOpts.node===id;
+    try{
+      const from=await write.readNodeOptions(id);
+      this.setState((st)=>mine(st)?{nodeOpts:{...st.nodeOpts,from,to:{...from},busy:false}}:null);
+    }catch(e){
+      this.setState((st)=>mine(st)?{dialog:st.dialog==='nodeOpts'?null:st.dialog,nodeOpts:null}:null);
+      this.routeError(e,{op:'settings.list',node:id});
+    }
+  },
+  setNodeOpt(patch){ this.setState((st)=>st.nodeOpts&&st.nodeOpts.to&&!st.nodeOpts.busy?{nodeOpts:{...st.nodeOpts,err:'',to:{...st.nodeOpts.to,...patch}}}:null); },
+  /** Two calls at most: what narrows first, then what widens, alone, because it asks for Touch ID.  A refusal keeps the dialog and re-reads what is held. */
+  async saveNodeOpts(){
+    const o=this.state.nodeOpts;
+    if(!o||!o.to||o.busy)return;
+    const {narrowing,widening}=write.nodeOptionPatches(o.from,o.to);
+    const patches=[narrowing,widening].filter((p)=>Object.keys(p).length);
+    if(!patches.length){ this.setState({dialog:null,nodeOpts:null}); return; }
+    this.setState({nodeOpts:{...o,busy:true,err:''}});
+    let done=0, readback=null;
+    try{
+      for(const p of patches){ const r=await write.setNodePolicy(this.model,o.node,'Project options changed in the app',p); done++; if(r.readbackError)readback=r.readbackError; }
+    }catch(e){
+      let from=o.from; try{ if(done)from=await write.readNodeOptions(o.node); }catch(x){ /* the first refusal is the one to tell */ }
+      const err=done?'Part of it was saved. The choice that lets more be read was not: it needs Touch ID.':'Nothing was changed.';
+      this.setState((st)=>st.nodeOpts&&st.nodeOpts.node===o.node?{nodeOpts:{...st.nodeOpts,from,busy:false,err}}:null);
+      this.routeError(e,{op:'node.policy',node:o.node});
+      return;
+    }finally{ if(done&&this.state.tfUntil){ clearInterval(this._tfI); this.setState({tfUntil:0}); } } // node.policy ends every elevation at the broker
+    this.setState((st)=>({nodeOpts:null,dialog:st.dialog==='nodeOpts'?null:st.dialog}));
+    if(readback)this.savedButNotRefreshed(readback,'Project options saved.'); else this.notify('success','Project options saved.');
+  },
+
   /** Set the selected node's security level.  One broker call and a re-read; a refusal (presence) goes through the router. */
   async setNodeLevel(id, level){
     if(this._lvlBusy)return;
-    this._lvlBusy=true; this.setState({lvlBusy:true});
+    this._lvlBusy=true; this.setState({lvlBusy:true,lvlAsk:null});
     try{
       const r=await write.setNodePolicy(this.model,id,'Security level set from the node panel',{securityLevel:level});
       if(this.state.tfUntil){ clearInterval(this._tfI); this.setState({tfUntil:0}); } // node.policy ends every elevation at the broker
@@ -316,6 +379,9 @@ export const agentsMethods = {
       bg:l.kind==='+'?'var(--steel-3)':'transparent',
       fg:l.kind==='-'?'var(--danger-fg)':l.kind==='+'?'var(--bone)':'var(--ash)',
     })):[];
+    // the level about to be raised, and the project options dialog (ADR-192)
+    const ask=s.lvlAsk&&sel&&s.lvlAsk.node===sel.id?s.lvlAsk:null;
+    const no=s.nodeOpts, noDiff=no&&no.to?write.nodeOptionPatches(no.from,no.to):null;
     // agent tokens (ADR-164)
     const at=s.atList, af=s.atForm, ai=s.atIssued, now=nowSecs();
     const atRows=((at&&at.tokens)||[]).map((t)=>{
@@ -439,10 +505,39 @@ export const agentsMethods = {
       lvlShow:!!sel,
       lvlOpts:LEVELS.map((l)=>({
         label:l.label, on:lvl===l.id?'true':'false', bg:lvl===l.id?'var(--bone)':'transparent', fg:lvl===l.id?'var(--night)':'var(--bone)',
-        title:l.id===lvl?'the current level':(l.rank<LEVELS.find((x)=>x.id===lvl).rank?'lowering it widens what agents may do: it needs Touch ID':l.caption),
+        title:l.id===lvl?'the current level':(l.rank<LEVELS.find((x)=>x.id===lvl).rank?'lowering it widens what agents may do: it needs Touch ID':l.caption+' Going back needs Touch ID.'),
         disabled:lvlBusy,
-        set:()=>{ if(sel&&l.id!==lvl)this.setNodeLevel(sel.id,l.id); },
+        set:()=>{ if(sel&&l.id!==lvl)this.askNodeLevel(sel.id,l.id); },
       })),
+      lvlAskShow:!!ask,
+      lvlAskText:ask?'Set “'+(LEVELS.find((l)=>l.id===ask.level)||{}).label+'” for this project? '+this.wayBackText():'',
+      lvlAskGo:()=>{ if(ask)this.setNodeLevel(ask.node,ask.level); },
+      lvlAskNo:()=>this.setState({lvlAsk:null}),
+      nodeOptsShow:!!sel&&sel.kind!=='global'&&sel.kind!=='orphan',
+      openNodeOpts:()=>{ if(sel)this.openNodeOpts(sel.id); },
+      dlgNodeOpts:s.dialog==='nodeOpts'&&!!no,
+      noTitle:no?this.labelOf(no.node):'',
+      noLoading:!!no&&!no.to,
+      noReady:!!(no&&no.to),
+      noTop:!!(no&&(this.node(no.node)||{}).depth===1), // sharing between sub-projects is the parent's to choose
+      noAccess:no&&no.to?no.to.agentAccess:'read-write',
+      onNoAccess:(ev)=>this.setNodeOpt({agentAccess:ev.target.value}),
+      noFactor:no&&no.to?no.to.requireTwoFactor:'reveal',
+      onNoFactor:(ev)=>this.setNodeOpt({requireTwoFactor:ev.target.value}),
+      noPrivate:!!(no&&no.to&&no.to.privateNames),
+      onNoPrivate:()=>this.setNodeOpt({privateNames:!no.to.privateNames}),
+      noShare:!!(no&&no.to&&no.to.siblingVisibility==='shared'),
+      onNoShare:()=>this.setNodeOpt({siblingVisibility:no.to.siblingVisibility==='shared'?'isolated':'shared'}),
+      noChildren:!!(no&&no.to&&no.to.descendantRead),
+      onNoChildren:()=>this.setNodeOpt({descendantRead:!no.to.descendantRead}),
+      noWarnShow:!!(noDiff&&(noDiff.lasting.length||Object.keys(noDiff.widening).length)),
+      noWarn:noDiff?[Object.keys(noDiff.widening).length?'Saving this asks for Touch ID.':'',noDiff.lasting.length?'You are turning off '+noDiff.lasting.join(' and ')+'. '+this.wayBackText():''].filter(Boolean).join(' '):'',
+      noErrShow:!!(no&&no.err),
+      noErr:no?no.err:'',
+      noSaveDisabled:!noDiff||no.busy||!(Object.keys(noDiff.narrowing).length||Object.keys(noDiff.widening).length),
+      noSaveLabel:no&&no.busy&&no.to?'Saving…':'Save',
+      noSave:()=>this.saveNodeOpts(),
+      noClose:()=>{ if(!(no&&no.busy&&no.to))this.setState({dialog:null,nodeOpts:null}); },
       lvlCaption:LEVELS.find((l)=>l.id===lvl).caption,
     };
   },

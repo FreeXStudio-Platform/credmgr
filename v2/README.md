@@ -4,7 +4,7 @@
 
 **A local, offline, node-scoped credential vault for macOS, built to close the gap between giving an AI agent your credentials and keeping them secure: an agent is scoped to one project and a sensitive value is released only when you approve it.**
 
-> **Status (2026-12-23): `2.10.0`, this tree, is the current release (a GitHub pre-release, unsigned); it follows `2.9.1` and `2.9.0`, which numbers every feature batch since `2.0.0-beta.1` (2026-11-01; ADR-189, ADR-190)** (`CHANGELOG.md`; beta.1 predates Touch ID, agent wiring, restore and node gates; the earlier `2.0.0-alpha.6` package was never published and held the CLI and
+> **Status (2026-12-23): `2.11.0`, this tree, is the current release (a GitHub pre-release, unsigned); it follows `2.10.0`, `2.9.1` and `2.9.0`, which numbers every feature batch since `2.0.0-beta.1` (2026-11-01; ADR-189, ADR-190)** (`CHANGELOG.md`; beta.1 predates Touch ID, agent wiring, restore and node gates; the earlier `2.0.0-alpha.6` package was never published and held the CLI and
 > broker only). Create a vault (`credmgr init`), unlock it, store and read secrets, split them into
 > projects that AI agents are automatically scoped to, turn on two-factor, and recover from a
 > lost authenticator — all through the real `credmgrd` daemon, with every change durable across a

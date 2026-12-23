@@ -344,6 +344,7 @@ fn orphan_list_presence_confirmation_approval_decisions_and_the_full_audit_recor
         "orphan.reveal",
         "presence.challenge",
         "presence.enrol",
+        "presence.recover",
         "presence.status",
         "presence.unenrol",
         "device.enrol",

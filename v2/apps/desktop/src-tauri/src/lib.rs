@@ -120,6 +120,7 @@ pub fn configure<R: tauri::Runtime>(
             // ADR-156, start at login (commands::SHELL_COMMANDS).
             commands::login_agent_status,
             commands::login_agent_install,
+            commands::login_agent_restart,
             commands::login_agent_uninstall,
             commands::backup_restore,
             // ADR-098, Touch ID (commands::SHELL_COMMANDS).
@@ -152,6 +153,7 @@ pub fn configure<R: tauri::Runtime>(
             commands::presence_status,
             commands::session_confirm,
             commands::presence_unenrol,
+            commands::presence_recover,
             commands::device_enrol,
             commands::device_remove,
             commands::keystore_status,

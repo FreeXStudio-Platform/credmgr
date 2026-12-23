@@ -326,6 +326,11 @@
       "agent_reach": "human_only",
       "summary": "What this Mac can do for Touch ID and what is set up. The owner's login only."
     },
+    "presence.recover": {
+      "capability": "admin",
+      "agent_reach": "human_only",
+      "summary": "Remove every presence key and the Touch ID unlock when the key itself is lost, with the passphrase and the root recovery code. The owner's login only."
+    },
     "presence.unenrol": {
       "capability": "admin",
       "agent_reach": "human_only",

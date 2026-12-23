@@ -423,6 +423,40 @@ fn doctor_with_nothing_wrong_applies_zero_fixes() {
     .unwrap();
     assert_eq!(value["fixCount"], 0);
     assert!(value["unfixable"].as_array().unwrap().is_empty());
+    assert_eq!(value["healthy"], true);
+}
+
+/// ADR-192: a plain doctor run used to say "nothing to fix" over a missing or altered secret file.
+#[test]
+fn doctor_says_so_when_a_secret_file_is_missing_or_altered() {
+    let doctor = |f: &Fixture| {
+        ops::dispatch(
+            &f.state,
+            &admin_scope("a"),
+            NOW,
+            "maintenance.doctor",
+            &json!({}),
+        )
+        .unwrap()
+    };
+    let f = build_fixture();
+    let file = f.paths.entry_env("a", "e_a1");
+    std::fs::write(&file, b"not the sealed bytes").unwrap();
+    let altered = doctor(&f);
+    std::fs::remove_file(&file).unwrap();
+    let missing = doctor(&f);
+    for (value, word) in [(altered, "digest mismatch"), (missing, "missing envelope")] {
+        assert_eq!(value["healthy"], false, "{value}");
+        assert_eq!(value["fixCount"], 0);
+        assert!(
+            value["unfixable"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|u| { u["node"] == "a" && u["detail"].as_str().unwrap().contains(word) }),
+            "{value}"
+        );
+    }
 }
 
 #[test]

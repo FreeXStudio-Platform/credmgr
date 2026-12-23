@@ -458,7 +458,7 @@ test("the broker going away between the Lock screen and the unlock is the broker
 });
 
 test("a vault another process unlocked is still locked for this window: the Lock screen, and no vault data is read", async ({ app }) => {
-  const broker = (await app.open({ broker: { locked: false }, script: { vault_status: [{ result: { locked: false, authenticated: false, initialized: true } }] } }))!;
+  const broker = (await app.open({ broker: { locked: false }, script: { vault_status: [{ result: { locked: false, authenticated: false, initialized: true, brokerVersion: "2.11.0" } }] } }))!;
   await expect(app.screen("S16 Lock screen")).toBeVisible();
   await expect(app.page.locator("[data-lock-note]")).toHaveCount(0);
   expect(await broker.commands()).toEqual(["vault_status"]); // no graph, no entry list: this window holds no login

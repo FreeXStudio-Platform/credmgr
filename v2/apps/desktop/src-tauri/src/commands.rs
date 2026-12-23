@@ -45,7 +45,7 @@ use crate::{transport, vault_paths};
 
 /// What the webview is told about the login session. Deliberately does not
 /// carry, hash, or hint at the token.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthState {
     /// The vault's own lock state, as the broker reports it.
@@ -74,6 +74,10 @@ pub struct AuthState {
     /// left out when not.
     #[serde(skip_serializing_if = "is_false")]
     pub recovery_unlock: bool,
+    /// ADR-192: the version of the broker that answered (`vault.status` only), left out by an older one.
+    /// The page compares it with the app's own to notice a broker an update left running.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub broker_version: Option<String>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -258,6 +262,11 @@ fn auth_state(session: &Session, value: &Value) -> AuthState {
             .get("recoveryUnlock")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        broker_version: value
+            .get("broker")
+            .and_then(|b| b.get("version"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
     }
 }
 
@@ -394,6 +403,7 @@ pub async fn vault_lock_at(session: &Session, socket: PathBuf) -> Result<AuthSta
         touch_id_unlock: false,
         anomalies_unseen: 0,
         recovery_unlock: false,
+        broker_version: None,
     })
 }
 
@@ -1259,6 +1269,13 @@ pub async fn login_agent_install() -> Result<crate::login_agent::LoginAgentStatu
     login_agent_run(crate::login_agent::install).await
 }
 
+/// ADR-192: load the launch agent again so the broker of this app's build runs (after an update). Locks the
+/// vault, as any broker restart does. Refused when the agent is not the one this app installs.
+#[tauri::command]
+pub async fn login_agent_restart() -> Result<crate::login_agent::LoginAgentStatus, BridgeError> {
+    login_agent_run(crate::login_agent::restart).await
+}
+
 /// Unload the launch agent (stopping the broker it started) and remove its file. Idempotent.
 #[tauri::command]
 pub async fn login_agent_uninstall() -> Result<crate::login_agent::LoginAgentStatus, BridgeError> {
@@ -1436,6 +1453,12 @@ pub const SHELL_COMMANDS: &[ShellCommand] = &[
     },
     ShellCommand {
         command: "login_agent_install",
+        args: &[],
+        wraps_op: None,
+        op_params: &[],
+    },
+    ShellCommand {
+        command: "login_agent_restart",
         args: &[],
         wraps_op: None,
         op_params: &[],
@@ -2234,6 +2257,7 @@ bridge_ops! {
     vault_doctor_scan / vault_doctor_scan_at => "vault.doctor_scan" {
         stale_days: Option<u64> => "staleDays" [optional],
         expiring_days: Option<u64> => "expiringDays" [optional],
+        include_dismissed: Option<bool> => "includeDismissed" [optional],
     }
 
     // -- Node-scoped agent tokens (ADR-164) ----------------------------------
@@ -2365,6 +2389,14 @@ bridge_ops! {
     /// supplies (Touch ID appears).
     presence_unenrol / presence_unenrol_at => "presence.unenrol" {
         id: String => "id",
+    }
+
+    /// The last door for a lost presence key (ADR-192): the vault passphrase **and** the root recovery code
+    /// together remove every key and the Touch ID unlock. A wrong pair is `wrong_passphrase`, without
+    /// saying which one failed.
+    presence_recover / presence_recover_at => "presence.recover" {
+        passphrase: String => "passphrase",
+        recovery_code: String => "recoveryCode",
     }
 
     /// Turn on unlocking this vault with Touch ID (needs the vault open and a fresh second factor).
@@ -2530,15 +2562,15 @@ mod tests {
     #[test]
     fn the_bridge_names_one_command_per_distinct_op() {
         let all: Vec<&BridgedOp> = bridged().collect();
-        assert_eq!(all.len(), 112, "HAND_WRITTEN (11) + TABLE (101)");
+        assert_eq!(all.len(), 113, "HAND_WRITTEN (11) + TABLE (102)");
         let mut ops: Vec<&str> = all.iter().map(|b| b.op).collect();
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 112, "no op is bridged twice");
+        assert_eq!(ops.len(), 113, "no op is bridged twice");
         let mut commands: Vec<&str> = all.iter().map(|b| b.command).collect();
         commands.sort_unstable();
         commands.dedup();
-        assert_eq!(commands.len(), 112, "no command name is used twice");
+        assert_eq!(commands.len(), 113, "no command name is used twice");
     }
 
     #[test]
@@ -2633,10 +2665,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_commands_are_twenty_and_their_arguments_are_single_words() {
+    fn the_shell_commands_are_twenty_one_and_their_arguments_are_single_words() {
         // A single-word snake_case argument is its own camelCase `invoke()` key,
         // so `bridge.ts` and the Rust signature read the same.
-        assert_eq!(SHELL_COMMANDS.len(), 20);
+        assert_eq!(SHELL_COMMANDS.len(), 21);
         for s in SHELL_COMMANDS {
             for arg in s.args {
                 assert!(!arg.contains('_'), "{}: {arg}", s.command);
@@ -2815,6 +2847,7 @@ mod tests {
             touch_id_unlock: false,
             anomalies_unseen: 0,
             recovery_unlock: false,
+            broker_version: None,
         })
         .unwrap();
         assert_eq!(
@@ -2831,6 +2864,7 @@ mod tests {
             touch_id_unlock: false,
             anomalies_unseen: 0,
             recovery_unlock: false,
+            broker_version: None,
         })
         .unwrap();
         assert_eq!(

@@ -16,7 +16,7 @@
    locked panel instead of reveal and copy.  A locked VAULT never reaches this file: it is the Lock screen. */
 
 import { activeTagFilter, filterByTag } from "./finder.js";
-import { copyEntry, errorCode, fieldKeyOf, loadEntryDetail, loadNotes, readTotp, readTotpSeed, revealUnmasked, seedSlot } from "../../vault/index";
+import { copyEntry, errorCode, factorScope, fieldKeyOf, loadEntryDetail, loadNotes, readTotp, readTotpSeed, revealUnmasked, seedSlot } from "../../vault/index";
 
 const MASK = "••••••••••••";
 const TOTP_STEP_MS = 30000;
@@ -99,7 +99,7 @@ export const inspectorMethods = {
     const reading=ctx.op==='entry.reveal'||ctx.op==='entry.get'||ctx.op==='totp.code'||ctx.op==='notes.read';
     // A node that requires a second factor (ADR-085) refuses a reveal, and at level `always` every read, until the owner has proven it in the last
     // five minutes.  The dialog asks for the code; on success the caller's `retry` repeats what was refused.  Without a `retry` there is nothing to repeat.
-    if(code==='two_factor_required'&&reading&&typeof ctx.retry==='function'){ this.askSecondFactor(ctx); return {route:'two-factor'}; }
+    if(code==='two_factor_required'&&reading&&typeof ctx.retry==='function'){ this.askSecondFactor({...ctx,scope:factorScope(e)}); return {route:'two-factor'}; }
     // node_locked is the broker's own word.  An owner's reveal on a locked node answers approval_pending (ADR-042: approval on demand is how a
     // locked node is reached at all), and a TOTP code answers node_access_denied (R1), which only means "locked" if the snapshot agrees.
     if(reading&&(code==='node_locked'||code==='approval_pending'||(nodeIsLocked&&code==='node_access_denied'))){
@@ -348,8 +348,9 @@ export const inspectorMethods = {
       inspUnreadableText:unreadableText(unreadable),
       inspUnreadableUnlock:unreadable==='node_locked',
       inspUnreadableFactor:unreadable==='two_factor_required',
+      // The owner's login is past the vault's own factor, so a list refused to it is always the project's own (ADR-135).
       unreadableUnlock:()=>{ if(sel)this.setNodeLock(sel.id,false); },
-      unreadableFactor:()=>{ if(sel)this.askSecondFactor({node:sel.id,retry:()=>{ this.model.refresh({graph:true,nodes:[sel.id]}).catch(e=>this.routeError(e,{op:'refresh'})); }}); },
+      unreadableFactor:()=>{ if(sel)this.askSecondFactor({node:sel.id,scope:sel.id,retry:()=>{ this.model.refresh({graph:true,nodes:[sel.id]}).catch(e=>this.routeError(e,{op:'refresh'})); }}); },
       inspNotes:noteText,
       orphanCount:orphanUnreadable?'—':String(v.orphans.length), // "0 items" would claim an answer the broker never gave
       orphanItems:v.orphans.map(o=>({name:o.name,open:()=>this.openOrphanItem(o)})),

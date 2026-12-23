@@ -163,7 +163,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-brokerd"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "base64",
  "credmgr-brokerd",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-cli"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "base64",
  "credmgr-brokerd",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-core"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "base32",
  "base64",
@@ -230,7 +230,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-ipc"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "credmgr-ipc",
  "libc",
@@ -240,7 +240,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-keystore"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "argon2",
  "base64",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "credmgr-mcp"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "credmgr-brokerd",
  "credmgr-core",
@@ -280,11 +280,11 @@ dependencies = [
 
 [[package]]
 name = "credmgr-paths"
-version = "2.10.0"
+version = "2.11.0"
 
 [[package]]
 name = "credmgr-store"
-version = "2.10.0"
+version = "2.11.0"
 dependencies = [
  "credmgr-core",
  "credmgr-ipc",

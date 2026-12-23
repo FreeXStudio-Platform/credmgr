@@ -161,12 +161,17 @@ export async function createFirstProjects(m: VaultModel, names: string[]): Promi
 /**
  * The step-up (ADR-085): a node whose `requireTwoFactor` is in force answers `two_factor_required` to a reveal (to every read, at level
  * `always`) until the owner has proven the factor in the last five minutes.  `vault.gate_verify {code}` from this logged-in session proves
- * it: `{locked:false, elevated:true, expiresIn:300}`, no token (the login this process holds stays what it was).  A recovery code is
- * not accepted here, only the authenticator's.  Resolves with how long the elevation lasts, in seconds.  A rejection is the caller's to route
+ * it: `{locked:false, elevated:true, expiresIn:300}`, no token (the login this process holds stays what it was).  One of the factor's
+ * backup codes is accepted too, and is then used up.  Resolves with how long the elevation lasts, in seconds.  A rejection is the caller's to route
  * (`gate_verification_failed` and `rate_limited` are inline messages in the dialog; a lost login is the Lock screen).
  */
-export async function stepUp(m: VaultModel, code: string): Promise<{ expiresIn: number }> {
+export async function stepUp(m: VaultModel, code: string, scope?: string | null): Promise<{ expiresIn: number }> {
   if (m.kind !== "bridge") throw new NotWiredError("vault.gate_verify");
+  if (scope) {
+    // A project with a second factor of its own (ADR-135): its code, and only that project opens.
+    const own = await live.nodeGateVerify(scope, code.trim());
+    return { expiresIn: Number.isFinite(own.expiresIn) && own.expiresIn > 0 ? Math.min(own.expiresIn, 3600) : 300 };
+  }
   const r = (await live.vaultGateVerify(code.trim())) as { locked?: boolean; expiresIn?: unknown };
   // A vault that answers "locked" took the login with it.
   if (r.locked === true) throw { source: "broker", code: "vault_locked", message: "the vault is locked" };

@@ -10,6 +10,7 @@
        their text is read at the moment of the call (this._adminPass), so a passphrase never sits in React state. */
 
 import { FONT_LICENCES } from "./font-licences.js";
+import { cleanFactor, factorReady } from "./gates.js";
 import { focusUnlessReached } from "./focus.js";
 import { SECTIONS, sectionOf } from "./sections.js";
 import { admin, AUTO_LOCK_CHOICES, classifyError, errorCode, PREF_KEYS, RETAIN_CHOICES, REVEAL_CHOICES, savePrefs, session as sessionActions, storedPrefs } from "../../vault/index";
@@ -102,6 +103,7 @@ export const settingsMethods = {
     if(s.overlay==='settings'&&prev.overlay!=='settings'){ this._touchAsked=false; this.loadTouch(); this._rcAsked=false; this.loadRevealConfirm(); this.loadLoginAgent(); this._mlAsked=false; this.loadMachineLock(); } // ADR-098: what Touch ID can do, asked when Settings opens
     if(s.dialog==='about'&&prev.dialog!=='about')this.loadVersion(); // asked when About opens, not at start: the app makes no call it does not need
     if(s.dialog!=='adminPass'&&(this._adminPass||this._adminRepeat||this._adminNew||this._adminNewRepeat))this.wipeAdminPass();
+    if(s.dialog!=='touchRecover'&&(this._trPass||this._trCode))this.wipeTouchRecover(); // ADR-192: Escape closed it
     if(s.dialog!=='machineLock'&&(this._mlPass||this._mlCode||this._mlRetype))this.wipeMachineLockFields(); // ADR-165: the bind dialog's passphrase and codes
     // Review N1: the dialog closed (Escape, a click outside) while it showed the new code: nothing has changed, and the broker forgets it.
     if(s.dialog!=='machineLock'&&s.machineLockShown&&!s.machineLockBusy){ this.setState({machineLockShown:null,machineLockAsk:null}); admin.machineLockCancel().catch(()=>{}); }
@@ -141,6 +143,9 @@ export const settingsMethods = {
   /** Turn Touch ID on or off.  A refusal (a fresh second factor, a dismissed prompt) is routed like any other; the state is re-read after. */
   async setTouch(on){
     if(this._touchBusy)return;
+    const t=this.state.touch;
+    // Keys are enrolled and this Mac holds none: every step would ask for a key nobody here has (ADR-192).
+    if(t&&t.status&&t.status.enrolled.length&&!t.probe.keyOnThisMac){ this.openTouchRecover(); return; }
     this._touchBusy=true; this.setState({touchBusy:true});
     try{
       if(on) await admin.touchIdSetUp(); else await admin.touchIdTurnOff();
@@ -151,7 +156,81 @@ export const settingsMethods = {
       this.setState({touchBusy:false}); this.loadTouch();
     }
   },
+  /** ADR-192: the last door for a lost key.  Like the machine-lock dialog, the typed values live on `this`, never in state, and go with the dialog. */
+  openTouchRecover(){
+    this.wipeTouchRecover();
+    this.setState((st)=>({dialog:'touchRecover',fieldErrors:{...(st.fieldErrors||{}),touchRecover:''}}));
+    this.focusLater('input[data-touch-recover-pass]');
+  },
+  wipeTouchRecover(){ this._trPass=''; this._trCode=''; try{ document.querySelectorAll('input[data-touch-recover]').forEach((el)=>{ el.value=''; }); }catch(e){} },
+  closeTouchRecover(){ if(this.state.touchRecoverBusy)return; this.wipeTouchRecover(); this.setState({dialog:null}); },
+  async submitTouchRecover(){
+    if(this.state.touchRecoverBusy)return;
+    const pass=this._trPass||'', code=(this._trCode||'').trim();
+    const say=(m)=>this.setState((st)=>({fieldErrors:{...(st.fieldErrors||{}),touchRecover:m}}));
+    if(!pass||!code){ say('Enter the vault passphrase and your recovery code.'); return; }
+    this.wipeTouchRecover(); say('');
+    this.setState({touchRecoverBusy:true});
+    try{
+      await admin.touchIdRecover(pass,code);
+      this.setState({dialog:null});
+      this.notify('success','The old Touch ID key is removed. You can set up Touch ID on this Mac now.');
+    }catch(e){
+      if(errorCode(e)==='malformed_request'){ this.setState({dialog:null}); this.notify('info','No Touch ID key is set up for this vault any more. Nothing was changed.'); }
+      else this.routeError(e,{op:'presence.recover',field:'touchRecover',inlineRendered:true});
+    }finally{
+      this.setState({touchRecoverBusy:false}); this._touchAsked=false;
+      if(this.model.status==='unlocked')this.loadTouch();
+    }
+  },
   // ─────────────── start at login (ADR-156) ───────────────
+  /**
+   * ADR-192: an update replaces the app and leaves the broker of the old one running.  Asked once per page, at boot: when the login agent is
+   * this app's and the broker that answered is another version, it is loaded again.  Only while the vault is locked (a restart locks it);
+   * otherwise Settings offers it, and the next lock reloads the page, which asks again.
+   */
+  async refreshOldBroker(){
+    if(DEMO_BUILD&&this.model.kind!=='bridge')return;
+    const v=__CREDMGR_VERSION__;
+    if(this._brokerAsked||this.model.brokerVersion===undefined||this.model.brokerVersion===v)return; // never answered, or the same build
+    this._brokerAsked=true;
+    let la=null;
+    try{ la=await admin.loginAgentState(); }catch(e){ return; }
+    if(!la||!la.loaded||!la.current)return;
+    this.setState({brokerStale:true});
+    if(this.model.status!=='locked'||this.model.openElsewhere||!this.lockScreenIdle())return;
+    await this.restartBroker();
+  },
+  /** Nothing typed and nothing under way on the Lock screen. */
+  lockScreenIdle(){
+    const s=this.state;
+    return s.screen==='lock'&&!s.lockBusy&&!s.lockWait&&!this._unlocking&&![s.passInput,s.twofa,s.recoverPass,s.recoverCode,s.forgotCode,s.forgotPass,s.forgotRepeat,s.forgotFactor].some(Boolean);
+  },
+  /**
+   * Load the login agent again, and believe the broker that answers afterwards rather than launchd.  Unlocking waits meanwhile (a login would
+   * reach a broker on its way out), and what is typed on the Lock screen stays.
+   */
+  async restartBroker(){
+    if(this.state.loginAgentBusy||this._unlocking)return;
+    this._unlocking=true; this.setState({loginAgentBusy:true,brokerRestarting:true});
+    let la=null, version;
+    try{
+      try{ la=await admin.loginAgentRestart(); }catch(e){ /* the answer below says which broker runs, if any */ }
+      for(let n=0;n<(la&&la.loaded?12:1);n++){
+        if(n)await new Promise((r)=>setTimeout(r,500));
+        version=await this.model.askBrokerVersion();
+        if(version===__CREDMGR_VERSION__)break;
+      }
+    }finally{ this._unlocking=false; this.setState({loginAgentBusy:false,brokerRestarting:false}); }
+    const done=version===__CREDMGR_VERSION__;
+    this.setState({brokerStale:!done&&version!==undefined,...(la?{loginAgent:la}:{})});
+    if(done)this.notify('success','CredMgr was updated, so its background service was restarted.');
+    else if(version!==undefined)this.notify('warn','The background service is still the one from before the update. Open Settings, Security, Start the broker at login, and choose Update; or log out of the Mac and in again.');
+    else this.notify('warn','The background service did not start again after the update. Allow CredMgr in System Settings, General, Login Items if macOS asks, then choose Retry; or log out of the Mac and in again.');
+    this.loadLoginAgent();
+    if(this.state.screen==='lock'&&version!==undefined)await this.model.boot().catch(()=>{}); // what the new broker offers; the screen and its fields stay
+    else await this.retryBoot();
+  },
   /** What the launch agent looks like.  Local to the shell (no broker call), so it is asked on the broker-down screen too.  `null` = not offered (no shell, not a Mac). */
   loadLoginAgent(){
     if(this._laAsked)return; this._laAsked=true;
@@ -321,7 +400,11 @@ export const settingsMethods = {
     try{
       const r=await admin.setCaptureProtection(enabled);
       if(r&&!r.applied)throw new Error('not applied');
+      this.setState({captureFailed:false});
     }catch(e){
+      // The switch shows what the window does, not what was asked.  Off refused: it is still hidden, so the choice goes back to on.  On
+      // refused: the choice stays (it is applied again at the next start) and the row says it is not hidden now.
+      if(enabled)this.setState({captureFailed:true}); else this.setState({captureProtection:true,captureFailed:false});
       this.notify(enabled?'error':'warn',enabled?'Could not hide the window from screen capture. It may still appear in screenshots and screen shares.':'Could not change screen-capture protection. The window stays hidden from capture.');
     }
   },
@@ -388,7 +471,7 @@ export const settingsMethods = {
   /** The code first (it opens the broker's five-minute step-up), then the removal, which asks for Touch ID where it is set up. */
   async confirmGateOff(){
     const g=this.state.gateOff;
-    if(!g||g.busy||!/^\d{6}$/.test(g.code))return;
+    if(!g||g.busy||!factorReady(g.code))return;
     this.setGateOff({busy:true,error:''});
     try{ await sessionActions.turnOffGate(this.model,g.code); }
     catch(e){
@@ -425,9 +508,27 @@ export const settingsMethods = {
       if(seq===this._gateSeq){ this.setGate({step:'qr',qr:g.qr,secret:g.secret,totp:''}); this.focusLater('[data-screen-label="Second factor"] input[aria-label="authenticator code"]'); } // an answer for a dialog that was closed (or reopened) meanwhile is dropped
     }catch(e){
       if(seq!==this._gateSeq)return;
+      if(errorCode(e)==='two_factor_required'){ this.setGate({step:'factor',reason:null,totp:''}); this.focusLater('[data-gate-factor]'); return; }
       this.setGate({step:'error',reason:errorCode(e)});
       this.routeError(e,{op:'vault.gate_enroll_begin',field:'gateEnrol',inlineRendered:true});
     }
+  },
+  /** Replacing the factor in force: its own code (or a backup code) first, then the new enrolment starts. */
+  async giveGateFactor(){
+    const g=this.state.gateFlow;
+    if(!g||g.busy||g.step!=='factor'||!factorReady(g.totp))return;
+    const seq=this._gateSeq;
+    this.setState((st)=>({fieldErrors:{...(st.fieldErrors||{}),gateEnrol:''}}));
+    this.setGate({busy:true});
+    try{ await sessionActions.stepUp(this.model,g.totp); }
+    catch(e){
+      if(seq!==this._gateSeq)return;
+      this.setGate({busy:false,totp:''});
+      this.routeError(e,{op:'vault.gate_verify',field:'gateEnrol',inlineRendered:true});
+      this.focusLater('[data-gate-factor]');
+      return;
+    }
+    if(seq===this._gateSeq)return this.startGateEnrol();
   },
   async confirmGateEnrol(){
     const g=this.state.gateFlow;
@@ -524,9 +625,9 @@ export const settingsMethods = {
     const {readbackError,...doctor}=r.value;
     this.admSet({doctor:{...doctor,purge:!!purge},last:'doctor'});
     if(doctor.applied){
-      const text=doctor.fixCount?`Applied ${plural(doctor.fixCount,'fix','fixes')}.`:'Nothing needed fixing.';
+      const text=(doctor.fixCount?`Applied ${plural(doctor.fixCount,'fix','fixes')}.`:'Nothing could be fixed.')+(doctor.unfixable.length?` ${plural(doctor.unfixable.length,'problem')} left.`:'');
       if(readbackError)this.savedButNotRefreshed(readbackError,text); // applied; the graph on screen has not caught up
-      else this.notify('success',text);
+      else this.notify(doctor.unfixable.length?'warn':'success',doctor.fixCount||doctor.unfixable.length?text:'Nothing needed fixing.');
     }
   },
   openAdminPass(kind){
@@ -599,11 +700,16 @@ export const settingsMethods = {
       v.warnings.forEach((p)=>line(`warning · ${p.node?this.labelOf(p.node):'vault'}: ${p.detail}`,'var(--warn)'));
     } else if(a.last==='doctor'&&a.doctor){
       const d=a.doctor; title=d.applied?'Doctor · applied':d.purge?'Doctor · purge expired seals':'Doctor · checked';
-      line(d.applied?`${plural(d.fixCount,'fix','fixes')} applied`:(d.fixCount?`${plural(d.fixCount,'fix','fixes')} would be applied`:'nothing needs fixing'),'var(--bone)');
+      const bad=d.unfixable.length>0;
+      const checked=typeof d.nodesChecked==='number'?` · ${plural(d.nodesChecked,'project')} checked`:'';
+      // "Nothing needs fixing" only when nothing is wrong: a secret file that is missing or altered is not a fix, and still a problem (ADR-192).
+      line(d.applied?`${plural(d.fixCount,'fix','fixes')} applied`:d.fixCount?`${plural(d.fixCount,'fix','fixes')} would be applied`:bad?`${plural(d.unfixable.length,'problem')} the doctor cannot fix${checked}`:`nothing needs fixing${checked}`,bad&&!d.fixCount?'var(--danger-fg)':'var(--bone)');
       d.fixes.forEach((f)=>line(`${f.node?this.labelOf(f.node):'vault'} · ${f.type}${/expired-seal$/.test(f.type)?` · ${f.sealedAt?'sealed '+fmtDateTime(f.sealedAt)+' · ':''}the retained original ${d.applied?'was removed for good':'would be removed for good'}`:''}`));
       d.unfixable.forEach((p)=>line(`cannot fix · ${p.node?this.labelOf(p.node):'vault'}: ${p.detail}`,'var(--danger-fg)'));
+      (d.warnings||[]).forEach((p)=>line(`warning · ${p.node?this.labelOf(p.node):'vault'}: ${p.detail}`,'var(--warn)'));
+      if(d.unfixable.some((p)=>p.node))line('A missing or altered secret comes back from a backup: restore one into an empty folder, or put the entry in again.');
       if(!d.applied&&d.fixCount>0)actions.push({label:`Apply ${plural(d.fixCount,'fix','fixes')}`,go:()=>this.doDoctor(true,d.purge)});
-      if(d.unfixable.length>0)actions.push({label:'Rebuild registry…',go:()=>this.openAdminPass('rebuild')});
+      if(d.unfixable.some((p)=>!p.node))actions.push({label:'Rebuild registry…',go:()=>this.openAdminPass('rebuild')});
     } else if(a.last==='backup'&&a.backup){
       title='Back up vault';
       line(`written to ${a.backup.path}`,'var(--bone)');
@@ -632,7 +738,7 @@ export const settingsMethods = {
     const op=(name,desc,label,run)=>({name,desc,label,run,disabled:busy});
     const opsRows=[
       op('Verify integrity','Check every envelope and manifest checksum.','Run',()=>this.doVerify()),
-      op('Doctor','Diagnose registry and manifest problems; a dry run shows what it would fix. It never purges anything.','Run',()=>this.doDoctor(false,false)),
+      op('Doctor','Checks every project and every secret file, and shows what it would fix before it changes anything. It never purges anything.','Run',()=>this.doDoctor(false,false)),
       op('Doctor with purge','Also lists the seals older than 7 days; Apply then removes their retained originals. Irreversible; a plain Doctor run never does this.','Preview purge',()=>this.doDoctor(false,true)),
       op('Back up vault','Encrypted archive in the vault’s backups folder, or in CredMgr’s state folder while the machine lock is on.','Back up…',()=>this.openAdminPass('backup')),
       op('Rotate root key','A new root key and a new recovery code. Asks for Touch ID.','Rotate…',()=>this.openAdminPass('rotate')),
@@ -661,22 +767,22 @@ export const settingsMethods = {
     const gate=this.model.gateConfirmed, gateKnown=this.model.gateKnown;
     const goff=s.gateOff;
     const gf=s.gateFlow, gfs=gf&&s.dialog==='gateEnrol'?gf.step:'';
-    const gateErrorText=gf&&gf.reason==='two_factor_required'
-      ? 'Replacing the second factor needs a fresh code from the one you have now. Lock the vault, unlock it again with your current code, then come back here within 5 minutes.'
-      : gf&&gf.reason==='gate_not_enrolling' ? 'No enrolment is in progress any more. Try again.'
+    const gateErrorText=gf&&gf.reason==='gate_not_enrolling' ? 'No enrolment is in progress any more. Try again.'
       : 'The second factor could not be prepared'+(gf&&gf.reason?' ('+gf.reason+')':'')+'. Try again.';
     // the passphrase prompt
     const p=a.prompt, pd=p?PROMPTS[p.kind]:null;
     const rec=a.recovery;
     // Touch ID (ADR-098, ADR-156): what this Mac's Secure Enclave allows, from presence.status (the probe when the status did not say), and the plain-words protection line.
-    const tch=s.touch, tchOn=!!(tch&&tch.status&&tch.status.touchIdUnlock);
+    const tch=s.touch, tchUnlock=!!(tch&&tch.status&&tch.status.touchIdUnlock);
+    const tchKeys=tch&&tch.status&&Array.isArray(tch.status.enrolled)?tch.status.enrolled.length:0, tchOn=tchUnlock||tchKeys>0; // a key alone is still asked for (ADR-192)
+    const tchLost=tchKeys>0&&!!tch.probe&&!tch.probe.keyOnThisMac, tchHalf=tchOn&&!tchLost&&!(tchUnlock&&tchKeys>0);
     const enclave=tch&&tch.probe?(tch.status&&typeof tch.status.secureEnclave==='boolean'?tch.status.secureEnclave:!!tch.probe.secureEnclave):null;
     const noEnclave=enclave===false;
-    const protection=enclave===null?'':noEnclave?'Protected by your passphrase only; this Mac has no Secure Enclave.':tchOn?'Protected by your passphrase, plus Touch ID on this Mac.':'Protected by your passphrase only. Touch ID is not set up on this Mac.';
+    const protection=enclave===null?'':noEnclave?'Protected by your passphrase only; this Mac has no Secure Enclave.':tchLost?'Protected by your passphrase. This vault also asks for a Touch ID key that is not on this Mac.':tchUnlock?'Protected by your passphrase, plus Touch ID on this Mac.':'Protected by your passphrase only. Touch ID is not set up on this Mac.';
     // start at login (ADR-156)
     const la=s.loginAgent, laOn=!!(la&&la.installed), laBusy=!!s.loginAgentBusy;
     const laCaption=!la?'':!la.daemon?'No credmgrd was found beside the app, in /usr/local/bin or in /opt/homebrew/bin. Install it first (RELEASE.md section 3).'
-      :laOn?(la.current?'credmgrd starts when you log in and is kept running · a launchd agent for your user only, never root · '+la.daemon:'The agent points at another credmgrd. Turn it on again to point it at '+la.daemon+'.')
+      :laOn?(la.current&&s.brokerStale?'The background service is still the one from before the update. Update restarts it, which locks the vault.':la.current?'credmgrd starts when you log in and is kept running · a launchd agent for your user only, never root · '+la.daemon:'The agent points at another credmgrd. Update points it at '+la.daemon+'.')
       :'Keep credmgrd running: a launchd agent for your user only (never root) starts '+la.daemon+' now and at every login.';
     // the machine lock (ADR-165): the honest tier from keystore.status, never more than a key file on this Mac
     const ml=s.machineLock, mlOn=!!(ml&&ml.bound), mlBusy=!!s.machineLockBusy, mlAsk=s.dialog==='machineLock'?s.machineLockAsk:null;
@@ -763,11 +869,11 @@ export const settingsMethods = {
       openGateOff:()=>this.openGateOff(),
       dlgGateOff:s.dialog==='gateOff'&&!!goff,
       gateOffCode:goff?goff.code:'',
-      onGateOffCode:(ev)=>this.setGateOff({code:ev.target.value.replace(/\D/g,'').slice(0,6),error:''}),
+      onGateOffCode:(ev)=>this.setGateOff({code:cleanFactor(ev.target.value),error:''}),
       onGateOffKey:(ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); this.confirmGateOff(); } },
       gateOffErrShow:!!(goff&&goff.error),
       gateOffErr:goff?goff.error:'',
-      gateOffDisabled:!goff||!!goff.busy||!/^\d{6}$/.test(goff.code),
+      gateOffDisabled:!goff||!!goff.busy||!factorReady(goff.code),
       gateOffLabel:goff&&goff.busy?'Turning off…':'Turn off',
       gateOffConfirm:()=>this.confirmGateOff(),
       gateOffCancel:()=>this.closeGateOff(),
@@ -802,7 +908,13 @@ export const settingsMethods = {
       gateErrShow:!!(s.fieldErrors||{}).gateEnrol,
       gateErr:(s.fieldErrors||{}).gateEnrol||'',
       gateCanCancel:gfs!=='codes'&&!(gf&&gf.busy),
-      gateCanRetry:gfs==='error'&&!(gf&&gf.reason==='two_factor_required'), // that one needs a lock and an unlock first: a retry here cannot work
+      gateCanRetry:gfs==='error',
+      gateStepFactor:gfs==='factor',
+      gateFactor:gf&&gfs==='factor'?gf.totp:'',
+      onGateFactor:(ev)=>this.setGate({totp:cleanFactor(ev.target.value)}),
+      onGateFactorKey:(ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); this.giveGateFactor(); } },
+      gateFactorGo:()=>this.giveGateFactor(),
+      gateFactorDisabled:!gf||!!gf.busy||!factorReady(gf.totp),
       gateCancel:()=>this.closeGateEnrol(),
       gateRetry:()=>this.startGateEnrol(),
       gateScrim:()=>this.closeGateEnrol(),
@@ -851,15 +963,29 @@ export const settingsMethods = {
       touchRowStyle:noEnclave?'opacity:.6':'',
       protectionShow:!!protection,
       protectionLine:protection,
-      touchOn:!!(s.touch&&s.touch.status&&s.touch.status.touchIdUnlock),
-      touchOff:!(s.touch&&s.touch.status&&s.touch.status.touchIdUnlock),
+      touchOn:tchOn&&!tchLost,
+      touchOff:!tchOn||tchHalf,
+      touchSetupLabel:tchHalf?'Finish':'Set up',
+      touchRecoverShow:tchKeys>0,
+      touchRecover:()=>this.openTouchRecover(),
+      dlgTouchRecover:s.dialog==='touchRecover',
+      onTouchRecoverPass:(ev)=>{ this._trPass=ev.target.value; },
+      onTouchRecoverCode:(ev)=>{ this._trCode=ev.target.value; },
+      touchRecoverKey:(ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); this.submitTouchRecover(); } },
+      touchRecoverGo:()=>this.submitTouchRecover(),
+      touchRecoverCancel:()=>this.closeTouchRecover(),
+      touchRecoverBusy:!!s.touchRecoverBusy,
+      touchRecoverLabel:s.touchRecoverBusy?'Removing…':'Remove the key',
+      touchRecoverErr:(s.fieldErrors||{}).touchRecover||'',
       touchBusy:!!s.touchBusy,
-      touchChipLabel:noEnclave?'unavailable':s.touch&&s.touch.status&&s.touch.status.touchIdUnlock?'on':'off',
-      touchChipState:noEnclave?'':s.touch&&s.touch.status&&s.touch.status.touchIdUnlock?'ok':'warn',
+      touchChipLabel:tchLost?'key missing':noEnclave?'unavailable':tchHalf?(tchKeys?'confirmations only':'unlock only'):tchOn?'on':'off',
+      touchChipState:tchLost?'danger':noEnclave?'':tchOn&&!tchHalf?'ok':'warn',
       touchCaption:(()=>{
         const t=s.touch; if(!t||!t.probe)return 'Checking what this Mac can do…';
+        if(tchLost)return 'This vault asks for a Touch ID key that is not on this Mac (it was set up on another Mac, or this Mac\u2019s key was lost), so grants, moves and other sensitive changes are refused. Remove the lost key with your passphrase and recovery code, then set up Touch ID here.';
         if(noEnclave)return 'This Mac has no Secure Enclave, so Touch ID cannot protect this vault here. Your passphrase and recovery code work as before.';
         const kind=t.probe.biometry==='touchid'?'Touch ID':t.probe.biometry==='faceid'?'Face ID':'your Mac password';
+        if(tchHalf&&tchKeys)return kind+' confirms sensitive changes, but does not unlock the vault yet. Finish turns that on; Turn off removes the key.';
         return t.status.touchIdUnlock
           ? 'Unlock with '+kind+' from the Lock screen, and confirm sensitive changes (grants, moving projects, reading sealed entries) with it. The vault key is sealed in this Mac\u2019s Secure Enclave. Your passphrase and recovery code still work.'
           : 'Use '+kind+' to unlock and to confirm sensitive changes. Sets up a key in this Mac\u2019s Secure Enclave. Your passphrase and recovery code keep working.';
@@ -868,12 +994,12 @@ export const settingsMethods = {
       touchTurnOff:()=>this.setTouch(false),
       // screen capture (threat T10): turning it OFF asks first; turning it ON does not
       captureProtectionOn:s.captureProtection!==false,
-      captureProtectionLabel:s.captureProtection!==false?'on':'off',
-      captureAllowedShow:s.captureProtection===false,
-      captureAttention:s.captureProtection===false,
-      captureQuiet:s.captureProtection!==false,
+      captureProtectionLabel:s.captureProtection===false?'off':s.captureFailed?'try again':'on',
+      captureAllowedShow:s.captureProtection===false||!!s.captureFailed,
+      captureAttention:s.captureProtection===false||!!s.captureFailed,
+      captureQuiet:s.captureProtection!==false&&!s.captureFailed,
       toggleCaptureProtection:()=>{
-        if(this.state.captureProtection!==false){ this.setState({dialog:'captureOff'}); this.focusLater('[data-capture-cancel]'); }
+        if(this.state.captureProtection!==false&&!this.state.captureFailed){ this.setState({dialog:'captureOff'}); this.focusLater('[data-capture-cancel]'); }
         else { this.setState({captureProtection:true}); this.applyCaptureProtection(true); }
       },
       dlgCaptureOff:s.dialog==='captureOff',
@@ -954,6 +1080,10 @@ export const settingsMethods = {
       // An unfinished bind (status says so) is finished by binding again, so the button offers that rather than Unbind.
       machineLockLabel:mlOn&&!(ml.preBindNodes&&ml.preBindNodes.length)?'Unbind…':'Bind…',
       machineLockDisabled:mlBusy||(!mlOn&&!!ml&&(!ml.recoveryUnlock||!!ml.syncedFolder)),
+      // The way out of an unfinished bind that cannot be finished: turning it off is always there while it is on.
+      machineLockOffShow:mlOn&&!!(ml.preBindNodes&&ml.preBindNodes.length),
+      machineLockOff:()=>this.askMachineLock(false),
+      machineLockOffDisabled:mlBusy,
       toggleMachineLock:()=>this.askMachineLock(!(mlOn&&!(ml.preBindNodes&&ml.preBindNodes.length))),
       onMachineLockPass:(ev)=>{ this._mlPass=ev.target.value; },
       onMachineLockCode:(ev)=>{ this._mlCode=ev.target.value; },
@@ -977,10 +1107,13 @@ export const settingsMethods = {
       cancelMachineLock:()=>this.cancelMachineLock(),
       loginAgentShow:!!la,
       loginAgentOn:laOn,
-      loginAgentLabel:laOn&&!la.current?'update':laOn?'on':'off',
+      loginAgentLabel:laOn?'on':'off',
+      loginAgentUpdateShow:laOn&&!!la.daemon&&(!la.current||!!s.brokerStale),
+      loginAgentUpdateDisabled:laBusy,
+      loginAgentUpdate:()=>la&&la.current?this.restartBroker():this.setLoginAgent(true),
       loginAgentCaption:laCaption,
       loginAgentDisabled:laBusy||!(la&&la.daemon)&&!laOn,
-      toggleLoginAgent:()=>this.setLoginAgent(!laOn||!(la&&la.current)),
+      toggleLoginAgent:()=>this.setLoginAgent(!laOn),
       loginAgentOffAsk:!!s.loginAgentOffAsk&&laOn,
       confirmLoginAgentOff:()=>this.setLoginAgent(false),
       keepLoginAgent:()=>this.setState({loginAgentOffAsk:false}),

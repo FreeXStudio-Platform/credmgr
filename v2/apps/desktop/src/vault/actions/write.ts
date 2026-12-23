@@ -190,6 +190,12 @@ export async function mergeDismiss(m: VaultModel, node: string, key: string): Pr
   return thenReread(m, r, { nodes: [node] });
 }
 
+/** Forget one dismissal: the group is suggested again (`merge.undismiss`, ADR-168). */
+export async function mergeUndismiss(m: VaultModel, node: string, key: string): Promise<Written<Awaited<ReturnType<typeof live.mergeUndismiss>>>> {
+  const r = await live.mergeUndismiss(node, key);
+  return thenReread(m, r, { nodes: [node] });
+}
+
 export type ExpirySet = Awaited<ReturnType<typeof live.entrySetExpiry>>;
 
 /**
@@ -447,6 +453,54 @@ export async function createNode(m: VaultModel, input: NodeInput): Promise<Writt
 export async function setNodePolicy(m: VaultModel, node: string, reason: string, patch: live.NodePolicyPatch): Promise<Written<Awaited<ReturnType<typeof live.nodePolicy>>>> {
   const r = await live.nodePolicy(node, reason, patch);
   return thenReread(m, r, { graph: true });
+}
+
+/** The options a project's "Project options" dialog edits (ADR-192), as the broker holds them. */
+export interface NodeOptions {
+  agentAccess: "read-write" | "read-only" | "none";
+  requireTwoFactor: "never" | "reveal" | "always";
+  privateNames: boolean;
+  siblingVisibility: "shared" | "isolated";
+  descendantRead: boolean;
+}
+
+/** Read a project's options from the switchboard (`settings.list` on the node).  A value it does not name is what a new project has. */
+export async function readNodeOptions(node: string): Promise<NodeOptions> {
+  const r = await live.settingsList(node);
+  const held = new Map((r.settings ?? []).map((s) => [s.id, s.value]));
+  const get = <K extends keyof NodeOptions>(k: K): NodeOptions[K] => {
+    const v = held.get("node." + k);
+    return (typeof v === typeof CREATE_DEFAULTS[k] ? v : CREATE_DEFAULTS[k]) as NodeOptions[K];
+  };
+  return {
+    agentAccess: get("agentAccess"),
+    requireTwoFactor: get("requireTwoFactor"),
+    privateNames: get("privateNames"),
+    siblingVisibility: get("siblingVisibility"),
+    descendantRead: get("descendantRead"),
+  };
+}
+
+/**
+ * What changed, as the two patches to send: `widening` (more is read than before) needs Touch ID, so it travels alone.  `lasting` names the
+ * choices whose way BACK needs Touch ID: the dialog says so before Save.  Pure.
+ */
+export function nodeOptionPatches(from: NodeOptions, to: NodeOptions): { narrowing: live.NodePolicyPatch; widening: live.NodePolicyPatch; lasting: string[] } {
+  const narrowing: live.NodePolicyPatch = {};
+  const widening: live.NodePolicyPatch = {};
+  const lasting: string[] = [];
+  if (from.agentAccess !== to.agentAccess) narrowing.agentAccess = to.agentAccess;
+  if (from.requireTwoFactor !== to.requireTwoFactor) narrowing.requireTwoFactor = to.requireTwoFactor;
+  if (from.privateNames !== to.privateNames) narrowing.privateNames = to.privateNames;
+  if (from.siblingVisibility !== to.siblingVisibility) {
+    (to.siblingVisibility === "shared" ? widening : narrowing).siblingVisibility = to.siblingVisibility;
+    if (to.siblingVisibility === "isolated") lasting.push("letting sub-projects see each other");
+  }
+  if (from.descendantRead !== to.descendantRead) {
+    (to.descendantRead ? widening : narrowing).descendantRead = to.descendantRead;
+    if (!to.descendantRead) lasting.push("letting this project read its sub-projects");
+  }
+  return { narrowing, widening, lasting };
 }
 
 /**

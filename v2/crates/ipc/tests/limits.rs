@@ -196,6 +196,21 @@ fn a_client_that_never_reads_is_dropped_and_the_reply_wiped() {
     assert!(!got.contains(&b'\n'), "no complete reply line arrived");
 }
 
+/// 129 connections at once can fill the kernel's own queue before the listener's thread has run, and macOS then refuses instead of
+/// waiting: that is a busy machine, not the listener's limit, so it is tried again.
+fn connect_when_there_is_room(path: &std::path::Path) -> UnixStream {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        match UnixStream::connect(path) {
+            Ok(s) => return s,
+            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("connecting: {e}"),
+        }
+    }
+}
+
 /// At 128 connections (the default) `accept` waits: the 129th client queues in the kernel's backlog, and is
 /// accepted as soon as one of the 128 closes.
 #[test]
@@ -216,7 +231,7 @@ fn the_129th_connection_waits_for_a_slot() {
 
     let path = socket(&dir);
     let clients: Vec<UnixStream> = (0..129)
-        .map(|_| UnixStream::connect(&path).unwrap())
+        .map(|_| connect_when_there_is_room(&path))
         .collect();
     let mut held = Vec::new();
     for n in 0..128 {

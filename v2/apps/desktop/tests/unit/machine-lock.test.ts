@@ -412,13 +412,13 @@ describe("the Security section's machine lock row", () => {
     expect(l.state.notice?.text).toMatch(/machine lock is off/);
   });
 
-  it("Unbind with a second factor enrolled and not fresh says how to get a fresh one", async () => {
+  it("Unbind with a second factor enrolled and not fresh asks for the code in place", async () => {
     const l = await security({ touchId: true, gate: true });
     await bindNow(l);
     typeInto(l, false);
     await l.setMachineLock(false);
     expect(broker().state().machineLock).toBe(true);
-    expect(l.state.notice?.text).toMatch(/fresh second factor/);
+    expect(l.state).toMatchObject({ dialog: "tf", tf: { again: true } });
   });
 
   it("Unbind with neither Touch ID nor a second factor sends the passphrase typed in the dialog (review P2-4)", async () => {

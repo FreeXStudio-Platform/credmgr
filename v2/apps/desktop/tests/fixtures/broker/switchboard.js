@@ -125,9 +125,16 @@
     });
   };
 
+  // The project's own options (settings.list with params.node), as node.policy holds them.
+  function nodeSettings(id) {
+    var held = Object.assign({ securityLevel: "guarded", agentAccess: "read-write", privateNames: false, requireTwoFactor: "reveal", lockAfterSeconds: null, descendantRead: false, siblingVisibility: "shared" }, B.requireNode(id).policy || {});
+    return Object.keys(held).map(function (k) {
+      return { id: "node." + k, scope: "node", group: "Projects (nodes)", title: k, purpose: k, ui: "Node inspector › Policy", stored: "<node>.policy." + k, values: "", default: held[k], value: held[k], risk: "security", you: "direct" };
+    });
+  }
   H.settings_list = function (a) {
     B.requireLogin();
-    return { caller: "owner", node: typeof a.node === "string" ? a.node : null, settings: DEFS.map(describe), note: a.node ? "" : "Project settings are listed with params.node.", kb: "settings.kb explains every setting and the rules." };
+    return { caller: "owner", node: typeof a.node === "string" ? a.node : null, settings: DEFS.map(describe).concat(typeof a.node === "string" ? nodeSettings(a.node) : []), note: a.node ? "" : "Project settings are listed with params.node.", kb: "settings.kb explains every setting and the rules." };
   };
   H.settings_get = function (a) {
     B.requireLogin();
@@ -190,7 +197,7 @@
 
   var REQ = { locked: false, settingRequests: [{ id: "app.autoLockMins", from: 15, to: 60, reason: "fixture: longer sessions", cwd: "/tmp/fixture-project" }] };
   var confirmNow = function () { B.S.confirmedAt = B.now(); B.S.confirmSpent = false; };
-  E.settings_list = [{ reset: OPEN, args: {} }, { reset: { locked: false, settings: { "app.theme": "dark" } }, args: {} }, { reset: { locked: true }, args: {}, error: "vault_locked" }];
+  E.settings_list = [{ reset: OPEN, args: {} }, { reset: OPEN, args: { node: "atlas" } }, { reset: { locked: false, settings: { "app.theme": "dark" } }, args: {} }, { reset: { locked: true }, args: {}, error: "vault_locked" }];
   E.settings_get = [
     { reset: OPEN, args: { id: "app.autoLockMins" } },
     { reset: { locked: false, settings: { "app.autoLockMins": 60 } }, args: { id: "app.autoLockMins" } },

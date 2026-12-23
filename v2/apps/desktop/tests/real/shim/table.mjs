@@ -110,7 +110,7 @@ const BROKER_ROWS = [
   // ADR-158: move an entry to another node.
   ["entry_move", "entry.move", [["node", "string", true], ["entry", "string", true], ["to", "string", true], ["generation", "u64", true], ["reason", "string", false]]],
   // ADR-161: the doctor's tidy-up scan.
-  ["vault_doctor_scan", "vault.doctor_scan", [["staleDays", "u64", false], ["expiringDays", "u64", false]]],
+  ["vault_doctor_scan", "vault.doctor_scan", [["staleDays", "u64", false], ["expiringDays", "u64", false], ["includeDismissed", "bool", false]]],
   // ADR-164: node-scoped agent tokens, metadata only.
   ["agent_token_status", "agent.token_status", [["node", "string", false]]],
   ["agent_token_revoke", "agent.token_revoke", [["id", "string", true]]],
@@ -132,6 +132,7 @@ const BROKER_ROWS = [
   ["presence_status", "presence.status", []],
   ["session_confirm", "session.confirm", [["passphrase", "string", false]]],
   ["presence_unenrol", "presence.unenrol", [["id", "string", true]]],
+  ["presence_recover", "presence.recover", [["passphrase", "string", true], ["recoveryCode", "string", true]]],
   ["device_enrol", "device.enrol", []],
   ["device_remove", "device.remove", []],
   ["keystore_status", "keystore.status", []],
@@ -186,6 +187,7 @@ const SHELL_ROWS = [
   // ADR-156: start the broker at login. Local - a macOS launchd agent; the shim, like the shell off a Mac, answers platform_unsupported.
   ["login_agent_status", null, [], []],
   ["login_agent_install", null, [], []],
+  ["login_agent_restart", null, [], []],
   ["login_agent_uninstall", null, [], []],
   // ADR-166: restore a backup. Local - the shell runs the bundled `credmgr restore --json`; the shim runs the built `credmgr` the same way,
   // pointed at the daemon's throwaway vault, so a journey sees the real command's real refusal while the real broker answers.

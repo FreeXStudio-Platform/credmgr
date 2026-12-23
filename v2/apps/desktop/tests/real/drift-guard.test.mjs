@@ -40,20 +40,20 @@ test("the shim's command table agrees with commands.rs, ops.rs and bridge.ts", (
   assert.deepEqual(findings, [], `the shim has drifted from the Tauri shell:\n  - ${findings.join("\n  - ")}`);
 });
 
-test("the table is the size the shell says it is: 112 broker commands + 20 shell commands, 112 dispatched ops", () => {
+test("the table is the size the shell says it is: 113 broker commands + 21 shell commands, 113 dispatched ops", () => {
   // Pinned so that a lost row cannot hide behind a parser that quietly reads fewer rows on both sides.
-  // 112 = 11 hand-written + 101 generated (commands.rs asserts the same in its own unit test; 76 before ADR-155's eight settings
+  // 113 = 11 hand-written + 102 generated (commands.rs asserts the same in its own unit test; 76 before ADR-155's eight settings
   // commands, 84 before ADR-156's seven, then ADR-158's entry_move, ADR-161's vault_doctor_scan, ADR-163's hand-written
   // vault_recover, ADR-164's four agent_token_* (issue and rotate hand-written, for the clipboard hand-over), ADR-165's three
   // keystore_*, ADR-167's entry_tag_set, ADR-168's eight merge_* and ADR-169's vault_doctor_apply). The shell commands add no op:
   // entry_copy wraps entry.reveal, which entry_reveal already carries, and the rest are local (window_state, ADR-156's three
-  // login_agent_* among them); the typed client invokes every command once: 112 + 20 (ADR-191 added vault_gate_remove; ADR-166 added backup_restore, local; two more connect an assistant to a project).
-  assert.equal(BROKER_COMMANDS.length, 112);
-  assert.equal(SHELL_COMMANDS.length, 20);
-  assert.equal(rustSide().broker.length, 112);
-  assert.equal(rustSide().shell.length, 20);
-  assert.equal(brokerOps().length, 112);
-  assert.equal(invokes().length, 132);
+  // login_agent_* among them); the typed client invokes every command once: 113 + 21 (ADR-192 added presence_recover and, local, login_agent_restart; ADR-191 added vault_gate_remove; ADR-166 added backup_restore, local; two more connect an assistant to a project).
+  assert.equal(BROKER_COMMANDS.length, 113);
+  assert.equal(SHELL_COMMANDS.length, 21);
+  assert.equal(rustSide().broker.length, 113);
+  assert.equal(rustSide().shell.length, 21);
+  assert.equal(brokerOps().length, 113);
+  assert.equal(invokes().length, 134);
 });
 
 test("the shim's six app icons are the shell's six (src-tauri/src/icon.rs MARK_IDS)", async () => {

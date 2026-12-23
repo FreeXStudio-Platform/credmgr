@@ -405,6 +405,29 @@ mod sm {
         status()
     }
 
+    /// ADR-192: register again, so launchd starts the broker of this build.
+    pub fn restart() -> Result<LoginAgentStatus, BridgeError> {
+        let st = status()?;
+        if !(st.installed && st.current && st.loaded) {
+            return Err(failed(
+                "login_agent_failed",
+                "the broker was not started by this app's login agent",
+            ));
+        }
+        uninstall()?;
+        // Registering straight after unregistering can be refused, and giving up would leave Start at login off:
+        // try again for a few seconds.
+        let mut done = install();
+        for _ in 0..11 {
+            if done.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            done = install();
+        }
+        done
+    }
+
     pub fn uninstall() -> Result<LoginAgentStatus, BridgeError> {
         let svc = service()?;
         if raw_status(&svc) == SM_NOT_REGISTERED {
@@ -519,36 +542,73 @@ mod mac {
             // A loaded agent keeps the definition it was loaded with: reload it so the new file counts.
             let _ = launchctl(&["bootout", &format!("{domain}/{LABEL}")]);
         }
+        bootstrap(&domain, &path)?;
+        status()
+    }
+
+    /// Load the agent. `bootout` returns before launchd has finished with the old job, and a `bootstrap` in that
+    /// moment is refused, so a refusal is tried again for a few seconds.
+    fn bootstrap(domain: &str, path: &Path) -> Result<(), BridgeError> {
         let path_text = path
             .to_str()
             .ok_or_else(|| failed("login_agent_failed", "the agent path is not valid UTF-8"))?;
-        let out = launchctl(&["bootstrap", &domain, path_text])?;
-        if !out.status.success() && !loaded(&domain)? {
+        let mut refusal = String::new();
+        for attempt in 0..12 {
+            if attempt > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            let out = launchctl(&["bootstrap", domain, path_text])?;
+            if out.status.success() {
+                return Ok(());
+            }
+            refusal = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        }
+        if loaded(domain)? {
+            return Ok(());
+        }
+        Err(failed(
+            "login_agent_failed",
+            format!("launchctl bootstrap {domain} refused the agent: {refusal}"),
+        ))
+    }
+
+    /// ADR-192: unload and load, not `kickstart`: launchd keeps the code signature of the program it was given
+    /// and refuses a replaced one with a launch-constraint violation.
+    pub fn restart() -> Result<LoginAgentStatus, BridgeError> {
+        let st = status()?;
+        if !(st.installed && st.current && st.loaded) {
+            return Err(failed(
+                "login_agent_failed",
+                "the broker was not started by this app's login agent",
+            ));
+        }
+        let domain = domain_target(uid()?)?;
+        let path = plist_path(&home()?);
+        bootout(&domain)?;
+        bootstrap(&domain, &path)?;
+        status()
+    }
+
+    /// Unload the agent, or say why launchd kept it (the old broker then still runs).
+    fn bootout(domain: &str) -> Result<(), BridgeError> {
+        let out = launchctl(&["bootout", &format!("{domain}/{LABEL}")])?;
+        if !out.status.success() && loaded(domain)? {
             return Err(failed(
                 "login_agent_failed",
                 format!(
-                    "launchctl bootstrap {domain} refused the agent: {}",
+                    "launchctl bootout refused: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
                 ),
             ));
         }
-        status()
+        Ok(())
     }
 
     pub fn uninstall() -> Result<LoginAgentStatus, BridgeError> {
         let domain = domain_target(uid()?)?;
         let path = plist_path(&home()?);
         if loaded(&domain)? {
-            let out = launchctl(&["bootout", &format!("{domain}/{LABEL}")])?;
-            if !out.status.success() && loaded(&domain)? {
-                return Err(failed(
-                    "login_agent_failed",
-                    format!(
-                        "launchctl bootout refused: {}",
-                        String::from_utf8_lossy(&out.stderr).trim()
-                    ),
-                ));
-            }
+            bootout(&domain)?;
         }
         match std::fs::remove_file(&path) {
             Ok(()) => {}
@@ -589,6 +649,22 @@ pub fn install() -> Result<LoginAgentStatus, BridgeError> {
     #[cfg(all(target_os = "macos", feature = "mas"))]
     {
         sm::install()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err(unsupported())
+    }
+}
+
+/// Load the agent again, so the broker of this app's build runs (ADR-192). Locks the vault.
+pub fn restart() -> Result<LoginAgentStatus, BridgeError> {
+    #[cfg(all(target_os = "macos", not(feature = "mas")))]
+    {
+        mac::restart()
+    }
+    #[cfg(all(target_os = "macos", feature = "mas"))]
+    {
+        sm::restart()
     }
     #[cfg(not(target_os = "macos"))]
     {

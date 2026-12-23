@@ -1353,7 +1353,7 @@ def build_steps() -> list[Step]:
     add(S("maintenance.verify", "every node's manifest, binding and envelope digests hold", {},
           ok("{ok:true, errors:[]}", shape(ok=True, errors=[], nodesChecked=_positive, warnings=list)), primary=True))
     add(S("maintenance.doctor", "default apply on a healthy vault finds nothing to fix", {},
-          ok("{applied:true, fixCount:0, findings}", shape(applied=True, fixCount=0, fixes=[], unfixable=[],
+          ok("{applied:true, fixCount:0, findings}", shape(applied=True, healthy=True, fixCount=0, fixes=[], unfixable=[],
                                                            findings=_session_findings)), primary=True))
     add(S("maintenance.doctor", "a dry run that asks about expired seals only lists them (none here)",
           {"apply": False, "purgeExpiredSeals": True},
@@ -1461,6 +1461,12 @@ def build_steps() -> list[Step]:
           refuse("capability_not_held", capability="admin"), "agent:acme"))
     add(S("presence.unenrol", "id missing", {}, refuse("malformed_request"), primary=True))
     add(S("presence.unenrol", "an agent never holds admin", {"id": "x"},
+          refuse("capability_not_held", capability="admin"), "agent:acme"))
+    add(S("presence.recover", "ADR-192: with no Touch ID set up there is nothing to remove",
+          lambda c: {"passphrase": c["pw"], "recoveryCode": c["rc"]}, refuse("malformed_request"), primary=True))
+    add(S("presence.recover", "recovery code missing", lambda c: {"passphrase": c["pw"]}, refuse("malformed_request")))
+    add(S("presence.recover", "an agent never holds admin",
+          lambda c: {"passphrase": c["pw"], "recoveryCode": c["rc"]},
           refuse("capability_not_held", capability="admin"), "agent:acme"))
     add(S("device.enrol", "no Secure Enclave helper beside this daemon", {},
           refuse("presence_failed", reason="unavailable"), primary=True))

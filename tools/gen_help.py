@@ -728,7 +728,7 @@ def build_manifest(features: list[dict], ops_meta: dict, facts: Facts) -> dict:
         },
         "version": facts.version,
         "status": f"{facts.version} release",
-        "release_state": "2.9.1 (2026-12-15, a GitHub pre-release) is the last published release; this tree is " + facts.version + ", unsigned, for a GitHub release. Every batch of features moves the minor version and every fix-only release the patch version (ADR-189, ADR-190). Unsigned and not notarised until a Developer ID is applied. On a Mac with a Secure Enclave, Touch ID and device unlock are available; the passphrase stays the root of trust everywhere else.",
+        "release_state": "2.10.0 (2026-12-23, a GitHub pre-release) is the last published release; this tree is " + facts.version + ", unsigned, for a GitHub release. Every batch of features moves the minor version and every fix-only release the patch version (ADR-189, ADR-190). Unsigned and not notarised until a Developer ID is applied. On a Mac with a Secure Enclave, Touch ID and device unlock are available; the passphrase stays the root of trust everywhere else.",
         "licence": {
             "name": "FreexStudio Source-Available Licence",
             "pointer": "v2/LICENSE",

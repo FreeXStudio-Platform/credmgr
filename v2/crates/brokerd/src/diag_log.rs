@@ -313,6 +313,7 @@ pub const KNOWN_OPS: &[&str] = &[
     "orphan.reveal",
     "presence.challenge",
     "presence.enrol",
+    "presence.recover",
     "presence.status",
     "presence.unenrol",
     "search",

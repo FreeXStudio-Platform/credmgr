@@ -129,6 +129,7 @@ pub(super) fn doctor_scan(
     scope: &BrokerScope,
     stale_days: u64,
     expiring_days: u64,
+    include_dismissed: bool,
     now: i64,
 ) -> Result<Value, OpError> {
     owner_session(state, scope)?;
@@ -372,6 +373,8 @@ pub(super) fn doctor_scan(
 
     duplicate_findings(&seen, &nodes, raw, norm, &mut report);
 
+    let dismissed = apply_dismissals(state, &mut report, include_dismissed);
+
     let mut counts = serde_json::Map::new();
     let mut findings: Vec<Value> = Vec::new();
     for kind in KINDS {
@@ -388,9 +391,51 @@ pub(super) fn doctor_scan(
         "valuesChecked": values_checked,
         "skipped": skipped,
         "truncated": report.truncated,
+        "dismissed": dismissed,
         "counts": counts,
         "findings": findings,
     }))
+}
+
+/// ADR-192: a group the owner dismissed (`merge.dismiss`) stays out of the report, or comes back marked
+/// `dismissed: true` when the request asked for those too. Only a group inside one project can be dismissed, and it is
+/// keyed as `merge.suggestions` keys it. A project whose memory cannot be read counts as having dismissed nothing: the
+/// finding is shown rather than lost (`maintenance.verify` is what reports a damaged file). Returns how many there are.
+fn apply_dismissals(state: &BrokerState, report: &mut Report, include: bool) -> usize {
+    let mut memories: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut found = 0;
+    for kind in ["duplicate_value", "similar_names"] {
+        let Some(list) = report.findings.get_mut(kind) else {
+            continue;
+        };
+        list.retain_mut(|finding| {
+            let Some((node, key)) = one_project_group(finding) else {
+                return true;
+            };
+            let memory = memories
+                .entry(node.clone())
+                .or_insert_with(|| super::merge_ops::dismissed_keys(state, &node));
+            if !memory.contains(&key) {
+                return true;
+            }
+            found += 1;
+            finding["dismissed"] = json!(true);
+            include
+        });
+    }
+    found
+}
+
+/// `(node, key)` of a finding whose entries all sit in one project: the key is their ids, sorted, joined with `+`.
+fn one_project_group(finding: &Value) -> Option<(String, String)> {
+    let entries = finding["entries"].as_array()?;
+    let node = entries.first()?["node"].as_str()?;
+    if entries.iter().any(|e| e["node"].as_str() != Some(node)) {
+        return None;
+    }
+    let mut ids: Vec<&str> = entries.iter().filter_map(|e| e["entry"].as_str()).collect();
+    ids.sort_unstable();
+    Some((node.to_string(), ids.join("+")))
 }
 
 /// Pairs of names one separator or one edit apart (`credmgr_core::names::similar_names`, the check

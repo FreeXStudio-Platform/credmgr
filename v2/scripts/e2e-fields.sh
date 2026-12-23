@@ -26,14 +26,10 @@
 # Unix-socket sandbox off. Every passphrase and value is a generated fixture, never a real secret.
 # Exits non-zero if any expectation failed.
 set -u
-# Doc 30 B-1, B-4, B-6 (ADR-184): `credmgr unlock --export` binds the login to this terminal's session leader, and the
-# broker honours it only through shells and the trusted credmgr. Under a CI runner the session leader is the runner's
-# own shell, with the runner (not a shell) in between, so B-6 refuses every request. The journey stands for one person
-# in one terminal, so it runs as its own session where `setsid` exists (Linux). On macOS run it from Terminal.
-if [ -z "${E2E_FIELDS_OWN_SESSION:-}" ] && command -v setsid >/dev/null 2>&1; then
-  E2E_FIELDS_OWN_SESSION=1 exec setsid -w bash "$0" "$@"
-fi
 V2="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/owner-shell.sh
+. "$V2/scripts/lib/owner-shell.sh"
+own_session "$0" "$@"
 BIN=${BIN:-$V2/target/debug}
 case "$BIN" in /*) ;; *) BIN="$V2/$BIN" ;; esac
 STAGES=${STAGES:-"beta legacy"}
@@ -50,7 +46,7 @@ rand() { head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
 DPID=""
 CUR_BIN="$BIN"   # the binaries the running daemon and the CLI calls below belong to
-start() { "$CUR_BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; sleep 2; }
+start() { "$CUR_BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; wait_for_broker "$CUR_BIN/credmgr"; }
 stop()  { [ -n "$DPID" ] && kill "$DPID" 2>/dev/null; [ -n "$DPID" ] && wait "$DPID" 2>/dev/null; DPID=""; }
 # Doc 30 §4.4 (2.0.0): `credmgr unlock` prints no login; `--export` prints one bound to this terminal. An older
 # build (LEGACY_BIN) has no --export and still prints its login.
@@ -61,13 +57,7 @@ trap 'stop; rm -rf "$E"' EXIT
 # init a vault with whichever binaries CUR_BIN names; leaves the daemon running and RC set.
 init_vault() {
   start "$1"
-  coproc INIT { "$CUR_BIN/credmgr" init 2>&1; }
-  exec {INIT_OUT}<&"${INIT[0]}" {INIT_IN}>&"${INIT[1]}"
-  echo "$PW" >&"$INIT_IN"; RC=""
-  while IFS= read -r line <&"$INIT_OUT"; do
-    case "$line" in RECOVERY_CODE=*) RC=${line#RECOVERY_CODE=}; echo "$RC" >&"$INIT_IN";; esac
-  done
-  exec {INIT_OUT}<&- {INIT_IN}>&-
+  answer_init "$CUR_BIN/credmgr"
 }
 
 # Four fields with generated values. Labels are free text — these are just four a person might type.

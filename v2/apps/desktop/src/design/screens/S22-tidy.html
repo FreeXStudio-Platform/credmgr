@@ -30,6 +30,7 @@
       <sc-if value="{{tidyErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert" style="margin:12px 24px">{{tidyErr}}</div></sc-if>
       <sc-if value="{{tidyActErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert" data-tidy-act-err="true" style="margin:12px 24px">{{tidyActErr}}</div></sc-if>
       <sc-if value="{{tidySummaryShow}}" hint-placeholder-val="{{false}}"><div class="t-mono-label" data-tidy-summary="true" style="margin:12px 24px">{{tidySummary}}</div></sc-if>
+      <sc-if value="{{tidyDismissedShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" data-tidy-dismissed="1" onClick="{{toggleTidyDismissed}}" disabled="{{tidyBusy}}" style="margin:0 24px 8px">{{tidyDismissedLabel}}</button></sc-if>
       <sc-if value="{{tidyEmpty}}" hint-placeholder-val="{{false}}"><div class="t-body-sm" style="margin:12px 24px">Nothing to tidy.</div></sc-if>
       <sc-for list="{{tidyGroups}}" as="g" hint-placeholder-count="3">
         <section style="margin:8px 24px 16px;display:flex;flex-direction:column;gap:6px" data-tidy-kind="{{g.kind}}">
@@ -45,6 +46,7 @@
               </div>
               <div style="display:flex;gap:6px">
                 <sc-if value="{{r.moveShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{r.move}}" aria-label="{{r.moveLabel}}">{{r.moveLabel}}</button></sc-if>
+                <sc-if value="{{r.restoreShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{r.restore}}" aria-label="put back this suggestion" title="merge.undismiss: suggest this group again">Put back</button></sc-if>
                 <sc-if value="{{r.mergeShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{r.merge}}" aria-label="{{r.mergeLabel}}" title="merge.apply: keep the oldest entry; the others' names become its aliases and they are removed (undo for 7 days)">{{r.mergeLabel}}</button><button class="k-btn" onClick="{{r.dismiss}}" aria-label="dismiss this merge suggestion" title="merge.dismiss: do not suggest merging these again">Dismiss</button></sc-if>
               </div>
             </div>

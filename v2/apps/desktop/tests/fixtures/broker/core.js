@@ -75,12 +75,15 @@
    */
   B.needFactor = function (nodeId, scope) {
     var S = B.S;
-    if (!S.factorGate || !S.gateEnrolled || S.elevated) return;
+    if (!S.factorGate) return;
+    // ADR-135: a project with a factor of its own is opened by its own code only (broker.set({ nodeGates: { beacon: "654321" } })).
+    var own = (S.nodeGates || {})[nodeId];
+    if (own ? (S.nodeElevated || {})[nodeId] : !S.gateEnrolled || S.elevated) return;
     var n = B.node(nodeId);
     if (!n) return;
     var level = (S.tfLevels || {})[nodeId] || (n.gate.twofa === "required" ? "reveal" : "never");
     if (level === "never" || (level === "reveal" && scope !== "reveal")) return;
-    throw B.error("two_factor_required", "a second factor is required", { challenge: "totp", scope: "global", expiresIn: 300 });
+    throw B.error("two_factor_required", "a second factor is required", { challenge: "totp", scope: own ? nodeId : "global", expiresIn: 300 });
   };
   /** A node's lock is not the vault's: the login survives it. */
   B.requireNodeOpen = function (id) {

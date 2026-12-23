@@ -295,6 +295,7 @@ fn realistic(op: &str) -> Value {
         }),
         "presence.enrol" => json!({ "id": "pk_01", "label": "This Mac", "createdAt": 1 }),
         "presence.unenrol" => json!({ "removed": true }),
+        "presence.recover" => json!({ "removed": 1, "touchIdUnlock": false }),
         "device.enrol" => json!({ "touchIdUnlock": true }),
         "device.remove" => json!({ "touchIdUnlock": false }),
         "orphan.list" => json!({
@@ -2033,7 +2034,7 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     );
     sweep!(
         "vault_doctor_scan",
-        commands::vault_doctor_scan_at(&s, socket.clone(), None, None)
+        commands::vault_doctor_scan_at(&s, socket.clone(), None, None, None)
     );
     sweep!(
         "entry_tag_set",
@@ -2118,6 +2119,10 @@ fn no_result_across_every_command_carries_a_token_shaped_string() {
     sweep!(
         "presence_unenrol",
         commands::presence_unenrol_at(&s, socket.clone(), "i".into())
+    );
+    sweep!(
+        "presence_recover",
+        commands::presence_recover_at(&s, socket.clone(), "p".into(), "r".into())
     );
     sweep!(
         "device_enrol",
@@ -2401,6 +2406,7 @@ fn vault_doctor_scan_sends_only_the_windows_it_is_given_and_answers_the_report_a
         sock(&broker),
         None,
         None,
+        None,
     ))
     .unwrap();
     assert_frame(&broker, 1, "vault.doctor_scan", json!({}));
@@ -2410,13 +2416,14 @@ fn vault_doctor_scan_sends_only_the_windows_it_is_given_and_answers_the_report_a
         sock(&broker),
         Some(90),
         Some(7),
+        Some(true),
     ))
     .unwrap();
     assert_frame(
         &broker,
         2,
         "vault.doctor_scan",
-        json!({ "staleDays": 90, "expiringDays": 7 }),
+        json!({ "staleDays": 90, "expiringDays": 7, "includeDismissed": true }),
     );
     assert!(
         !desktop_lib::commands::AUDIT_PASSTHROUGH.contains(&"vault.doctor_scan"),

@@ -430,12 +430,24 @@
         }
       }
     }
+    // ADR-192: a group the person dismissed is counted and left out, unless the caller asks for it (then it is marked).
+    var dismissed = 0;
+    ["duplicate_value", "similar_names"].forEach(function (k) {
+      findings[k] = findings[k].filter(function (f) {
+        var one = f.entries.every(function (e) { return e.node === f.entries[0].node; });
+        var key = f.entries.map(function (e) { return e.entry; }).sort().join("+");
+        if (!one || !memoryOf(f.entries[0].node)[key]) return true;
+        dismissed++;
+        if (a.includeDismissed === true) f.dismissed = true;
+        return a.includeDismissed === true;
+      });
+    });
     var order = ["duplicate_value", "misfiled", "similar_names", "weak", "mistyped", "expired", "expiring", "stale"];
     var counts = {}, all = [];
     order.forEach(function (k) { counts[k] = findings[k].length; all = all.concat(findings[k]); });
     return {
       now: now, staleDays: staleDays, expiringDays: expiringDays, nodesScanned: nodesScanned, entriesScanned: seen.length,
-      valuesChecked: seen.length, skipped: skipped, truncated: false, counts: counts, findings: all,
+      valuesChecked: seen.length, skipped: skipped, truncated: false, dismissed: dismissed, counts: counts, findings: all,
     };
   };
 
@@ -504,6 +516,7 @@
   E.vault_doctor_scan = [
     { reset: OPEN, args: {} },
     { reset: OPEN, args: { staleDays: 90, expiringDays: 7 } },
+    { reset: OPEN, args: { includeDismissed: true } },
     // A shared value in two sub-nodes of one project, one in two projects, and an entry misfiled in global.
     { reset: OPEN, setup: function () {
         B.S.nodes.push({ id: "staging-2", label: "staging-2", kind: "sub", depth: 2, parentId: "atlas", gate: { locked: false, twofa: "none" } });

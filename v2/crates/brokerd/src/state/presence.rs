@@ -216,6 +216,51 @@ impl BrokerState {
         Ok(true)
     }
 
+    /// ADR-192 — the last door for presence keys. When the Secure Enclave that holds the enrolled key is gone (a
+    /// vault restored on another Mac, a lost state folder), no proof can ever be made again. The vault passphrase
+    /// **and** the printed root recovery code, both opening the same root key (ADR-064's rule), remove every
+    /// presence key and the Touch ID unlock. Returns how many keys were removed.
+    ///
+    /// The signed registry is written first, as [`Self::presence_unenrol`] does: a failure before it changes
+    /// nothing; one after it (only the external generation counter is behind) is a removal that landed. The two
+    /// files that follow are copies the registry no longer names, so failing to rewrite them undoes nothing.
+    pub fn presence_recover(
+        &self,
+        passphrase: secrecy::SecretBox<String>,
+        root_recovery_code: &str,
+        now: i64,
+    ) -> Result<usize, super::durable::GateRecoverError> {
+        use super::durable::GateRecoverError;
+        let _auth = self.auth_lock.lock().expect("auth lock poisoned");
+        let root =
+            self.root_from_both_factors(passphrase, root_recovery_code, "presence recovery")?;
+        let removed = self.presence_keys().len();
+        if self.is_durable() {
+            let root = root.expose_secret();
+            let wrote = self.persist_with_root_edit(root, now, &mut |doc| {
+                doc.presence_keys = Some(Vec::new());
+                doc.device_wraps = Some(Vec::new());
+            });
+            if let Err(e) = wrote {
+                let landed =
+                    credmgr_store::registry_file::load(&self.paths, root).is_ok_and(|doc| {
+                        doc.presence_keys.is_some_and(|k| k.is_empty())
+                            && doc.device_wraps.is_some_and(|w| w.is_empty())
+                    });
+                if !landed {
+                    return Err(GateRecoverError::Store(e));
+                }
+                let _ = self.refresh_registry_meta(root);
+            }
+            self.set_device_wraps(Some(Vec::new()));
+        }
+        self.set_presence_keys(Vec::new());
+        self.clear_presence_challenges();
+        let _ = self.save_presence_keys(&[]);
+        let _ = presence_file::remove_device_wrap(&self.paths);
+        Ok(removed)
+    }
+
     /// Write the registry through with `edit` applied to the document just before it is signed (a durable,
     /// unlocked vault; a no-op otherwise). The edit is what lands on disk even before memory changes.
     fn persist_registry_edit(

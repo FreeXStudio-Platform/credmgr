@@ -101,6 +101,10 @@ export class VaultModel {
   anomaliesUnseen = 0;
   /** ADR-163: the last `boot()` heard that this vault can be opened with its recovery code, so the Lock screen offers "Forgot passphrase?". */
   recoveryUnlock = false;
+  /** ADR-192: the version of the broker the last `boot()` spoke to; `null` when it is too old to say, `undefined` when none answered yet. */
+  brokerVersion: string | null | undefined = undefined;
+  /** The last `boot()` heard that the vault is open for someone else (the command line, an agent): a restart would lock it under them. */
+  openElsewhere = false;
   /** True iff the last login went through the second-factor step (a confirmed gate always makes unlock ask for it). */
   gateConfirmed = false;
   /** True once a login in this window has shown whether two-factor is on: unlocking asks for a code exactly when it is. */
@@ -202,6 +206,8 @@ export class VaultModel {
     this.touchIdUnlock = auth.touchIdUnlock === true;
     this.anomaliesUnseen = auth.anomaliesUnseen ?? 0;
     this.recoveryUnlock = auth.recoveryUnlock === true;
+    this.brokerVersion = auth.brokerVersion ?? null;
+    this.openElsewhere = auth.initialized && !auth.locked && !auth.authenticated;
     if (!auth.initialized) this.clear("uninitialized");
     else if (auth.locked || !auth.authenticated) this.clear("locked");
     else {
@@ -214,6 +220,15 @@ export class VaultModel {
       }
     }
     this.#emit();
+  }
+
+  /** ADR-192: the version of the broker that answers now (`null`: too old to say; `undefined`: none answered).  Changes nothing here. */
+  async askBrokerVersion(): Promise<string | null | undefined> {
+    try {
+      return (await this.source.status()).brokerVersion ?? null;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

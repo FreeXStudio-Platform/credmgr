@@ -268,8 +268,8 @@ describe("start the broker at login (login_agent_*)", () => {
     logic.loadLoginAgent();
     await flush();
     const v = logic.renderVals();
-    expect(v.loginAgentLabel).toBe("update");
-    await v.toggleLoginAgent();
+    expect(v).toMatchObject({ loginAgentLabel: "on", loginAgentUpdateShow: true }); // the off button stays (ADR-192)
+    await v.loginAgentUpdate();
     expect(calls.some((c) => c.cmd === "login_agent_install")).toBe(true);
   });
 
@@ -306,8 +306,8 @@ describe("start the broker at login (login_agent_*)", () => {
 // ─────────────────────────────── 3. Touch ID without a Secure Enclave ───────────────────────────────
 
 describe("the Touch ID row and the protection line (presence.status secureEnclave)", () => {
-  const probe = (secureEnclave: boolean) => ({ secureEnclave, biometry: secureEnclave ? "touchid" : "none", passcode: true, keyOnThisMac: false });
-  const status = (secureEnclave: boolean, touchIdUnlock: boolean) => ({ helper: true, secureEnclave, biometry: secureEnclave ? "touchid" : "none", passcode: true, enrolled: [], touchIdUnlock });
+  const probe = (secureEnclave: boolean) => ({ secureEnclave, biometry: secureEnclave ? "touchid" : "none", passcode: true, keyOnThisMac: secureEnclave });
+  const status = (secureEnclave: boolean, touchIdUnlock: boolean) => ({ helper: true, secureEnclave, biometry: secureEnclave ? "touchid" : "none", passcode: true, enrolled: touchIdUnlock ? [{ id: "pk1", label: "This Mac", createdAt: 1 }] : [], touchIdUnlock });
 
   async function withAnswers(se: boolean, on: boolean) {
     const calls = fakeShell({ presence_probe: probe(se), presence_status: status(se, on) });

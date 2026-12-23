@@ -1,9 +1,29 @@
+<!-- ADR-192: the last door for a lost Touch ID key.  Ahead of the settings overlay in the document, like the dialogs below.  The inputs are
+     uncontrolled: what is typed never enters state and is wiped with the dialog. -->
+<sc-if value="{{dlgTouchRecover}}" hint-placeholder-val="{{false}}">
+<div style="position:fixed;inset:0;z-index:92;background:var(--scrim);display:flex;align-items:center;justify-content:center" onClick="{{touchRecoverCancel}}">
+  <div class="cm-modal-panel" data-screen-label="Lost Touch ID key" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-touch-recover-title" style="width:440px;max-width:94vw;max-height:90vh;overflow-y:auto;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:12px">
+    <span id="dlg-touch-recover-title" class="t-eyebrow">remove a lost touch id key</span>
+    <div class="t-body-sm">Use this when the Touch ID key this vault asks for is gone: it was set up on another Mac, or this Mac was reset. It removes every Touch ID key of this vault and turns off unlocking with Touch ID. You can set it up again right after.</div>
+    <div class="t-mono-label">vault passphrase</div>
+    <input type="password" data-touch-recover="1" data-touch-recover-pass="1" aria-label="vault passphrase" autoComplete="off" onChange="{{onTouchRecoverPass}}" onKeyDown="{{touchRecoverKey}}" style="font-family:var(--f-mono)">
+    <div class="t-mono-label">recovery code</div>
+    <input type="password" data-touch-recover="1" aria-label="recovery code" autoComplete="off" onChange="{{onTouchRecoverCode}}" onKeyDown="{{touchRecoverKey}}" style="font-family:var(--f-mono)">
+    <div class="t-caption is-danger" role="alert" style="min-height:1.2em">{{touchRecoverErr}}</div>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="k-btn" onClick="{{touchRecoverCancel}}">Cancel</button>
+      <button class="k-btn" data-variant="primary" data-touch-recover-go="1" onClick="{{touchRecoverGo}}" disabled="{{touchRecoverBusy}}">{{touchRecoverLabel}}</button>
+    </div>
+  </div>
+</div>
+</sc-if>
+
 <sc-if value="{{dlgTouch}}" hint-placeholder-val="{{false}}">
 <div style="position:fixed;inset:0;z-index:90;background:var(--scrim);display:flex;align-items:center;justify-content:center" onClick="{{touchOk}}">
   <div class="cm-modal-panel" data-screen-label="Presence notice" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-touch-title" style="width:360px;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:12px;align-items:center;text-align:center">
     <span id="dlg-touch-title" class="t-eyebrow">{{touchTitle}}</span>
     <div class="t-body-sm">{{touchBody}}</div>
-    <div class="t-caption">This needs Touch ID. Set it up in Settings → Security, then try again. Nothing was changed.</div>
+    <div class="t-caption">This needs Touch ID. Set it up in Settings → Security, then try again. If it was set up on another Mac, choose “Lost the key?” there. Nothing was changed.</div>
     <button class="k-btn" data-variant="primary" onClick="{{touchOk}}" style="width:100%">Close</button>
   </div>
 </div>

@@ -499,11 +499,12 @@ pub(crate) fn cmd_ref(mut args: Vec<String>) -> Result<(), String> {
 /// login only. With `--apply` (ADR-169) it then applies every move it proposed, after asking.
 pub(crate) fn cmd_doctor_scan(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str =
-        "usage: credmgr doctor --scan [--stale-days N] [--expiring-days N] [--json]\n\
+        "usage: credmgr doctor --scan [--stale-days N] [--expiring-days N] [--dismissed] [--json]\n\
          \x20      credmgr doctor --scan --apply [--yes] [--json]";
     let as_json = take_bool_flag(&mut args, "--json");
     let apply = take_bool_flag(&mut args, "--apply");
     let yes = take_bool_flag(&mut args, "--yes");
+    let dismissed = take_bool_flag(&mut args, "--dismissed");
     let stale = take_flag_value(&mut args, "--stale-days");
     let expiring = take_flag_value(&mut args, "--expiring-days");
     reject_flags(&args, USAGE)?;
@@ -520,6 +521,9 @@ pub(crate) fn cmd_doctor_scan(mut args: Vec<String>) -> Result<(), String> {
                 .parse::<u64>()
                 .map_err(|_| format!("{flag} takes a whole number of days"))?);
         }
+    }
+    if dismissed {
+        params["includeDismissed"] = json!(true);
     }
     let value = call("vault.doctor_scan", params)?;
     if !apply {
@@ -666,6 +670,12 @@ fn render_scan(value: &Value) -> String {
         findings.len(),
         if findings.len() == 1 { "" } else { "s" },
     ));
+    match value["dismissed"].as_u64().unwrap_or(0) {
+        0 => {}
+        n => out.push_str(&format!(
+            "  {n} dismissed (show: credmgr doctor --scan --dismissed; put back: credmgr merge undismiss)\n"
+        )),
+    }
     let who = |e: &Value| {
         format!(
             "{}/{}",

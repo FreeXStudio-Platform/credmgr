@@ -14,7 +14,8 @@
    ADR-168: a finding about copies (or near-identical names) inside ONE node also offers
      merge.apply     {node, keep, drop, generation}   "Merge": keeps the oldest entry (lowest reference, the broker's own rule), the others'
                                                        names become its aliases; a fresh second factor is asked for by the broker
-     merge.dismiss   {node, key}                      "Dismiss": the node remembers the group, and merge suggestions leave it out
+     merge.dismiss   {node, key}                      "Dismiss": the node remembers the group; the scan and merge suggestions leave it out
+     merge.undismiss {node, key}                      "Put back", under Show dismissed (ADR-192)
    and the scan runs again after either. */
 
 import { admin, errorCode, write } from "../../vault/index";
@@ -132,7 +133,8 @@ export const tidyMethods = {
     this._tidyBusy = true;
     this.setState((st) => ({ tidy: { ...(st.tidy || {}), state: 'loading', error: '' } }));
     try{
-      const report = await admin.doctorScan();
+      const showDismissed = !!this.state.tidyShowDismissed;
+      const report = await admin.doctorScan(showDismissed ? { includeDismissed: true } : {});
       this.setState({ tidy: { state: 'ready', report, error: '' } });
     }catch(e){
       const code = errorCode(e);
@@ -181,6 +183,29 @@ export const tidyMethods = {
     }finally{
       this._tidyActBusy = false;
     }
+  },
+  /** "Put back" (ADR-192): one `merge.undismiss`; the scan runs again. */
+  async tidyRestore(f){
+    const plan = tidyMergePlan(f);
+    if(!plan || this._tidyActBusy) return;
+    this._tidyActBusy = true;
+    this.setState({ tidyActErr: '' });
+    try{
+      await write.mergeUndismiss(this.model, plan.node, plan.key);
+      this._tidyActBusy = false;
+      this.runTidy();
+    }catch(e){
+      const code = errorCode(e);
+      this.routeError(e, { op: 'merge.undismiss', node: plan.node, inlineRendered: true });
+      this.setState({ tidyActErr: 'The suggestion could not be put back' + (code ? ` (${code})` : '') + '.' });
+    }finally{
+      this._tidyActBusy = false;
+    }
+  },
+  /** Show or leave out the groups the person dismissed; the scan runs again. */
+  toggleTidyDismissed(){
+    if(this._tidyBusy) return;
+    this.setState((st) => ({ tidyShowDismissed: !st.tidyShowDismissed }), () => this.runTidy());
   },
   /** "Move to <project>": the inspector's Move dialog, the proposal's destination chosen; the scan runs again after the move. */
   tidyMove(f){
@@ -248,12 +273,14 @@ export const tidyMethods = {
         return {
           key: `${k.kind}-${i}`,
           text: tidyLine(f),
-          advice: canMove ? '' : tidyAdvice(f),
-          adviceShow: !canMove && !!tidyAdvice(f),
+          advice: f.dismissed ? 'You dismissed this one.' : canMove ? '' : tidyAdvice(f),
+          adviceShow: !!f.dismissed || (!canMove && !!tidyAdvice(f)),
           moveShow: canMove,
           moveLabel: canMove ? `Move to ${p.toLabel || p.to}` : '',
           move: () => this.tidyMove(f),
-          mergeShow: !!merge,
+          mergeShow: !!merge && !f.dismissed,
+          restoreShow: !!merge && !!f.dismissed,
+          restore: () => this.tidyRestore(f),
           mergeLabel: merge ? `Merge into ${merge.keepName}` : '',
           merge: () => this.tidyMerge(f),
           dismiss: () => this.tidyDismiss(f),
@@ -275,6 +302,9 @@ export const tidyMethods = {
       tidyScanLabel: t && t.state === 'loading' ? 'Scanning…' : (r ? 'Scan again' : 'Scan'),
       tidySummary: summary,
       tidySummaryShow: !!r,
+      tidyDismissedShow: !!(r && r.dismissed),
+      tidyDismissedLabel: s.tidyShowDismissed ? 'Hide dismissed' : `Show dismissed (${r && r.dismissed})`,
+      toggleTidyDismissed: () => this.toggleTidyDismissed(),
       tidyEmpty: !!r && groups.length === 0,
       tidyGroups: groups,
       tidySkipped: skipped,

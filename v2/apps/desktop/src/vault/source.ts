@@ -29,6 +29,8 @@ export interface AuthLite {
   anomaliesUnseen?: number;
   /** ADR-163: this vault can be opened with its recovery code when the passphrase is forgotten (absent = no, or a source that cannot say). */
   recoveryUnlock?: boolean;
+  /** ADR-192: the version of the broker that answered; `null` from one too old to say. */
+  brokerVersion?: string | null;
 }
 
 /** ADR-163: what a recovery-code unlock gives back to the screen.  The new recovery code is shown once and never kept. */

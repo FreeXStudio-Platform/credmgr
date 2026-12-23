@@ -9,7 +9,7 @@
 > **What the columns mean.** *Status* is only what the record states: a heading marked `SUPERSEDED` or `VOID`, a `**Status:**` line (`accepted`, `proposed`, `decided`), or another ADR saying "ADR-N is superseded". An ADR with none of these is `recorded`: the log gave most of its decisions no status line, and this index does not invent one. *Date* is the first date in the heading, else on a `**Decided`, `**Status` or `**Date` line; `-` when the record gives none. *Supersession* is read from the word "supersedes" and from "ADR-N is superseded"; "in part" marks a clause that narrows it (only, item, §, half, part). Supersession written in other words is not found. *Amended* counts the `### ADR-N amendment` and `addendum` sub-headings, and names an ADR that says "amends".
 
 <!-- adr-index:begin -->
-ADRs with a heading: 159 · highest: 191 · accepted: 11 · decided: 1 · proposed: 2 · recorded: 140 · superseded: 3 · void: 2
+ADRs with a heading: 160 · highest: 192 · accepted: 12 · decided: 1 · proposed: 2 · recorded: 140 · superseded: 3 · void: 2
 <!-- adr-index:end -->
 
 | ADR | Title | Status | Date | Supersession | Amended |
@@ -135,7 +135,7 @@ ADRs with a heading: 159 · highest: 191 · accepted: 11 · decided: 1 · propos
 | 145 | Duress code: dropped | recorded | 2026-11-06 | - | - |
 | 146 | The `llm.*` broker operations are dropped; the wiring lives in the CLI and the app, where the files are | recorded | 2026-11-06 | - | - |
 | 147 | 2.0.0-rc.1 is what is built today plus Developer ID signing; five items move to 2.1 | recorded | 2026-11-07 | superseded by 176 in part | - |
-| 148 | Pre-stable security fixes: the final audit's P1/P2 findings, and the cheap P3s | recorded | 2026-11-07 | - | 2 in place |
+| 148 | Pre-stable security fixes: the final audit's P1/P2 findings, and the cheap P3s | recorded | 2026-11-07 | - | 2 in place; amended by 192 |
 | 149 | A Touch ID prompt must not make the page drop its own answer | recorded | 2026-11-08 | - | amends 098 |
 | 150 | Confirm before showing secrets: a vault setting, off by default, that makes the owner's own login re-prove a person is at the keyboard before a value leaves the broker | recorded | 2026-11-08 | - | - |
 | 151 | The design drop of 2026-11-08 merged: the Security page is grouped, "hide seed" hides only the seed, and nothing that changes behaviour is taken | recorded | 2026-11-08 | superseded by 166 in part | - |
@@ -173,7 +173,8 @@ ADRs with a heading: 159 · highest: 191 · accepted: 11 · decided: 1 · propos
 | 189 | Numbered releases: 2.0.0 now, then a minor version per feature batch and a patch per fix; no more release candidates | accepted | 2026-12-04 | - | amended by 190 |
 | 190 | One minor version per landed feature batch since the public beta: this tree is 2.9.0 | accepted | 2026-12-14 | - | amends 189 |
 | 191 | Two-factor login can be turned off; Settings has six sections and no modes; a project id always fits | accepted | 2026-12-23 | - | - |
+| 192 | Everything that can be turned on can be turned off or put back; the doctor checks integrity; an update restarts the broker | accepted | 2026-12-23 | - | amends 148 |
 
 ## Numbers with no heading
 
-99–109, 116–119, 123–129, 136–139, 170–171, 181, 185–187. These numbers have no `## ADR-N` heading in `14_DECISIONS.md`; the record does not say why (register rows D21 and M17 note them). The next free number is 192, unless the register's status block reserves it first.
+99–109, 116–119, 123–129, 136–139, 170–171, 181, 185–187. These numbers have no `## ADR-N` heading in `14_DECISIONS.md`; the record does not say why (register rows D21 and M17 note them). The next free number is 193, unless the register's status block reserves it first.

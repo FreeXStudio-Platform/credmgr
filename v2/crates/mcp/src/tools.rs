@@ -750,6 +750,8 @@ pub const FORBIDDEN_OPS: &[&str] = &[
     // ADR-064/066: resetting the 2FA gate and re-pointing a node's
     // directories are policy changes (`§3.2`) — human-only, never a tool.
     "vault.gate_recover",
+    // ADR-192: removing a lost presence key takes the passphrase and the root recovery code.
+    "presence.recover",
     // ADR-191: turning the second factor off is the owner's alone.
     "vault.gate_remove",
     "vault.gate_enroll_begin",

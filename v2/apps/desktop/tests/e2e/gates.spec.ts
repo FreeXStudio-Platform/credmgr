@@ -342,7 +342,8 @@ test.describe("a node that requires a second factor", () => {
     await expect(app.screen("S1 Main")).toBeVisible();
     await page.locator(".cm-rail .k-tree-row", { hasText: "beacon" }).first().click();
     await expect(page.locator("aside.cm-insp button.k-entry", { hasText: "registry-token" })).toBeVisible();
-    await broker.set({ factorGate: true, tfLevels: { beacon: "always" } });
+    // ADR-192: the owner's own login is refused a list only by the project's own factor, so its code is asked for, not the vault's
+    await broker.set({ factorGate: true, tfLevels: { beacon: "always" }, nodeGates: { beacon: "654321" } });
     await page.evaluate(() => (window as any).__cm.model.refresh({ graph: true, nodes: ["beacon"] }));
     const panel = page.locator('[data-node-unreadable="two_factor_required"]');
     await expect(panel).toBeVisible();
@@ -353,11 +354,14 @@ test.describe("a node that requires a second factor", () => {
     await panel.getByRole("button", { name: "Give second factor" }).click();
     const dlg = tfDialog(app);
     await expect(dlg).toBeVisible();
-    await dlg.getByLabel("second factor code").fill(FIXTURE_GATE_CODE);
+    await expect(dlg).toContainText("has a second factor of its own");
+    await dlg.getByLabel("second factor code").fill("654321");
     await dlg.getByRole("button", { name: "Verify and reveal" }).click();
     await expect(dlg).toBeHidden();
     await expect(page.locator("aside.cm-insp button.k-entry", { hasText: "registry-token" })).toBeVisible();
     await expect(panel).toHaveCount(0);
+    expect((await broker.calls("node_gate_verify")).map((c) => c.args)).toEqual([{ node: "beacon", code: "654321" }]);
+    expect(await broker.calls("vault_gate_verify")).toHaveLength(0);
   });
 
   test("the inspector shows the node's second-factor chip, and not the old 'not enforced' one", async ({ app }) => {
