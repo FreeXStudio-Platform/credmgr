@@ -8,13 +8,13 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
 use credmgr_brokerd::state::{BrokerState, DestroyFault};
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, ORPHAN_ID};
+use credmgr_ipc::PeerIdentity;
 
 use f1_support::*;
 
@@ -781,7 +781,7 @@ fn an_export_is_age_ciphertext_for_the_chosen_recipient_and_the_gates_are_in_fro
 
     // A recipient export opens with stock age, and holds the values — minus the seed.
     let Some((age, keygen)) = age_tools() else {
-        eprintln!("skipped the stock-age half: no `age` binary on PATH");
+        skip_or_panic("`age` and `age-keygen` on PATH for the stock-age half (CREDMGR_AGE_BIN, CREDMGR_AGE_KEYGEN_BIN)");
         return;
     };
     let identity = String::from_utf8(Command::new(keygen).output().unwrap().stdout).unwrap();
@@ -1100,4 +1100,4 @@ fn the_report_is_the_owners_bounded_and_notices_a_broken_chain() {
 }
 
 #[allow(dead_code)]
-fn _unused(_: PeerInfo) {}
+fn _unused(_: PeerIdentity) {}

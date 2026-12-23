@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-18
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved With Known Risks @ 6ee1e5f on
      2026-08-10, ADR-052) attested a body with two defects a full re-derivation against
      `v2/crates/` found. First, §3 described notes as encrypted, node-scoped storage in the
@@ -66,13 +66,13 @@ note) reach it, and no MCP tool does. **The native-presence door §2 describes i
 
 **In V1 a project is a label. In V2 a node is a boundary.**
 
-Everything else in this design follows from that sentence. V1 stores 185 credentials in one
+Everything else in this design follows from that sentence. V1 stores every credential in one
 `vault.age` file, encrypted to one key, tagged with a `project` string that is used for
-*filtering* and nothing else. Any process that can read `.credmgr/master.key` reads all 185.
+*filtering* and nothing else. Any process that can read `.credmgr/master.key` reads all of them.
 An agent working on Northwind can `credmgr get ACME_VPS_PASSWORD` and it just works.
 
 V2 makes the project tag load-bearing: a **node** owns its own key, its own encrypted
-material, its own notes and its own agent scope (the second factor is one gate for the whole vault in 2.0.0-beta.1; a per-node secret is planned, ADR-093). Reading across nodes is
+material, its own notes and its own agent scope (the second factor is one gate for the whole vault, and a node can have its own secret: built, ADR-135; it was planned, ADR-093, in 2.0.0-beta.1). Reading across nodes is
 not a filter you forgot to apply — it is a decision someone made, once, on the record.
 
 ---
@@ -202,10 +202,10 @@ without the key, and `notes.read` refuses to serve a file that does not match it
 
 **What is not built is the agent surface and a screen that writes a note.** The CLI
 reaches `notes.*` since 2026-10-02 (`credmgr notes show` / `set` / `clear`, `10_API_AND_MCP.md §2.1`);
-no MCP tool does (`§3.1`). The desktop app reads a node's note through `notes_read` and shows it read-only,
+only the read-only `credmgr_notes_read` does (ADR-174, `§3.1`). The desktop app reads a node's note through `notes_read` and shows it read-only,
 but no control calls `notes_write` (`RELEASE_VERIFICATION.md §6`); so a note is written by the CLI, by a client
 speaking the broker socket, or through the desktop bridge's `notes_write` command. An agent recording *why* it did
-something — the use case above — waits on the `credmgr_notes_*` tools, which are `planned`. That
+something — the use case above — cannot do so: a notes-write tool is never to be built (`10_API_AND_MCP.md §3.1`; reading is built, ADR-174). That
 is why this section is `partial`.
 
 **The capability is separate, and it is enforced.** `Capability::Notes` is a variant of the
@@ -253,7 +253,7 @@ boundary. So, stated plainly and derived precisely in `05_THREAT_MODEL.md §5`:
   keys are never in the broker's hot set — and orphaned nodes stay sealed for everyone except the owner
   proving presence with `orphan.reveal` (§2.2).
 - **Blast radius of any single mistake shrinks** from "the whole vault" to "one node," and a
-  `list` that would have returned 185 names now returns only what one node can see, which
+  `list` that would have returned every name in the vault now returns only what one node can see, which
   removes single-call reconnaissance as a free win.
 
 **What it does not stop, and no local vault can:**
@@ -298,7 +298,7 @@ The brief is as much about removal as addition. V2 deletes:
 | `TYPE_SCHEMAS` — predefined field names (`derivationPath`, `xpub`, `apiSecret`, …) | **Deleted**, `ADR-011`. One "+ Add field" button. The label is free text the user types. Types are *inferred* and overridable, never prescribed (`ADR-012`) — the inference engine itself is `built` (`08_FIELD_MODEL.md`). |
 | 16-command search palette | **`planned`** — no wired screen exists yet to remove it from. Deleted in Lite (search shows only "Add new"); kept in Pro as an explicit **Operations** panel, not a surprise list under the search bar. Full target design: `09_UI_UX_SPEC.md §6`; the `/operations` route is already reserved (`18_ENDPOINT_INDEX.md §5`). |
 | Flat credential list as the home screen | **`planned`** — replaced by the node graph + worktree tree once a screen exists. Spec: `design/graph-engine/VAULT_GRAPH_SPEC.md`; the data it will render, `graph.snapshot`, is itself already `built` and correct while the vault is locked (`ADR-047`). |
-| `merge` / `autoMerge` / `findMergeSuggestions` / near-duplicate detection | **`planned`**, demoted to Pro → Maintenance. It exists because V1's flat namespace produced duplicates; node scoping removes most of the cause, so it is designed but not yet a priority build target (`18_ENDPOINT_INDEX.md §1.5`). |
+| `merge` / `autoMerge` / `findMergeSuggestions` / near-duplicate detection | **`built`** (ADR-168: `merge.*` ops, `credmgr merge`, `credmgr similar`), in Pro → Maintenance. It exists because V1's flat namespace produced duplicates; node scoping removes most of the cause (`18_ENDPOINT_INDEX.md §1.5`). |
 | `classify.js` auto-project detection from the credential name | **Deleted outright.** Node placement is explicit. Guessing which boundary a secret belongs in, from its name, is exactly the wrong instinct for a system built on boundaries. There is no classify subsystem and no regex engine in any V2 process (`17_AIRLOCK_AND_LLM.md §1`, invariant A-4) — the rule about where V1's classify rules run does not describe V2 at all. |
 | `deployedTo`, `relatedIds`, `format`, `tags` metadata sprawl | **Collapsed** into `type` plus free-text notes. The `type` half is `built` (`08_FIELD_MODEL.md`); the notes half this collapse leans on is `partial` (§3) — stored and served by the broker since `ADR-072`, reachable by no CLI command, MCP tool or screen yet. |
 
@@ -306,7 +306,7 @@ The brief is as much about removal as addition. V2 deletes:
 
 ## 7. Success criteria
 
-> **Corrected `2026-08-08`.** Criterion 6 as originally written ("all 185 V1 credentials are
+> **Corrected `2026-08-08`.** Criterion 6 as originally written ("all V1 credentials are
 > in V2") directly contradicted the no-migration decision made in `11_MIGRATION.md`
 > (2026-08-05): "V2 ships empty. It does not import from V1." That correction updated four
 > documents and a build phase but missed this one — found during a second deep-verification
@@ -346,10 +346,10 @@ V2 is finished when all of these are true and demonstrated:
    action.
 5. *(UI-observable — proven in Phase 6's exit gate)* Hovering any node shows exactly two
    numbers (`09_UI_UX_SPEC.md §4`, D-06 above).
-6. ~~All 185 V1 credentials are in V2, each in a node, with V1 still intact and reversible.~~
+6. ~~All V1 credentials are in V2, each in a node, with V1 still intact and reversible.~~
    **Corrected, `built`, demonstrated:** A fresh V2 vault, created and populated only through
    its own CLI/MCP/broker (never imported), places every credential in exactly one node, and
-   nothing is reachable from a node that did not create or receive a grant for it. V1's 185
+   nothing is reachable from a node that did not create or receive a grant for it. The operator's existing V1
    credentials stay in V1, untouched, exactly as `11_MIGRATION.md` specifies — there is no
    migration to demonstrate. Proven by
    `success_criterion_6_fresh_credentials_land_in_exactly_one_node_and_nothing_leaks_by_default`.
@@ -395,8 +395,7 @@ every presence-gated arm calls (`audit.get`, `totp.seed`, `node.reparent`, `gran
 `apps/desktop/src-tauri/src/session.rs` — the Tauri bridge deriving `Origin::Agent` from cwd,
 never `Origin::Native` (the native subject exists only inside `orphan.reveal`, after a proof).
 
-**Tests.** `cargo test --workspace -- --list` lists 813 tests in 50 test binaries (2026-10-03); the last full run recorded is 571 passing, 0 failing, 41 test binaries, exit 0 (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing as of 2026-09-13, run 34743281942; 397 passing,
-verified 2026-08-18).
+**Tests.** Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 `crates/brokerd/tests/isolation.rs::i21_seal_then_restore_day_6_succeeds_byte_identical_day_8_is_gone`
 and `::i21b_restore_is_refused_to_an_admin_token_from_an_unrelated_node`.
 `crates/cli/tests/success_criteria.rs` — criteria 1, 2 and 6, against the real compiled binary.

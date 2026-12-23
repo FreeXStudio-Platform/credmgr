@@ -1,0 +1,22 @@
+[package]
+name = "credmgr-paths"
+description = "One implementation of the folder rules: the vault, state and log folders per OS, the Mac App Store group container, and every file name inside the state folder. See v2/docs/28_IPC_AND_PEER_IDENTITY.md §4.4."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "credmgr_paths"
+
+[lints]
+workspace = true
+
+[features]
+# ADR-162: the Mac App Store flavour. Moves the default vault and state directories into the app-group
+# container named by `packaging/mas/identity.conf`. Switched on through credmgr-store's, credmgr-keystore's,
+# credmgr-brokerd's and credmgr-cli's own `mas`, by `release-app.sh --mas`; never by default.
+mas = []
+
+[dependencies]

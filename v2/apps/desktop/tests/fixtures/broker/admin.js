@@ -126,9 +126,37 @@
   var MACHINE_LOCK_OLD_KEY = "Time Machine backups that may hold this Mac's device key (it was made before it was kept out of Time Machine, or its exclusion did not hold; turn the lock off and on again to replace it with one no backup ever held); ";
   var MACHINE_LOCK_PROTECTS_OFF ="nothing extra: the passphrase alone opens a copy of the vault folder on any computer";
   var MACHINE_LOCK_DOES_NOT = "a stolen or unlocked Mac (its disk holds the vault folder and the device key; FileVault and a locked screen protect that); whole-disk images and Migration Assistant, which carry the device key with the folder; what a copy made before the lock was turned on already held; CredMgr backup archives, which hold the passphrase file unsealed inside their own encryption and open with their backup passphrase and the vault passphrase (while the lock is on they are written outside the vault folder, in CredMgr's state folder, so a copy of the vault folder does not carry them; one copied elsewhere is not covered); anyone holding the recovery code";
+  // X06 (design 29 R27): the words crates/core/src/keystore_words.rs gives the broker for keystore.status `words` (one table; the
+  // machine-lock test holds these to it).
+  var KEYSTORE_TIER_WORDS = {
+    hardware: "a key in this Mac's Secure Enclave",
+    file: "a key file in CredMgr's state folder on this Mac",
+    off: "nothing on this Mac: the passphrase alone opens a copy of the vault folder anywhere",
+  };
+  var KEYSTORE_ROLLBACK_WORDS = "an older copy of the vault folder is refused; a restored backup of the whole disk is not";
+  // The additive keystore.status members: the start-up probe found the Secure Enclave where Touch ID is set up (S.touchId), the file seal
+  // always answers, and no counter anchor exists in 2.0.0 (ADR-183), so rollback resists an older folder copy only.
+  function keystoreBackends(bound, key, opensHere) {
+    var S = B.S, se = !!S.touchId, lockTier = bound ? "file" : "off";
+    return {
+      machineLock: { backend: bound ? "file" : null, tier: lockTier, keyId: bound ? key : null, opensHere: opensHere },
+      deviceWrap: { backend: se ? "macos-secure-enclave" : null, tier: se ? "hardware" : null, available: se },
+      rollback: { anchor: null, counter: "file", resists: { folderCopy: true, stateFolderRestore: false, diskSnapshot: false } },
+      probe: { device: se ? "ok" : "unavailable", seal: "ok", anchor: "unavailable" },
+      downgraded: [],
+      words: {
+        machineLock: KEYSTORE_TIER_WORDS[lockTier],
+        deviceWrap: se ? KEYSTORE_TIER_WORDS.hardware : null,
+        rollback: KEYSTORE_ROLLBACK_WORDS,
+      },
+    };
+  }
   function machineLockStatus() {
     var S = B.S, bound = !!S.machineLock, key = S.deviceKeyId || null, pre = S.machineLockPreBind || [];
     var plainWhileBound = !!S.machineLockPlainWhileBound, detached = !!S.machineLockRecordDetached;
+    return Object.assign(machineLockStatusBase(S, bound, key, pre, plainWhileBound, detached), keystoreBackends(bound, key, !bound || !!key));
+  }
+  function machineLockStatusBase(S, bound, key, pre, plainWhileBound, detached) {
     return {
       bound: bound, tier: bound ? "file" : "off", secureEnclave: false, opensHere: !bound || !!key,
       sealedKeyId: bound ? key : null, damaged: false, deviceKeyPresent: !!key, deviceKeyId: key, deviceKeyUnreadable: false,
@@ -436,6 +464,8 @@
   E.keystore_status = [
     { reset: OPEN, args: {} },
     { reset: OPEN, setup: function () { B.bindNow(); }, args: {} },
+    // X06 (design 29 R27): where Touch ID is set up the start-up probe found the Secure Enclave for the Touch ID wrap.
+    { reset: { locked: false, touchId: true }, setup: function () { B.bindNow(); }, args: {} },
     { reset: { locked: true }, args: {}, error: "vault_locked" },
   ];
   E.keystore_bind = [

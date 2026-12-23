@@ -1,6 +1,14 @@
 # Security checks. Per the project's CI cost-control policy, SECURITY checks are
 # exempt from run-restraint — they may run on push and pull_request freely.
 # Build/test/deploy workflows are NOT, and are deliberately absent here.
+#
+# Hosted minutes (2026-12-04): this file runs in two places. On the PUBLIC mirror (exported, allowlist.txt) every job
+# runs, hosted minutes there are free, and its branch protection requires these job names, so names stay frozen. On the
+# PRIVATE repository every job except v2-desktop-bridge is skipped (`!github.event.repository.private`), because
+# selfhosted-gates.yml and selfhosted-security.yml run the same checks on the self-hosted runner at no cost, and hosted minutes
+# there come out of the organisation's monthly included compute. v2-desktop-bridge stays hosted until the self-hosted runner
+# has the WebKitGTK packages (selfhosted-security.yml reports it NOT RUN until then). The condition reads the event's
+# repository object, not a repository name, so the public export's rewriting cannot flip it.
 name: security
 
 on:
@@ -21,6 +29,7 @@ concurrency:
 jobs:
   secrets:
     name: no credentials in the tree
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -34,6 +43,7 @@ jobs:
 
   audit:
     name: dependency audit
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults: { run: { working-directory: v1 } }
@@ -46,6 +56,7 @@ jobs:
 
   tests:
     name: test suite
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults: { run: { working-directory: v1 } }
@@ -64,23 +75,30 @@ jobs:
   # shared repo, not a v2-only one — so the v2 jobs live here, scoped by working-directory.
   v2-deny:
     name: v2 — cargo deny (licenses, bans, advisories, sources)
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults: { run: { working-directory: v2 } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d2e383c7f7a2470b3f766fe5611d0bc4ffe2fd71 # 1.78.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with: { toolchain: '1.94.1' }
       - uses: taiki-e/install-action@718993db25d12d67fe704d6aa97369e03d3803c8 # cargo-deny
       - run: cargo deny check
+      - name: cargo deny check (desktop shell, its own workspace and lockfile)
+        working-directory: v2/apps/desktop/src-tauri
+        run: cargo deny --locked check
 
   v2-audit:
     name: v2 — cargo audit
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults: { run: { working-directory: v2 } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d2e383c7f7a2470b3f766fe5611d0bc4ffe2fd71 # 1.78.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with: { toolchain: '1.94.1' }
       - uses: taiki-e/install-action@893917a6ab6e12657df08b058b55a4809de347a3 # cargo-audit
       - run: cargo audit
 
@@ -89,12 +107,14 @@ jobs:
   # on every push/PR, not just when someone remembers to run it locally.
   v2-isolation:
     name: v2 — isolation suite (I-1..I-25)
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults: { run: { working-directory: v2 } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d2e383c7f7a2470b3f766fe5611d0bc4ffe2fd71 # 1.78.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with: { toolchain: '1.94.1' }
       - run: cargo test -p credmgr-brokerd --test isolation --locked
 
   # The airlock (17_AIRLOCK_AND_LLM.md §1, A-1 and A-2; ADR-156): the built credmgrd carries no
@@ -104,13 +124,14 @@ jobs:
   # trigger exemption as the endpoint matrix below.
   v2-airlock:
     name: v2 — airlock (A-1 binary scan, A-2 no internet socket)
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults: { run: { working-directory: v2 } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d2e383c7f7a2470b3f766fe5611d0bc4ffe2fd71 # 1.78.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with: { toolchain: '1.94.1' }
       - run: cargo build -p credmgr-brokerd --bin credmgrd --locked
       - run: bash scripts/airlock-check.sh target/debug/credmgrd
 
@@ -127,13 +148,14 @@ jobs:
   # `pull_request` has no ready_for_review type, so a guard here would never fire on promotion.
   v2-endpoint-matrix:
     name: v2 — endpoint matrix (every broker op, real socket)
-    if: github.event_name != 'push'
+    if: github.event_name != 'push' && !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults: { run: { working-directory: v2 } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@d2e383c7f7a2470b3f766fe5611d0bc4ffe2fd71 # 1.78.0
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with: { toolchain: '1.94.1' }
       - run: cargo build -p credmgr-brokerd --locked
       - run: python3 scripts/endpoint-matrix.py
         timeout-minutes: 10
@@ -146,12 +168,14 @@ jobs:
   # three weeks after ADR-061 without anyone seeing it.
   v2-desktop-bridge:
     name: v2 — desktop bridge (token custody + drift guards)
+    # On the private repository a push to main repeats what its pull request already ran; skip it there.
+    if: github.event_name != 'push' || !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults: { run: { working-directory: v2/apps/desktop/src-tauri } }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # rust-toolchain.toml pins this crate to current stable (ADR-035), not the 1.78 MSRV.
+      # rust-toolchain.toml pins this crate to 1.94.1, the same pin as the crates workspace (ADR-178).
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with: { toolchain: '1.94.1' }
       - name: install Linux webview deps (Tauri links webkit2gtk even for tests)
@@ -166,6 +190,7 @@ jobs:
 
   semgrep:
     name: semgrep — SAST
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container: semgrep/semgrep

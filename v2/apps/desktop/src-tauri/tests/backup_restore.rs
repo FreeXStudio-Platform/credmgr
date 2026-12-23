@@ -85,7 +85,12 @@ impl Drop for Daemon {
 
 fn start(root: &Root) -> Daemon {
     let log = std::fs::File::create(root.dir.path().join("daemon.log")).expect("log");
-    let child = Command::new(binary("CREDMGRD_BIN", "credmgrd"))
+    let daemon = binary("CREDMGRD_BIN", "credmgrd");
+    // X03 PR-6 (`docs/36_IPC_CRATE.md §4.5.1`): the bridge's client accepts only a credmgrd it trusts, and this
+    // test binary is not beside the one it starts; a debug build also trusts `CREDMGR_BROKER_PATH`, as
+    // tests/real_broker.rs does. Every call sets the same value.
+    std::env::set_var("CREDMGR_BROKER_PATH", &daemon);
+    let child = Command::new(daemon)
         .env("CREDMGR_VAULT_DIR", root.vault())
         .env("CREDMGR_STATE_DIR", root.state())
         .env("HOME", root.home())

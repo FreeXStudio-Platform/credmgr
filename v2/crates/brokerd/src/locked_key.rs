@@ -11,8 +11,9 @@
 //! The bytes are zeroised in place by [`LockedKey::zeroize`] and again on drop,
 //! before the page is unlocked and freed.
 //!
-//! This module carries the crate's third scoped `#![allow(unsafe_code)]`
-//! (beside `peer.rs` and `state/rotate/vault_lock.rs`): a page-aligned
+//! This module carries one of the crate's two scoped `#![allow(unsafe_code)]`
+//! (beside `state/rotate/vault_lock.rs`; `peer.rs`, once the third, moved to
+//! `credmgr-ipc` in X03 PR-1): a page-aligned
 //! allocation and the `mlock`, `munlock` and `madvise` syscalls have no safe
 //! wrapper in the MSRV's standard library, and the crate takes no new
 //! dependency for them. Every `unsafe` block below states what makes it sound.
@@ -112,11 +113,19 @@ fn lock_page(raw: *mut u8, size: usize) -> bool {
     ok
 }
 
-#[cfg(not(unix))]
+// Windows before 2.1: `VirtualLock` is the port's (register row X12). The page is not locked and the refusal is
+// counted, as a refused `mlock` is: the one reported degradation `docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`
+// item 2 names for this function. No Windows process reaches it: `credmgrd` refuses to start there (§3.1).
+#[cfg(windows)]
 fn lock_page(_raw: *mut u8, _size: usize) -> bool {
     LOCK_FAILURES.fetch_add(1, Ordering::Relaxed);
     false
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!(
+    "page locking (mlock / VirtualLock) is not implemented for this platform (register row X12)"
+);
 
 impl std::ops::Deref for LockedKey {
     type Target = [u8; 32];

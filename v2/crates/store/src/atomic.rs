@@ -20,8 +20,8 @@ fn io_err(path: &Path, source: io::Error) -> StoreError {
     }
 }
 
-/// `0700` on Unix; Windows relies on ACLs (no bit-mode equivalent), asserted
-/// separately in Phase 5 alongside the named-pipe DACL work.
+/// `0700` on Unix; Windows relies on ACLs (no bit-mode equivalent), so before
+/// 2.1 creating a directory there is refused (`set_dir_mode`).
 ///
 /// Creates each missing path component individually (rather than
 /// `create_dir_all` in one call) and chmods only the ones this call actually
@@ -33,8 +33,14 @@ pub fn ensure_dir(dir: &Path) -> Result<()> {
     for component in dir.components() {
         current.push(component);
         if !current.exists() {
-            fs::create_dir(&current).map_err(|e| io_err(&current, e))?;
-            set_dir_mode(&current)?;
+            match fs::create_dir(&current) {
+                Ok(()) => set_dir_mode(&current)?,
+                // Another process created it between the check and the create (two brokers starting together
+                // over a new vault, X03 PR-6): it exists, as if the check had seen it. A file in its place is
+                // still an error.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && current.is_dir() => {}
+                Err(e) => return Err(io_err(&current, e)),
+            }
         }
     }
     Ok(())
@@ -46,10 +52,15 @@ fn set_dir_mode(dir: &Path) -> Result<()> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| io_err(dir, e))
 }
 
-#[cfg(not(unix))]
-fn set_dir_mode(_dir: &Path) -> Result<()> {
-    Ok(())
+// Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): refused at run time, so no vault directory
+// is ever created without owner-only access. The ACL implementation is the port's (register row X12).
+#[cfg(windows)]
+fn set_dir_mode(dir: &Path) -> Result<()> {
+    Err(unsupported(dir, "owner-only directory permissions"))
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("owner-only directory permissions (set_dir_mode) is not implemented for this platform (register row X12)");
 
 #[cfg(unix)]
 fn set_file_mode(path: &Path, file: &File) -> Result<()> {
@@ -58,9 +69,25 @@ fn set_file_mode(path: &Path, file: &File) -> Result<()> {
         .map_err(|e| io_err(path, e))
 }
 
-#[cfg(not(unix))]
-fn set_file_mode(_path: &Path, _file: &File) -> Result<()> {
-    Ok(())
+#[cfg(windows)]
+fn set_file_mode(path: &Path, _file: &File) -> Result<()> {
+    Err(unsupported(path, "owner-only file permissions"))
+}
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("owner-only file permissions (set_file_mode) is not implemented for this platform (register row X12)");
+
+/// The run-time refusal of `docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1` item 2: an `io::ErrorKind::Unsupported`
+/// in the crate's own error, so every caller stops.
+#[cfg(windows)]
+fn unsupported(path: &Path, what: &str) -> StoreError {
+    io_err(
+        path,
+        io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!("{what}: not implemented on Windows before CredMgr 2.1 (register row X12)"),
+        ),
+    )
 }
 
 fn temp_path_for(target: &Path) -> PathBuf {
@@ -157,21 +184,26 @@ pub fn remove_stray_temps(target: &Path) -> Result<usize> {
 /// fsync the containing directory so the rename itself is durable, not just
 /// the file's own contents. Unix-only: `File::open` on a directory is not a
 /// portable operation on Windows, whose durability story for a rename is
-/// different (NTFS metadata journal) and is Phase 5's concern, not this
-/// primitive's.
+/// different (NTFS metadata journal) and is the port's (X12); until then the
+/// Windows arm refuses.
 #[cfg(unix)]
 fn fsync_dir(dir: &Path) -> Result<()> {
     let d = File::open(dir).map_err(|e| io_err(dir, e))?;
     d.sync_all().map_err(|e| io_err(dir, e))
 }
 
-#[cfg(not(unix))]
-fn fsync_dir(_dir: &Path) -> Result<()> {
-    Ok(())
+#[cfg(windows)]
+fn fsync_dir(dir: &Path) -> Result<()> {
+    Err(unsupported(dir, "directory fsync"))
 }
 
-/// fsync a directory so a rename or creation inside it is durable (Unix; a
-/// no-op elsewhere, like the private helper it wraps). Public for
+#[cfg(not(any(unix, windows)))]
+compile_error!(
+    "directory fsync (fsync_dir) is not implemented for this platform (register row X12)"
+);
+
+/// fsync a directory so a rename or creation inside it is durable (Unix;
+/// refused on Windows before 2.1, like the private helper it wraps). Public for
 /// [`crate::rotation`], which must be able to say "this staged tree is on
 /// disk" before it writes the commit marker that makes it binding.
 pub fn sync_dir(dir: &Path) -> Result<()> {
@@ -230,10 +262,14 @@ fn is_cross_device(e: &io::Error) -> bool {
     e.raw_os_error() == Some(18) // EXDEV on every Unix this vault targets
 }
 
-#[cfg(not(unix))]
-fn is_cross_device(_e: &io::Error) -> bool {
-    false
+/// `ERROR_NOT_SAME_DEVICE`: what `MoveFileExW`, behind `fs::rename`, answers for a move to another volume.
+#[cfg(windows)]
+fn is_cross_device(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(17)
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("cross-device rename detection (is_cross_device) is not implemented for this platform (register row X12)");
 
 /// Remove a file and fsync its directory. A file that is already gone is
 /// success — the point is that it is not there afterwards.
@@ -278,6 +314,42 @@ pub fn exists(path: &Path) -> bool {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    /// Two processes creating the same new folders at once both succeed (X03 PR-6: two brokers starting together
+    /// over a vault that does not exist yet). Threads stand in for the processes; each round races eight of them.
+    #[test]
+    fn ensure_dir_tolerates_a_concurrent_creator() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..50 {
+            let target = dir.path().join(format!("v{round}")).join("run");
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+            let racers: Vec<_> = (0..8)
+                .map(|_| {
+                    let target = target.clone();
+                    let barrier = barrier.clone();
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        ensure_dir(&target)
+                    })
+                })
+                .collect();
+            for racer in racers {
+                racer
+                    .join()
+                    .unwrap()
+                    .expect("a concurrent creator is not an error");
+            }
+            assert!(target.is_dir());
+        }
+    }
+
+    #[test]
+    fn ensure_dir_still_refuses_a_file_in_the_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("v");
+        std::fs::write(&file, b"x").unwrap();
+        assert!(ensure_dir(&file.join("run")).is_err());
+    }
 
     #[test]
     fn round_trip() {

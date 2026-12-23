@@ -7,13 +7,16 @@
 //! `05_THREAT_MODEL.md §7`) off a different input.
 //!
 //! Phase 3 has exactly one auth path, `vault.unlock`'s keystore passphrase
-//! — this type is built mechanism-agnostic (keyed by uid, not by "which
+//! — this type is built mechanism-agnostic (keyed by the peer's owner, the uid
+//! on Unix — I-6, X03 — not by "which
 //! factor failed") specifically so Phase 5's TOTP verification feeds the
 //! same counter without this type changing shape.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use credmgr_ipc::OwnerId;
 
 const FAILURES_BEFORE_BACKOFF: u32 = 5;
 const BACKOFF_SCHEDULE_SECONDS: [u64; 7] = [30, 60, 120, 240, 480, 960, 1920];
@@ -27,7 +30,7 @@ struct FailureState {
 
 #[derive(Debug, Default)]
 pub struct AuthBackoff {
-    by_uid: Mutex<HashMap<u32, FailureState>>,
+    by_owner: Mutex<HashMap<OwnerId, FailureState>>,
 }
 
 impl AuthBackoff {
@@ -49,19 +52,19 @@ impl AuthBackoff {
         Duration::from_secs(secs.min(BACKOFF_CAP_SECONDS))
     }
 
-    /// `None` if `uid` may attempt now; `Some(remaining)` if a backoff from
+    /// `None` if `owner` may attempt now; `Some(remaining)` if a backoff from
     /// an earlier failure is still in effect.
-    pub fn remaining_lockout(&self, uid: u32, now: Instant) -> Option<Duration> {
-        let by_uid = self.by_uid.lock().expect("auth backoff poisoned");
-        let until = by_uid.get(&uid)?.locked_until?;
+    pub fn remaining_lockout(&self, owner: &OwnerId, now: Instant) -> Option<Duration> {
+        let by_owner = self.by_owner.lock().expect("auth backoff poisoned");
+        let until = by_owner.get(owner)?.locked_until?;
         (now < until).then(|| until - now)
     }
 
-    /// Records a failed auth attempt for `uid`. Returns the new lockout
+    /// Records a failed auth attempt for `owner`. Returns the new lockout
     /// duration (zero before the 5th consecutive failure).
-    pub fn record_failure(&self, uid: u32, now: Instant) -> Duration {
-        let mut by_uid = self.by_uid.lock().expect("auth backoff poisoned");
-        let state = by_uid.entry(uid).or_default();
+    pub fn record_failure(&self, owner: &OwnerId, now: Instant) -> Duration {
+        let mut by_owner = self.by_owner.lock().expect("auth backoff poisoned");
+        let state = by_owner.entry(owner.clone()).or_default();
         state.consecutive_failures += 1;
         let backoff = Self::backoff_for(state.consecutive_failures);
         state.locked_until = (!backoff.is_zero()).then(|| now + backoff);
@@ -70,11 +73,11 @@ impl AuthBackoff {
 
     /// A successful auth clears the counter — the schedule is about
     /// *consecutive* failures, not a lifetime tally.
-    pub fn record_success(&self, uid: u32) {
-        self.by_uid
+    pub fn record_success(&self, owner: &OwnerId) {
+        self.by_owner
             .lock()
             .expect("auth backoff poisoned")
-            .remove(&uid);
+            .remove(owner);
     }
 }
 
@@ -87,10 +90,12 @@ mod tests {
         let backoff = AuthBackoff::new();
         let now = Instant::now();
         for _ in 0..4 {
-            let d = backoff.record_failure(501, now);
+            let d = backoff.record_failure(&OwnerId::for_test(501), now);
             assert!(d.is_zero());
         }
-        assert!(backoff.remaining_lockout(501, now).is_none());
+        assert!(backoff
+            .remaining_lockout(&OwnerId::for_test(501), now)
+            .is_none());
     }
 
     #[test]
@@ -99,12 +104,14 @@ mod tests {
         let now = Instant::now();
         // Failures 1-4: below threshold, no lockout at all.
         for _ in 0..4 {
-            assert!(backoff.record_failure(501, now).is_zero());
+            assert!(backoff
+                .record_failure(&OwnerId::for_test(501), now)
+                .is_zero());
         }
         // Failures 5-13: 30s, 1m, 2m, 4m, 8m, 16m, 32m, then capped at 1h (ADR-070).
         let expected = [30u64, 60, 120, 240, 480, 960, 1920, 3600, 3600];
         for &secs in &expected {
-            let d = backoff.record_failure(501, now);
+            let d = backoff.record_failure(&OwnerId::for_test(501), now);
             assert_eq!(d, Duration::from_secs(secs));
         }
     }
@@ -114,15 +121,15 @@ mod tests {
         let backoff = AuthBackoff::new();
         let now = Instant::now();
         for _ in 0..5 {
-            backoff.record_failure(501, now);
+            backoff.record_failure(&OwnerId::for_test(501), now);
         }
         let remaining = backoff
-            .remaining_lockout(501, now + Duration::from_secs(10))
+            .remaining_lockout(&OwnerId::for_test(501), now + Duration::from_secs(10))
             .expect("still within the 30s window");
         assert_eq!(remaining, Duration::from_secs(20));
 
         assert!(backoff
-            .remaining_lockout(501, now + Duration::from_secs(30))
+            .remaining_lockout(&OwnerId::for_test(501), now + Duration::from_secs(30))
             .is_none());
     }
 
@@ -131,12 +138,12 @@ mod tests {
         let backoff = AuthBackoff::new();
         let now = Instant::now();
         for _ in 0..4 {
-            backoff.record_failure(501, now);
+            backoff.record_failure(&OwnerId::for_test(501), now);
         }
-        backoff.record_success(501);
+        backoff.record_success(&OwnerId::for_test(501));
         // Back to zero — the 5th call after a success is failure #1 again,
         // not #5, so it must not trip the backoff.
-        let d = backoff.record_failure(501, now);
+        let d = backoff.record_failure(&OwnerId::for_test(501), now);
         assert!(d.is_zero());
     }
 
@@ -145,9 +152,13 @@ mod tests {
         let backoff = AuthBackoff::new();
         let now = Instant::now();
         for _ in 0..5 {
-            backoff.record_failure(501, now);
+            backoff.record_failure(&OwnerId::for_test(501), now);
         }
-        assert!(backoff.remaining_lockout(501, now).is_some());
-        assert!(backoff.remaining_lockout(502, now).is_none());
+        assert!(backoff
+            .remaining_lockout(&OwnerId::for_test(501), now)
+            .is_some());
+        assert!(backoff
+            .remaining_lockout(&OwnerId::for_test(502), now)
+            .is_none());
     }
 }

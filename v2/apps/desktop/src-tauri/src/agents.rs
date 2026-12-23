@@ -339,6 +339,160 @@ pub fn apply(client: &str, action: &str, token: &str) -> Result<Value, BridgeErr
     }))
 }
 
+// ---- the per-project entry (`30_TOKENS_AND_AGENT_SCOPE.md` A-6, A-8) -----------------------------------------
+
+/// The public id shown in a per-project plan before the token exists; the write puts the real one in its place.
+const PLACEHOLDER_AGENT: &str = "a_0000000000000000";
+
+/// Where `client`'s per-project entry for `node` goes: a file in `folder` (Cursor, VS Code), the client's user-level
+/// file (Claude Desktop, Windsurf), or nowhere (Claude Code: a printed command).
+fn project_path(
+    c: Client,
+    folder: Option<&str>,
+) -> Result<(agentcfg::ProjectTarget, Option<PathBuf>), BridgeError> {
+    let target = c.project_target().ok_or_else(|| {
+        failed(
+            "agent_refused",
+            format!("{} has no per-project form", c.label()),
+        )
+    })?;
+    let path = match target {
+        agentcfg::ProjectTarget::ProjectFile(rel) => {
+            let folder = folder
+                .map(PathBuf::from)
+                .filter(|f| f.is_absolute() && f.is_dir())
+                .ok_or_else(|| failed("agent_refused", "choose the project's folder first"))?;
+            Some(folder.join(rel))
+        }
+        agentcfg::ProjectTarget::UserFile => Some(home()?.join(c.config_rel_path())),
+        agentcfg::ProjectTarget::PrintCommand => None,
+    };
+    Ok((target, path))
+}
+
+/// What connecting `node` for `client` would change, drawn with a placeholder public id (the token is issued only
+/// by [`project_write`]). Writes nothing and issues nothing.
+pub fn project_plan(client: &str, node: &str, folder: Option<&str>) -> Result<Value, BridgeError> {
+    let c = client_of(client)?;
+    let (_, path) = project_path(c, folder)?;
+    let (binary, found) = locate_binary();
+    let Some(path) = path else {
+        return Ok(json!({
+            "client": c.id(), "label": c.label(), "path": null, "diff": [], "token": "",
+            "command": agentcfg::claude_code_project_command(&binary, "a_<new id>"),
+            "binaryFound": found,
+        }));
+    };
+    let existing = read_config(&path)?;
+    let name = c.project_entry_name(node);
+    let plan =
+        agentcfg::plan_connect_project(existing.as_deref(), c, &binary, &name, PLACEHOLDER_AGENT)
+            .map_err(|e| failed("agent_refused", format!("{}: {e}", c.label())))?;
+    let old = redact_env_values(existing.as_deref().unwrap_or(""));
+    let new = redact_env_values(&plan.new_text);
+    let diff: Vec<Value> = agentcfg::line_diff(&old, &new, 2)
+        .into_iter()
+        .map(|l| json!({ "kind": l.kind.to_string(), "text": l.text }))
+        .collect();
+    Ok(json!({
+        "client": c.id(),
+        "label": c.label(),
+        "path": path.display().to_string(),
+        "entryName": name,
+        "exists": existing.is_some(),
+        "diff": diff,
+        "token": token_of(existing.as_deref(), &plan.new_text),
+        "command": null,
+        "binaryFound": found,
+    }))
+}
+
+/// Whether the file is still what [`project_plan`] drew under `token`. Checked before the token is issued.
+pub fn project_unchanged(
+    client: &str,
+    node: &str,
+    folder: Option<&str>,
+    token: &str,
+) -> Result<(), BridgeError> {
+    let c = client_of(client)?;
+    let (_, path) = project_path(c, folder)?;
+    let Some(path) = path else { return Ok(()) };
+    if !locate_binary().1 {
+        return Err(failed(
+            "agent_refused",
+            "the credmgr command was not found on this Mac; install it (the app's Settings shows how) \
+             and connect again",
+        ));
+    }
+    let (binary, _) = locate_binary();
+    let existing = read_config(&path)?;
+    let name = c.project_entry_name(node);
+    let plan =
+        agentcfg::plan_connect_project(existing.as_deref(), c, &binary, &name, PLACEHOLDER_AGENT)
+            .map_err(|e| failed("agent_refused", format!("{}: {e}", c.label())))?;
+    if token_of(existing.as_deref(), &plan.new_text) != token {
+        return Err(failed(
+            "agent_changed",
+            "the file changed since the diff was shown; nothing was written. Review it again.",
+        ));
+    }
+    Ok(())
+}
+
+/// A-6, A-8: write the issued token to its token file (the page never sees it), then the entry naming only `agent`.
+/// On any failure the token file is removed again; the caller revokes the token.
+pub fn project_write(
+    client: &str,
+    node: &str,
+    folder: Option<&str>,
+    agent: &str,
+    bearer: &str,
+) -> Result<Value, BridgeError> {
+    let c = client_of(client)?;
+    if !agentcfg::is_agent_public_id(agent) {
+        return Err(failed(
+            "agent_refused",
+            "the broker's answer named no agent token",
+        ));
+    }
+    let (_, path) = project_path(c, folder)?;
+    let token_file = credmgr_paths::agent_token_file::write(agent, bearer)
+        .map_err(|e| failed("agent_write_failed", e))?;
+    let (binary, _) = locate_binary();
+    let written = (|| {
+        let Some(path) = path else {
+            return Ok(json!({
+                "written": false,
+                "path": null,
+                "command": agentcfg::claude_code_project_command(&binary, agent),
+            }));
+        };
+        let existing = read_config(&path)?;
+        let name = c.project_entry_name(node);
+        let plan = agentcfg::plan_connect_project(existing.as_deref(), c, &binary, &name, agent)
+            .map_err(|e| failed("agent_refused", format!("{}: {e}", c.label())))?;
+        let backup = write_with_backup(&path, existing.as_deref(), &plan.new_text)?;
+        Ok(json!({
+            "written": true,
+            "path": path.display().to_string(),
+            "backup": backup.map(|b| b.display().to_string()),
+            "restart": c.label(),
+            "command": null,
+        }))
+    })();
+    match written {
+        Ok(mut v) => {
+            v["id"] = json!(agent);
+            v["tokenFile"] = json!(token_file.display().to_string());
+            Ok(v)
+        }
+        Err(e) => {
+            let _ = credmgr_paths::agent_token_file::remove(agent);
+            Err(e)
+        }
+    }
+}
+
 /// The Vault Protocol prompt (`format: "prompt"`) or the `CREDMGR.md` text (`"md"`), from the view
 /// the screen already has: a node, the nodes it reaches, its level. Names and structure only.
 pub fn prompt(

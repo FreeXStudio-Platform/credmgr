@@ -20,8 +20,8 @@ use credmgr_core::recovery::{
 };
 use credmgr_store::paths::VaultPaths;
 
-/// `str::trim`-equivalent for a byte slice, without the 1.80+ `trim_ascii_end`
-/// this workspace's 1.78 MSRV pin (ADR-035/036) doesn't yet have.
+/// `str::trim`-equivalent for a byte slice (written before this workspace's MSRV moved from 1.78 to 1.89, ADR-178,
+/// when `trim_ascii_end` was not yet available).
 fn trim_trailing_newline(bytes: &[u8]) -> &[u8] {
     let mut end = bytes.len();
     while end > 0 && (bytes[end - 1] == b'\n' || bytes[end - 1] == b'\r') {

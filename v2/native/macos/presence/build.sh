@@ -9,6 +9,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME=credmgr-presence; EXTRA=()
 if [[ "${1:-}" == "--test-noauth" ]]; then NAME=credmgr-presence-test; EXTRA=(-D TESTNOAUTH); shift; fi
 OUT="${1:-$HERE/../../../target/native}"; mkdir -p "$OUT"
-swiftc -O -target arm64-apple-macos13.1 "${EXTRA[@]}" "$HERE/main.swift" -o "$OUT/$NAME"
+swiftc -O -target arm64-apple-macos13.1 ${EXTRA[@]+"${EXTRA[@]}"} "$HERE/main.swift" -o "$OUT/$NAME"
 codesign --force --sign - "$OUT/$NAME" >/dev/null 2>&1 || true
 echo "$OUT/$NAME"

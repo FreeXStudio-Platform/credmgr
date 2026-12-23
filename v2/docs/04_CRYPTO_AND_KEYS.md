@@ -55,7 +55,7 @@ last_reviewed: 2026-08-19
 > ADR-098**: `orphan.reveal` opens it for one entry, in the desktop app only, after a fresh second factor and a
 > Touch ID proof (§5.2, §5.3). **Two-factor is a check made by `credmgrd`, not part of the
 > encryption** (§2.1): the passphrase or the recovery code, plus a copy of the vault folder, opens everything
-> offline with no second factor. **This system contains no signature primitive at all** — see §1.1,
+> offline with no second factor. **This system contains no general-purpose signature primitive** (only the verify-only P-256 presence-proof check of ADR-098) — see §1.1,
 > which is a section rather than a sentence because that absence has already been asserted the
 > other way round in this project's own writing.
 
@@ -85,14 +85,15 @@ key. **No key is ever used for two purposes.**
 **Why these versions and not the latest.** `crates/core`'s crypto dependencies are pinned
 below their newest majors because `sha2` 0.11 / `hkdf` 0.13 / `chacha20poly1305` 0.11 pull
 `block-buffer` ≥ 0.12.1, which needs Cargo's `edition2024` feature and therefore Rust ≥ 1.85 —
-above this workspace's 1.78 MSRV pin. That is a deliberate, recorded trade (`ADR-036`), not
+above the 1.78 pin this workspace had when ADR-036 was written (the floor is 1.89 since ADR-178, so the pins are now kept until a separate crypto-library upgrade). That is a deliberate, recorded trade (`ADR-036`), not
 neglect; the pins carry their reasons inline in `crates/core/Cargo.toml`.
 
-### 1.1 There is no signature primitive in this system — **`planned`**, and nothing may assume otherwise
+### 1.1 There is no general-purpose signature primitive in this system — **`planned`**, and nothing may assume otherwise
 
-`crates/core` contains **X25519 and HMAC-SHA256, and nothing else**. It has **no Ed25519, no
-EdDSA, and no public-key signature scheme of any kind.** `grep -rni 'ed25519|eddsa' v2/crates/`
-returns zero matches, and no signature crate appears in any `Cargo.toml` or in `Cargo.lock`.
+`crates/core` contains **X25519, HMAC-SHA256 and, since ADR-098, a verify-only ECDSA P-256 check
+(`presence.rs`, the `p256` crate) that accepts a Touch ID presence proof against an enrolled public key — and nothing else**.
+It has **no Ed25519, no EdDSA, and no general-purpose signing or verification scheme.** `grep -rni 'ed25519|eddsa' v2/crates/`
+returns zero matches, and no Ed25519 crate appears in any `Cargo.toml` or in `Cargo.lock`.
 
 This is stated at the top of the document, in its own subsection, because the project has
 already written the opposite down and acted on it: `POST_LAUNCH_ROADMAP.md` claimed CredMgr
@@ -112,7 +113,7 @@ Two consequences, both load-bearing elsewhere in this corpus:
   certificate must be verifiable by a party that must *not* be able to mint one. HMAC cannot do
   that: the verifier would carry the same key the issuer uses, so the verifier is the forger.
   `22 §4.4` keeps Ed25519 for exactly this reason and records that it is a **new dependency, new
-  work** — wrapping nothing that exists. Since `ADR-074` (MIT for everyone) the certificate is
+  work** — wrapping nothing that exists. Since `ADR-074` (nothing gated by payment; the licence is source-available since ADR-096) the certificate is
   optional and gates nothing; the argument about the primitive is unchanged.
 - **Release integrity does not come from this layer either.** `21 §2` signs shipped artefacts
   with platform code-signing identities (Developer ID, Authenticode) and a detached signature
@@ -227,7 +228,8 @@ fails to unwrap rather than succeeding into the wrong slot.
 
 ### 2.3 Vault bootstrap — **built** (ADR-061)
 
-**`credmgr init` exists.** `crates/cli/src/main.rs` now dispatches 24 top-level subcommands,
+**`credmgr init` exists.** `crates/cli/src/main.rs` dispatches its top-level subcommands (52 on 2026-11-30, measured
+from its dispatch table; the register's counts block carries the current figure),
 `init` among them, and `credmgrd`'s `main` actually runs the broker (`server::run`) instead of
 printing a status line and exiting. Two ops carry it — `vault.init_begin`/`vault.init_confirm`
 (`crates/brokerd/src/ops.rs`), a two-phase shape mirroring `vault.gate_enroll_begin`/`_confirm`,
@@ -313,7 +315,7 @@ changes in all of them.
   person who passes Touch ID or the device password, and the passphrase and recovery wraps stay, so a copied
   folder is exactly as attackable as before. Neither the wrap nor the enrolled presence key is in a backup.
 - **While the vault is unlocked,** `credmgrd` holds the root key and every unlocked project key in memory
-  until it locks (idle timeout or `credmgr lock`; the desktop app also locks it when the Mac sleeps, the screen locks or the session switches, but a daemon running without the app does not). It does not lock its memory pages or block
+  until it locks (idle timeout or `credmgr lock`; the broker itself locks it when the Mac sleeps, the screen locks or the user leaves the console, through its session-lock helper `credmgr-session-watch` (ADR-188), whether or not the desktop app runs; when that helper is missing, untrusted or cannot observe the session — an SSH start, the Mac App Store edition today, Linux and Windows — `credmgr doctor` says so, and only the idle timeout and the slept-through check lock it). It does not lock its memory pages or block
   debuggers, so software able to read its memory — anything running as root, for example — can read those
   keys (R-1, R-3).
 - **Presence is a check on this Mac's login, not on the folder (K-1, ADR-098).** With a presence key enrolled,
@@ -895,10 +897,7 @@ load-and-verify, write-through, `gate_recover`),
 live unlock, §6's lock, and the last door), `crates/keystore/src/software.rs`'s own unit tests,
 `crates/cli/tests/emergency_decrypt.rs`, and — ADR-078/079 — `crates/core/tests/field_doc.rs` (P-13…P-18),
 `crates/brokerd/tests/seal_durable.rs` and `rotate_root.rs`'s cold-key tests, and — ADR-098 — `crates/brokerd/tests/presence.rs`
-and `scripts/e2e-presence.sh`. `cargo test --workspace -- --list`:
-813 tests in 50 test binaries (2026-10-03); the last full run recorded: 571 passing, 0 failing, 41 test binaries, exit 0 (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35
-test binaries as of 2026-09-13, run `34743281942`; 397 passing, 33 test binaries, verified
-2026-08-18).
+and `scripts/e2e-presence.sh`. Test counts are not stated here: `v2/scripts/gates.sh` runs the suites, and the latest entry of `v2/BUILD_LOG.md` records the last full run (the desktop bridge is a separate workspace with its own count).
 
 **Absence, verified.** `grep -rni 'ed25519|eddsa' v2/crates/` and the same search over
 `Cargo.lock` both return zero matches (2026-08-18). `grep -rn 'orphan_key' v2/crates/` returned

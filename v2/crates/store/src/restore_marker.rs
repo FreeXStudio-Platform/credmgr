@@ -30,9 +30,9 @@ use sha2::{Digest, Sha256};
 use crate::hexutil;
 
 /// The ticket's name under the archive's `_state/` prefix.
-pub const TICKET_STATE_FILE: &str = "restore.ticket";
+pub const TICKET_STATE_FILE: &str = crate::paths::RESTORE_TICKET_FILE;
 /// The marker's name in the state directory, beside `vaultGeneration.counter`.
-pub const MARKER_FILE: &str = "restore-accept.marker";
+pub const MARKER_FILE: &str = crate::paths::RESTORE_MARKER_FILE;
 const TICKET_VERSION: u32 = 1;
 const MARKER_VERSION: u32 = 1;
 const MARKER_KIND: &str = "credmgr-restore-accept";
@@ -130,7 +130,7 @@ pub fn marker_bytes(ticket: Ticket, target: &Path, restored_at: i64) -> Option<V
 }
 
 pub fn marker_path(state_dir: &Path) -> PathBuf {
-    state_dir.join(MARKER_FILE)
+    crate::paths::StatePaths::new(state_dir.to_path_buf()).restore_marker()
 }
 
 /// Why a marker was not accepted. Each is a refusal; none says anything secret.

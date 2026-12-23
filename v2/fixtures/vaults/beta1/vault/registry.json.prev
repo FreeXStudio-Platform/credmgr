@@ -1,0 +1,140 @@
+{
+  "nodes": {
+    "fxseal": {
+      "id": "fxseal",
+      "label": "Fixture sealed",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write"
+      },
+      "created": 1796357326,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "982dce201d976d9bff0f582855fa195e7f634a19de7d5cb9185afae5a16aaa64"
+    },
+    "orphan": {
+      "id": "orphan",
+      "label": "Orphaned",
+      "kind": "orphan",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write"
+      },
+      "created": 1796357325,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "fb8cf15b77326e78ba4fc927b07d5d73b367f6878acdefe108f03b081f3a9e4f"
+    },
+    "fxother": {
+      "id": "fxother",
+      "label": "Fixture other",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write"
+      },
+      "created": 1796357326,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "57a28f1413db6568802cda829d7074421444a800b8f54af80bf1f6cbf061955c"
+    },
+    "global": {
+      "id": "global",
+      "label": "Global",
+      "kind": "global",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "isolated",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write"
+      },
+      "created": 1796357325,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "b4d0ee27822115dee5b352d6379e60ab535a3bf58da725c76d21631d80dd191c"
+    },
+    "fxproj": {
+      "id": "fxproj",
+      "label": "Fixture project",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write"
+      },
+      "created": 1796357326,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "7a2fd6001e4fbe5bc4ebfb3d86c7efa984d81eac793b3ad8e51a10cc475f635c"
+    }
+  },
+  "grants": [],
+  "vaultGeneration": 15,
+  "manifests": {
+    "fxproj": {
+      "generation": 8,
+      "manifestHmac": "0afc0203007006c64d6a650d03ab9ff4334ec3b858b78e40af78625e3b4eaac1"
+    },
+    "fxother": {
+      "generation": 1,
+      "manifestHmac": "676f22f06dcc298b10a7785f6c9ed1c434cc042dbcd91f04bcf35c94e8651d77"
+    },
+    "global": {
+      "generation": 0,
+      "manifestHmac": "27f27cf437e5b757c7693051c71e9767755c7df191680194166d54ff852878fd"
+    },
+    "fxseal": {
+      "generation": 1,
+      "manifestHmac": "4e5d95c7342ea4cc2ec1ab0e764ad0223f2f34afb5029aa6fe0550ea5796ac89"
+    },
+    "orphan": {
+      "generation": 0,
+      "manifestHmac": "45d9275c1cbc50e1e18c751b5e354d206e82093b2aed45a2b27010700cd69fa4"
+    }
+  },
+  "format": 2,
+  "sealed": {}
+}

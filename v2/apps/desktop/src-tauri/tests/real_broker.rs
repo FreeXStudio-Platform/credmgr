@@ -82,6 +82,10 @@ fn start_daemon() -> Option<Daemon> {
             v2_root().display()
         )
     });
+    // X03 PR-6 (`docs/36_IPC_CRATE.md §4.5.1`, §7.7): the bridge's client accepts only a credmgrd it trusts, and
+    // this test binary is not beside the one it starts; a debug build also trusts `CREDMGR_BROKER_PATH`. Every
+    // test sets the same value, so the order they run in does not matter.
+    std::env::set_var("CREDMGR_BROKER_PATH", &binary);
     // A Unix socket path must stay under ~104 bytes, so the root is short and in /tmp.
     let root = tempfile::Builder::new()
         .prefix("cmbr")

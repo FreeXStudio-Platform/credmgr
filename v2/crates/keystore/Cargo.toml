@@ -1,6 +1,6 @@
 [package]
 name = "credmgr-keystore"
-description = "PlatformKeystore trait + macOS / Windows / Linux / software implementations. See v2/docs/16_CROSS_PLATFORM.md §3-4."
+description = "The keystore-backend traits (DeviceKey, MachineSeal, CounterAnchor) and their backends; the passphrase wrap. See v2/docs/29_DEVICE_KEY_AND_COUNTER_ANCHOR.md."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,20 @@ name = "credmgr_keystore"
 [lints]
 workspace = true
 
+[features]
+# ADR-162 / X04: the Mac App Store flavour of the shared folder rules. Lets the keystore's own test run
+# in that flavour, the one where the old copy of the state-dir rule differed.
+mas = ["credmgr-paths/mas"]
+# X06 (design 29 R8): the in-memory test fixture's passphrase holder, and the test backends. Never enabled in a
+# release build; turned on for this crate's own tests by the self-dependency below and for the broker's by its
+# own `test-utils`.
+test-utils = []
+# Test runs only: Argon2id at m = 8 MiB, t = 1, p = 1 instead of 16 §4.4's 256 MiB / 3 / 4.
+# Turned on through [dev-dependencies] (credmgr-brokerd's `test-utils`, credmgr-mcp), never by
+# `cargo build` or the release scripts, and refused at compile time in any build without debug
+# assertions. See src/kdf.rs.
+test-fast-kdf = []
+
 [dependencies]
 argon2 = "0.5"
 base64 = "0.22"
@@ -21,7 +35,9 @@ base64 = "0.22"
 # which requires Cargo's edition2024 feature, unavailable below Rust 1.85.
 base64ct = "=1.6.0"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "getrandom"] }
-credmgr-core = { path = "../core", version = "2.0.0-rc.2" }
+credmgr-core = { path = "../core", version = "2.9.1" }
+# X04: the one implementation of the state-folder rules (default dir, file names).
+credmgr-paths = { path = "../paths", version = "2.9.1" }
 hkdf = "0.12"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -36,4 +52,5 @@ zeroize = "1.7"
 libc = "0.2"
 
 [dev-dependencies]
+credmgr-keystore = { path = ".", features = ["test-utils"] }
 tempfile = "=3.15.0"

@@ -15,6 +15,7 @@
 
 mod f1_support;
 
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::sync::Arc;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -814,10 +815,7 @@ fn p1_5_an_identified_agent_never_receives_a_session_from_touch_id() {
 }
 
 /// Five failed Touch ID prompts from `asking`, through the real request path; the sixth must be backed off.
-fn assert_five_failed_prompts_back_off(
-    state: &Arc<BrokerState>,
-    asking: &credmgr_brokerd::peer::PeerInfo,
-) {
+fn assert_five_failed_prompts_back_off(state: &Arc<BrokerState>, asking: &PeerIdentity) {
     let unlock = || {
         server::handle_request(
             state,
@@ -857,11 +855,8 @@ fn p1_5_the_touch_id_prompt_names_who_asked_and_a_dismissal_counts_against_the_b
     let (helper, log) = stand_in_helper(dir.path(), Finger::Dismisses);
     let (_v, state, _owner) = touch_id_vault(&helper);
     state.lock();
-    let asking = credmgr_brokerd::peer::PeerInfo {
-        uid: 4242,
-        pid: std::process::id() as i32,
-        cwd: Some("/srv/work/code/acme".into()),
-    };
+    let asking =
+        PeerIdentity::for_test_this_process(OwnerId::for_test(4242), Some("/srv/work/code/acme"));
     let r = server::handle_request(
         &state,
         &asking,
@@ -899,10 +894,7 @@ fn p1_5_the_touch_id_prompt_names_who_asked_and_a_dismissal_counts_against_the_b
         "a client-supplied name is discarded: {sent}"
     );
     // Five dismissals from one uid back it off, like five wrong passphrases.
-    let other = credmgr_brokerd::peer::PeerInfo {
-        uid: 4343,
-        ..asking
-    };
+    let other = PeerIdentity::for_test_this_process(OwnerId::for_test(4343), asking.cwd());
     assert_five_failed_prompts_back_off(&state, &other);
 }
 
@@ -917,11 +909,7 @@ fn a_touch_id_prompt_left_to_time_out_counts_like_a_dismissal() {
     let helper = helper.with_timeout(std::time::Duration::from_millis(1500));
     let (_v, state, _owner) = touch_id_vault(&helper);
     state.lock();
-    let asking = credmgr_brokerd::peer::PeerInfo {
-        uid: 4444,
-        pid: std::process::id() as i32,
-        cwd: None,
-    };
+    let asking = PeerIdentity::for_test_this_process(OwnerId::for_test(4444), None);
     assert_five_failed_prompts_back_off(&state, &asking);
     assert_eq!(prompts(&log), 5, "the backed-off sixth showed no prompt");
 }

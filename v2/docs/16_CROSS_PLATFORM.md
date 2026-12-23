@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-18
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected again 2026-11-30 (register row D25, third pass) and 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21), then corrected again the same day against the S21 verification
      backlog. The previous stamp (Approved With Known Risks @ 6ee1e5f) attested a body that had
      been contradicted by source in three places the rewrite corrected: the document claimed
@@ -45,21 +45,24 @@ last_reviewed: 2026-08-18
      target, the test counts). -->
 # Cross-platform architecture
 
-`CredMgr V2` · what actually runs on macOS, Windows and Linux — and the complete design for the two platforms that have never executed a line of this code · `2026-08-18`
+`CredMgr V2` · what actually runs on macOS, Windows and Linux — and the complete design for the Windows and Linux ports, scheduled for 2.1 (ADR-176, ADR-177) · `2026-08-18`
 
-> **Status.** The **portable half is built**: one Rust workspace of six crates, a
+> **Status.** The **portable half is built**: one Rust workspace of seven crates, a
 > `PlatformKeystore` trait, and per-OS path resolution that resolves correctly on all three
-> targets (`crates/store/src/paths.rs`). The **platform-specific half is almost entirely
+> targets (`crates/paths/src/lib.rs`). The **platform-specific half is almost entirely
 > unbuilt.** There is one full keystore implementation — `SoftwareKeystore`, Argon2id over a
 > passphrase — and, since ADR-098, **a macOS Secure Enclave layer** (`crates/keystore/src/secure_enclave.rs`,
 > the `credmgr-presence` Swift helper): an optional Touch ID unlock wrap of the root key and a presence key that
 > proves a person is present. It is not a `PlatformKeystore` implementation that replaces the passphrase wrap; it
 > sits beside it. **There is no hardware backend on Windows or Linux**: `WindowsHello`, `WindowsDpapi`, `LinuxTpm`
-> and `LinuxSecretService` are enum variants with nothing behind them (`crates/keystore/src/lib.rs`). The transport is Unix-only — `crates/brokerd`'s `peer`
-> and `server` modules are both `#[cfg(unix)]`, so on Windows the broker has no listener at all.
-> Nothing in this repository has ever been built or tested on Windows or Linux: the `v2 build`
-> workflow that declares the three-OS matrix is `workflow_dispatch`-only and has **zero runs**
-> (`gh run list --workflow=build.yml` returns an empty list, checked 2026-08-18). Everything
+> and `LinuxSecretService` are enum variants with nothing behind them (`crates/keystore/src/lib.rs`). The transport is Unix-only: it lives in `credmgr-ipc`
+> (ADR-182), whose Windows arms refuse every call, and `credmgrd` and `credmgr` refuse to start on Windows (exit 78,
+> `36_IPC_CRATE.md §6.2`), so on Windows the broker has no listener at all. The workspace is type-checked for Windows
+> by a cross `cargo check` on the self-hosted runner (X05; it links nothing and runs nothing).
+> No broker, CLI or keystore code has been run on Windows; on Linux only the Unix-socket transport and the peer identity
+> were exercised, once, on a self-hosted Linux runner (2026-08-29, §5.2). The Windows and Linux ports are `2.1` (ADR-176, ADR-177):
+> `2.0.0` is macOS on Apple Silicon only (ADR-147 item 3) and nothing here promises either platform for it. The `v2 build`
+> workflow that declares the matrix is `workflow_dispatch`-only. Its first run was on 2026-09-24 (run `35967163459`, `v2/BUILD_LOG.md` Session 28): the desktop app built on all three OSes and the Windows crates leg failed to compile, so Windows was removed from the crates matrix; the run recorded on 2026-11-01 (`41243452910`, Session 33) had all 7 jobs green. GitHub-hosted jobs on the private repository do not start now (billing; the register's status block, 2026-11-27). Everything
 > marked `planned` below is the full target design and is written in the future tense throughout.
 
 ---
@@ -94,12 +97,12 @@ which it has rather than showing every user the same padlock.
 
 | Layer | Was (Pass 1–2) | Now | Status | Why |
 |---|---|---|---|---|
-| Core + broker | Node.js 22 | Rust 2021, MSRV 1.78 (`crates/` only, ADR-035) | **`built`** — 6 crates | Real `zeroize`, no GC copies, no runtime, one static binary, identical on all three OSes |
+| Core + broker | Node.js 22 | Rust 2021, MSRV 1.89, pinned 1.94.1 (`crates/` only, ADR-035, ADR-178) | **`built`** — 7 crates | Real `zeroize`, no GC copies, no runtime, one static binary, identical on all three OSes |
 | Desktop shell | Swift + WKWebView | Tauri 2 | **`partial`** — the precompiled design (ADR-075) over a bridge reaching all 53 broker ops (ADR-057, ADR-062, ADR-078) and wired end to end, a real CSP, a concealed clipboard and lock-on-sleep; built ad-hoc sealed by `scripts/release-app.sh` (Apple Silicon only) | System webview on every OS, IPC allowlist, signing and notarisation support, built-in updater |
 | UI | Svelte 5 + Vite + TS | the KEEP design precompiled to React 19 + Vite 8 + TS (ADR-075) | **`built`** — hosted and wired: every screen reads from the broker and every change goes to it, no demo data in a release build; the real-app pass (`RELEASE_VERIFICATION.md`) is a human checklist not yet signed off | Already portable; a webview app (`19_FRONTEND_DELIVERY_SCOPE.md §1`) |
 | Graph | vendored `force-graph` | unchanged | **`planned`** | Canvas, portable |
 | CLI | Node | Rust, single binary | **`built`** — 24 top-level subcommands | No Node runtime required to use the vault |
-| MCP server | Node | Rust, same binary (`credmgr mcp`) | **`built`** — 15 tools | One artefact to sign, one to trust |
+| MCP server | Node | Rust, same binary (`credmgr mcp`) | **`built`** — 22 tools | One artefact to sign, one to trust |
 
 `crates/core` is I/O-free by construction, which is what keeps the access rules exhaustively
 testable on a platform that has no vault on it at all.
@@ -117,20 +120,20 @@ Verified against the manifests, not from the design's wish list:
 | Password hash | `argon2` 0.5 | `keystore` | **Argon2id**, m=256 MiB t=3 p=4 |
 | Memory hygiene | `zeroize` 1.7, `secrecy` 0.10 | every crate that holds a secret | |
 | TOTP | `totp-rs` 5.7 | `core` | RFC 6238, `default-features = false` |
-| IPC | `interprocess` 2 | `brokerd` | **declared and currently unused** — see §5 |
+| IPC | none outside the workspace: `credmgr-ipc` (std, libc, zeroize) | `brokerd`, `cli`, `mcp`, shell | `interprocess` removed by X03 PR-5 (ADR-182) — see §5 |
 | Shell | `tauri` 2 | `apps/desktop/src-tauri` | separate workspace, ADR-035 |
 
 Two entries the previous revision carried are **not** in any manifest and have been removed rather
 than left to be believed: a `keyring` crate (no per-OS keystore dependency exists, because no
 per-OS keystore exists), and the implication that `interprocess` is what carries the transport —
-it is a declared dependency held for the Windows named pipe, and the Unix path is written directly
+it was a declared dependency held for the Windows named pipe and is now removed (X03 PR-5); the Unix path is written directly
 against `std::os::unix::net` so that raw peer-credential syscalls are unambiguous about which file
 descriptor they interrogate.
 
 **Every version above is a generation behind crates.io's latest, deliberately.** ADR-036 records
 why: the current majors pull `block-buffer` and `zeroize_derive` releases whose manifests need
-Cargo's `edition2024` feature, unavailable below Rust 1.85, and the security crates are pinned at
-MSRV 1.78. Re-attempt the latest versions only when that pin moves.
+Cargo's `edition2024` feature, unavailable below Rust 1.85, and the security crates were pinned at
+MSRV 1.78. ADR-178 moved the floor to 1.89 (pin 1.94.1), so re-attempting the latest versions is now possible, as a separate upgrade.
 
 ### 2.2 Memory hygiene — **`partial`**, and one claim retracted
 
@@ -223,7 +226,7 @@ own statement of this tier; the canonical copy is `04_CRYPTO_AND_KEYS.md §2.4`,
   passes Touch ID or the device password, and the passphrase and recovery wraps stay, so a copied folder is exactly
   as attackable as before. Neither the wrap nor the enrolled presence key is in a backup.
 - **While the vault is unlocked,** `credmgrd` holds the root key and every unlocked project key in memory until it
-  locks (idle timeout or `credmgr lock`; the desktop app also locks it when the Mac sleeps, the screen locks or the session switches, but a daemon running without the app does not). It does not lock its memory pages or block debuggers, so software
+  locks (idle timeout or `credmgr lock`; the broker itself locks it when the Mac sleeps, the screen locks or the user leaves the console, through its session-lock helper `credmgr-session-watch` (ADR-188), whether or not the desktop app runs; when that helper is missing, untrusted or cannot observe the session — an SSH start, the Mac App Store edition today, Linux and Windows — `credmgr doctor` says so, and only the idle timeout and the slept-through check lock it). It does not lock its memory pages or block debuggers, so software
   able to read its memory — anything running as root, for example — can read those keys.
 - **Presence checks the person at this Mac, not the folder (K-1, ADR-098).** With a presence key enrolled, reading a
   sealed (Orphaned) entry (rule R0: the sealed store opens only to a native caller with a live presence attestation,
@@ -338,6 +341,10 @@ a human finger — is the one thing a script cannot press; the live check is rec
 Nothing of this exists, and the gap is wider than the keystore: see §5, where Windows has no
 transport either.
 
+When Windows gets a transport it relies on agent tokens and on login binding, not on a bare session token: until its
+process-table arm exists (2.1, `30 §5`) the broker mints unbound logins there and says so (the CLI's
+"this broker does not bind logins" note).
+
 The target design, in full:
 
 - **Preferred:** Windows Hello via `KeyCredentialManager` — a TPM-backed key behind a biometric or
@@ -417,9 +424,11 @@ who the client is — is a security mechanism, not plumbing.
 
 ### 5.1 Unix domain socket — **`built`**
 
-`crates/brokerd/src/server.rs` binds a `UnixListener` at `<vault>/run/broker.sock` and chmods it
-`0600` immediately after bind. The run directory is `0700`, like every directory the vault owns
-(`crates/store/src/atomic.rs::dir_and_file_modes_are_owner_only`). **There is no listening TCP
+`credmgr-ipc`'s `Listener::bind` (since X03 PR-1; it was `crates/brokerd/src/server.rs`) binds a `UnixListener` at
+`<vault>/run/broker.sock` with the umask at `0177` and sets it `0600` (since X03 PR-6, so it is never looser between
+the bind and the chmod). The run directory is `0700`, like every directory the vault owns
+(`crates/store/src/atomic.rs::dir_and_file_modes_are_owner_only`); since PR-6 the broker's lock on `run/broker.lock`
+checks and sets it before anything binds (`36_IPC_CRATE.md §4.4`). **There is no listening TCP
 socket anywhere in `crates/`** — no `TcpListener`, no `TcpStream`, no HTTP client crate. That makes
 ADR-019 (no HTTP surface) and `17_AIRLOCK_AND_LLM.md`'s rule A-1 (no outbound network) properties
 of the code rather than promises about it.
@@ -433,7 +442,7 @@ be identified is closed silently with no error frame.
   `proc_pidinfo(PROC_PIDVNODEPATHINFO)` → the peer's working directory. Exercised on every test run.
 - **Linux:** `getsockopt(SO_PEERCRED)` returns uid, gid and pid in one call, with the working
   directory read from the per-process `cwd` symlink. **Corrected 2026-08-29 — this used to say "it
-  has never been executed," true until this date.** `cargo test --workspace` ran clean (397/397)
+  has never been executed," true until this date.** `cargo test --workspace` ran clean
   on a self-hosted Linux runner, including
   `crates/cli/tests/broker_integration.rs`, which drives a real `server::run` over a real Unix
   socket rather than a hand-constructed `PeerInfo` — the first real exercise of this code path on
@@ -452,10 +461,19 @@ AR-5 in `05_THREAT_MODEL.md §7`, whose own wording is the framing this document
 bound is narrower than previously stated — when *no* token is presented, cwd is not merely an audit
 signal, it is the authority."
 
+**Since ADR-184 (`30_TOKENS_AND_AGENT_SCOPE.md`).** cwd's role shrinks: an agent's scope is its agent token, and cwd
+is the authority only on the token-less fallback while `vault.folderScope` is `scope` (every vault until format 3,
+X17). A login is bound to its process tree through the process table (`ProcessTable`, start times included), on macOS
+and on Linux alike.
+
 ### 5.3 Windows named pipe — **`planned`**
 
-Windows has no transport. `crates/brokerd/src/lib.rs` gates both `peer` and `server` behind
-`#[cfg(unix)]`, so a Windows build of `credmgrd` compiles with no listener in it.
+Windows has no transport. The transport is `credmgr-ipc` (ADR-182, `36_IPC_CRATE.md`); on Windows its
+`sys/windows.rs` refuses every call with `IpcError::Unsupported`, and `credmgrd` and `credmgr` refuse to start there
+before reading anything (exit 78, `32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`). The broker's and the CLI's code is
+type-checked for `x86_64-pc-windows-msvc` by a cross `cargo check` on the self-hosted runner (X05), which proves
+neither a link nor any behaviour; until X14's Windows arms land, that check stops at the keystore's machine-lock file
+and the CLI's clipboard clearer.
 
 The target design, in full:
 
@@ -465,8 +483,8 @@ The target design, in full:
   any SID that is not the owner's**. This is the exact analogue of the `LOCAL_PEERCRED` uid gate and
   must be enforced in code, not merely expressed in the DACL — a DACL is a configuration and the
   check is an invariant.
-- The `interprocess` crate is already a declared dependency of `credmgr-brokerd` for precisely this,
-  and is currently unused.
+- The pipe will be written in `credmgr-ipc` (ADR-182) against the Windows API directly; no outside IPC
+  crate is used (`interprocess` was removed by X03 PR-5).
 - The peer's working directory has no cheap Windows equivalent, so the target design will treat
   cwd resolution as unavailable there. **This is a real narrowing, not a formality** — on the
   platforms where cwd resolves, an untokened agent connection landing inside a registered
@@ -554,8 +572,8 @@ mirrors it under the same drift guard as the vault path. The broker's diagnostic
 users will paste them into a bug report: a line holds a timestamp, the pid, an event kind, op labels
 from the broker's own dispatch table, static error codes, durations and version facts — no entry
 names, no node names, no values, no paths, no tokens. `credmgr status --log` prints where it is. Do
-not mistake the audit log for one: that is vault data, hash-chained and built, with a twelve-month
-retention that `03_DATA_MODEL.md §9` specifies and nothing implements. The launchd agent's stdout and
+not mistake the audit log for one: that is vault data, hash-chained and built, with no
+purge: the full chain is kept (ADR-174 item 13, `03_DATA_MODEL.md §9`). The launchd agent's stdout and
 stderr go to `/dev/null` (ADR-159 amendment, 2026-11-20); the `brokerd.log` and `brokerd.err.log` files
 earlier builds wrote in the same macOS folder were uncapped and carried the vault path, and the next
 "Start at login" install deletes them.
@@ -603,23 +621,20 @@ which of the two it achieved, and §4.5 is the mechanism that will let it.
 
 ### 8.1 The toolchain split — **`built`**
 
-`crates/` is pinned to Rust **1.78** and `apps/desktop/src-tauri` to current stable, in two separate
-Cargo workspaces with two lockfiles. This is not untidiness: Tauri 2 pulls `idna_adapter` via `url`,
-whose manifest requires Cargo's `edition2024` feature, unavailable below 1.85. The security crates
-keep the old pin because they ship as long-lived signed binaries where reproducibility matters most;
-the desktop shell already tracks a fast-moving GUI toolkit and gains nothing from an artificially old
-compiler. **Do not merge the two workspaces without re-solving this** (ADR-035).
+Both `crates/` and `apps/desktop/src-tauri` are pinned to Rust **1.94.1** (ADR-178; `crates/`'s minimum supported
+version is 1.89), in two separate Cargo workspaces with two lockfiles. Until ADR-178 (2026-11-30) `crates/` was pinned
+to 1.78 because Tauri 2 pulls `idna_adapter` via `url`, whose manifest requires Cargo's `edition2024` feature,
+unavailable below 1.85, and the shell could not share that pin. The split now stays for the separate lockfiles (the
+security crates' `cargo deny` result does not see Tauri's graph). **Do not merge the two workspaces without
+re-solving this** (ADR-035, ADR-178 item 4).
 
-### 8.2 The CI matrix — declared, and **never run**
+### 8.2 The CI matrix — run twice on hosted runners, none now
 
-`.github/workflows/build.yml` declares `{macos-14, windows-latest, ubuntu-22.04} × {1.78.0, stable}`
-for the crates workspace and the three OSes for the desktop app. It is `workflow_dispatch`-only, per
+`.github/workflows/build.yml` declares (read 2026-11-30) `{macos-15, ubuntu-22.04} × {1.94.1, stable}`
+for the crates workspace — Windows was removed on 2026-09-24 and returns with the named-pipe transport (§5.3) — and `{macos-15, windows-latest, ubuntu-22.04}` for the desktop app. It is `workflow_dispatch`-only, per
 the portfolio CI policy that build jobs never trigger on a git event while security jobs run freely.
 
-**It has zero runs.** `gh run list --workflow=build.yml` returns an empty list (2026-08-18). Under
-that same policy's rule that a gate which has never run has not passed, the three-OS matrix is a
-declaration, not evidence — and it is the single cheapest thing anyone could do to convert most of
-this document's "compiles but never executed" claims into either a green result or a real bug.
+**What it has done.** The first run (2026-09-24, `35967163459`) built the desktop app on macOS, Linux and Windows and failed to compile the crates on Windows (`crate::peer` and the MCP transport are Unix-socket only); the recorded run of 2026-11-01 (`41243452910`, `v2/BUILD_LOG.md` Session 33) was green on all 7 jobs. Between them the crates tests passed on macOS and Ubuntu (Session 28, run `35969837662`, and Session 33); no broker, CLI or keystore code has run on Windows, so this document's "compiles but never executed" claims about Windows stand. Hosted jobs have not started since (billing, register status block 2026-11-27), and the run history was not re-read on 2026-11-30.
 Security jobs, by contrast, do run: the isolation suite, `cargo deny`, `cargo audit`, Semgrep and
 both secret guards execute on every push to `main`, on every pull request, and on a weekly
 schedule floor (`.github/workflows/security.yml`).
@@ -649,7 +664,7 @@ Two prerequisites are outstanding and are not merely paperwork. An Apple Develop
 code-signing certificate are open item **O-3** and accepted risk **K-4** — an operator purchase,
 needed before any binary ships. And the app's own start-time self-verification
 (`21_RELEASE_AND_INTEGRITY.md §3`) will need a **signature primitive this workspace does not
-contain**: `crates/core` has X25519 and HMAC-SHA256 and no Ed25519, no EdDSA, nothing that verifies
+contain**: `crates/core` has X25519, HMAC-SHA256 and the verify-only P-256 presence check (ADR-098), and no Ed25519, no EdDSA, nothing that verifies
 a detached signature. Any plan that assumes signing primitives are already available is wrong.
 
 ---
@@ -759,11 +774,10 @@ the six crate manifests for §2.1's versions.
 `apps/desktop/src-tauri/tests/drift_guards.rs::the_per_platform_vault_defaults_still_match_crates_store`
 and `::the_socket_path_rule_still_matches_crates_store`.
 `crates/brokerd/tests/isolation.rs` runs I-1…I-25 and I-27…I-29 (there is no I-26); **I-10 is implemented nowhere** (K-1), for the
-presence reason §3 gives (and ADR-098's note there). `cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03); the last full run recorded: 571 passing, 0 failing, 41 test binaries (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test binaries as of 2026-09-13, run
-`34743281942`; 397 passing, 33 test binaries, verified 2026-08-18).
+presence reason §3 gives (and ADR-098's note there). Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 
-**Verification of the never-run claim.** `gh run list --workflow=build.yml` returned an empty list
-on 2026-08-18. Re-run it before trusting §8.2 — it is the one fact in this document that can change
+**Verification of §8.2.** The two runs above come from `v2/BUILD_LOG.md` (Sessions 28 and 33); the earlier "zero runs"
+finding (`gh run list --workflow=build.yml` empty on 2026-08-18) was true on that date and has since been overtaken. Re-run `gh run list --workflow=build.yml` before trusting §8.2 — it is the one fact in this document that can change
 without any file in the repository changing.
 
 **Figure.** §4.5's `platform-surface-built-vs-planned` — `tools/docgen`, `kind: "system_map"` (see

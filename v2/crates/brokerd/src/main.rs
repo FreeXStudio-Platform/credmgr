@@ -12,26 +12,23 @@
 //! "unbootstrapped mode", just the normal empty case), and serves the
 //! socket.
 //!
-//! **The start-up keystore is an inert placeholder, on purpose** (built from
-//! an empty passphrase). Nothing here knows the passphrase at start, and
-//! nothing needs to: `vault.unlock {passphrase}` builds the real keystore
-//! per request, proves it against `keys/root.wrap.pass`, loads and verifies
-//! the vault from disk, and keeps only the unwrapped root key, resident until
-//! `vault.lock` (ADR-063 as amended — the passphrase keystore itself is
-//! dropped at once, and never replaces this placeholder). Until 2026-09-24
-//! the unlock path used this placeholder directly and refused every real
-//! passphrase. `packaging/com.credmgr.brokerd.plist` is the launchd unit.
+//! **No keystore is built at start** (design 29, register X06 step 2).
+//! Nothing here knows the passphrase at start, and nothing needs to:
+//! `vault.unlock {passphrase}` opens `keys/root.wrap.pass` with the plain
+//! passphrase-wrap functions per request, loads and verifies the vault from
+//! disk, and keeps only the unwrapped root key, resident until `vault.lock`
+//! (ADR-063 as amended). Until 2026-11-30 an inert keystore built from an
+//! empty passphrase stood here as a placeholder; it never opened anything.
+//! `packaging/com.credmgr.brokerd.plist` is the launchd unit.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use secrecy::SecretBox;
-
 use credmgr_brokerd::diag_log::{self, Value as Diag};
 use credmgr_brokerd::server;
 use credmgr_brokerd::state::BrokerState;
-use credmgr_keystore::software::SoftwareKeystore;
+use credmgr_ipc::{BrokerLock, Endpoint, IpcError, Listener, ListenerOptions};
 use credmgr_store::paths::VaultPaths;
 
 /// The build stamp `build.rs` writes from the release script's environment
@@ -79,13 +76,44 @@ fn kind_label(e: &std::io::Error) -> &'static str {
     }
 }
 
-/// Whether something is answering on `socket` — the same test `server::run`
-/// uses (Review M4) to decide that a broker already serves this vault.
-fn broker_is_serving(socket: &std::path::Path) -> bool {
-    socket.exists() && std::os::unix::net::UnixStream::connect(socket).is_ok()
+/// The `exit` line and the message for a server error, by the error's kind only (ADR-159).
+fn server_error_exit(e: &std::io::Error) -> ExitCode {
+    let reason = match e.kind() {
+        std::io::ErrorKind::AddrInUse => "another_broker_serving",
+        std::io::ErrorKind::PermissionDenied => "permission_denied",
+        std::io::ErrorKind::NotFound => "not_found",
+        _ => "io_error",
+    };
+    diag_log::event("exit", &[("reason", Diag::Str(reason))]);
+    eprintln!("credmgrd: server error ({reason})");
+    ExitCode::FAILURE
+}
+
+/// X03 PR-6: the `exit` line for a failure of the endpoint, the broker lock or the bind. The reason is
+/// `another_broker_serving`, `run_dir_unsafe`, or the I/O kind's as [`server_error_exit`] names it; the message is
+/// the error's own text, which carries no path (ADR-159).
+fn ipc_start_exit(e: IpcError) -> ExitCode {
+    let reason = match &e {
+        IpcError::AlreadyServing => "another_broker_serving",
+        IpcError::RunDirUnsafe(_) => "run_dir_unsafe",
+        IpcError::Io(io) => match io.kind() {
+            std::io::ErrorKind::PermissionDenied => "permission_denied",
+            std::io::ErrorKind::NotFound => "not_found",
+            _ => "io_error",
+        },
+        _ => "io_error",
+    };
+    diag_log::event("exit", &[("reason", Diag::Str(reason))]);
+    match e {
+        IpcError::Io(_) => eprintln!("credmgrd: server error ({reason})"),
+        other => eprintln!("credmgrd: {other}"),
+    }
+    ExitCode::FAILURE
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    refuse_to_start_on_windows();
     if matches!(std::env::args().nth(1).as_deref(), Some("--version" | "-V")) {
         println!("{}", version_line());
         return ExitCode::SUCCESS;
@@ -131,6 +159,14 @@ fn main() -> ExitCode {
         ],
     );
 
+    // `<vault>/run/broker.sock`, the path `paths.run_socket()` names (E-1). Refused when the path is longer than
+    // the system's socket paths (E-2, X03 PR-6); on Windows the transport is not built before 2.1 and the broker
+    // stops here (X03, ADR-182).
+    let endpoint = match Endpoint::for_vault_dir(paths.root()) {
+        Ok(endpoint) => endpoint,
+        Err(e) => return ipc_start_exit(e),
+    };
+
     // Directory layout only — `run/` (`0700`) must exist before the socket
     // can bind; every other subdirectory is created lazily by whichever
     // write first needs it (`atomic::write`'s own behavior, unchanged here).
@@ -147,23 +183,19 @@ fn main() -> ExitCode {
     // unlock runs it again, so a failure here is reported but does not stop the
     // daemon from serving `vault.status` and the rest.
     //
-    // Two guards keep this from hurting a rotation that is still running. A
-    // broker already serving this vault owns recovery — a second daemon must
-    // not touch the vault at all; `server::run` is about to refuse it (Review
-    // M4). And the recovery itself runs under the per-vault lock, so even a
-    // daemon that starts in the instant before the first one binds its socket
-    // waits for a rotation in progress instead of deleting its half-written
-    // stage as a crash leftover (the ADR-076 review's P2).
+    // Two guards keep this from hurting a rotation that is still running. X03 PR-6 (doc 36 §4.4, §5): the broker
+    // holds `run/broker.lock` for its life, taken here, before recovery, after the vault and run folders are
+    // checked (P-1…P-3); a second broker of this vault waits up to 2 s for it and then exits
+    // `another_broker_serving` without touching the vault. (Before PR-6 a connect test stood here, and two brokers
+    // starting together could both pass it.) And the recovery itself runs under the per-vault rotation lock, so it
+    // waits for a rotation in progress instead of deleting its half-written stage as a crash leftover (the ADR-076
+    // review's P2) — which still covers a broker older than PR-6, which takes no broker lock.
     let state_dir = credmgr_store::paths::default_state_dir();
-    if broker_is_serving(&paths.run_socket()) {
-        diag_log::event(
-            "recovery",
-            &[("result", Diag::Str("left_to_running_broker"))],
-        );
-        eprintln!(
-            "credmgrd: a broker is already serving this vault — leaving rotation recovery to it."
-        );
-    } else {
+    let lock = match BrokerLock::acquire(&endpoint, credmgr_ipc::BROKER_LOCK_WAIT) {
+        Ok(lock) => lock,
+        Err(e) => return ipc_start_exit(e),
+    };
+    {
         let recovery = BrokerState::recover_interrupted_rotation_at(&paths, &state_dir);
         let label = match &recovery {
             Ok(credmgr_store::rotation::Recovery::Nothing) => "nothing",
@@ -195,18 +227,27 @@ fn main() -> ExitCode {
         }
     }
 
-    // Placeholder — see the module doc above for exactly what this does and
-    // does not cover. `default_state_dir()` matches what
-    // `BrokerState::begin_init`'s own throwaway keystore uses, so the two
-    // never disagree about where the software counter files live.
-    let placeholder_keystore = SoftwareKeystore::new(
-        SecretBox::new(Box::default()),
-        credmgr_store::paths::default_state_dir(),
+    let state = Arc::new(BrokerState::daemon(paths.clone()));
+    // X09 (`32 §4`, ADR-188): the session-lock observer, started and supervised beside the listener; it never
+    // blocks start-up, and a missing or failed one only means the idle timer and SL-3 lock alone.
+    let watch = credmgr_brokerd::session_watch::start_for_daemon(&state);
+    diag_log::event("session_watch", &[("state", Diag::Str(watch.word()))]);
+
+    // Design 29 R18: what this machine can do now, found once before listening, never prompting. Backend names
+    // and outcome words only (ADR-159); a backend that fails its self-test is reported and not used.
+    let report = state.run_startup_probe();
+    diag_log::event(
+        "keystore_probe",
+        &[
+            ("device", Diag::Str(report.device_summary().as_str())),
+            (
+                "device_backend",
+                Diag::Str(report.device.first().map_or("none", |d| d.backend)),
+            ),
+            ("seal", Diag::Str(report.seal_summary().as_str())),
+            ("anchor", Diag::Str(report.anchor_summary().as_str())),
+        ],
     );
-    let state = Arc::new(BrokerState::new(
-        Box::new(placeholder_keystore),
-        paths.clone(),
-    ));
 
     // No start-up load of an existing vault: `verify_and_load_vault` needs
     // the root key to check the registry's HMAC, and the first
@@ -220,23 +261,30 @@ fn main() -> ExitCode {
         );
     }
 
+    let listener = match Listener::bind(&endpoint, lock, ListenerOptions::default()) {
+        Ok(listener) => listener,
+        Err(e) => return ipc_start_exit(e),
+    };
     println!("credmgrd: listening on the broker socket");
     diag_log::event("listening", &[]);
-    match server::run(state, &paths.run_socket()) {
+    match server::run(state, listener) {
         Ok(()) => {
             diag_log::event("exit", &[("reason", Diag::Str("listener_closed"))]);
             ExitCode::SUCCESS
         }
-        Err(e) => {
-            let reason = match e.kind() {
-                std::io::ErrorKind::AddrInUse => "another_broker_serving",
-                std::io::ErrorKind::PermissionDenied => "permission_denied",
-                std::io::ErrorKind::NotFound => "not_found",
-                _ => "io_error",
-            };
-            diag_log::event("exit", &[("reason", Diag::Str(reason))]);
-            eprintln!("credmgrd: server error ({reason})");
-            ExitCode::FAILURE
-        }
+        Err(e) => server_error_exit(&e),
     }
+}
+
+/// FC-2 (`docs/36_IPC_CRATE.md §6.2`, `docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): credmgrd does not run on
+/// Windows before 2.1. Called as the first statement of `main`, before any file, socket, environment variable or
+/// argument is read; it never returns. The library refusals behind it are a second wall, not the first. Removed in
+/// the 2.1 port, once the Windows arms are implemented. Its return type is `()`, not `!`, so the rest of `main`
+/// stays reachable code to the compiler on every target.
+#[cfg(windows)]
+fn refuse_to_start_on_windows() {
+    eprintln!(
+        "credmgrd does not run on Windows before CredMgr 2.1 (docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1)"
+    );
+    std::process::exit(78);
 }

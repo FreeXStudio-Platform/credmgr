@@ -11,7 +11,7 @@ surface: repo
 last_reviewed: 2026-08-18
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected again 2026-11-30 (register row D25, third pass) and 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18, after the freeze on this document was lifted. The previous stamp (Approved
      With Known Risks @ d15a5c7 on 2026-08-04, reconciled 2026-08-10 under ADR-052) attested to
      a body written almost entirely in the present tense, describing screens, a design system
@@ -54,19 +54,17 @@ the design's own hand-written canvas (`apps/desktop/src/design/logic/graph.js`, 
 > graph, tree and inspector, an entry's detail with its fields, Add entry, the review tray, nodes with their
 > policy, seal and restore, grants, the audit trail, Verify, Doctor, Back up, root-key rotation, settings and
 > About. There is no demo data and no local-only write path in a release build. The bridge beneath reaches
-> **all 53 of the broker's operations** — eight hand-written (`vault.status`, `vault.unlock`,
+> **every operation the broker dispatches** — eight hand-written (`vault.status`, `vault.unlock`,
 > `vault.gate_verify`, `vault.lock`, `whoami`, `graph.snapshot`, `entry.list`, `entry.reveal`, `ADR-057`) and
-> forty-five generated (`ADR-062`; five added for `ADR-071`…`ADR-073`, `maintenance.rotate_root` for `ADR-076`,
-> five for `ADR-078`), with a typed client in `apps/desktop/src/lib/bridge.ts` — holding the session token in
-> Rust and never returning it to the webview — and the shell's own three commands: the concealed clipboard
+> the rest generated (`ADR-062`, extended with each later op), with a typed client in `apps/desktop/src/lib/bridge.ts` — holding the session token in
+> Rust and never returning it to the webview — and the shell's own commands: the concealed clipboard
 > (`entry_copy`, `copy_text`) and the local bulk-paste preview (`fields_preview`), plus lock-on-sleep
 > (`02_ARCHITECTURE.md §6.2`). In the section headings below, `planned` was written when a screen was
 > *not yet wired to the vault*; read it as **`built` in the app, with its real-app result recorded in
 > `RELEASE_VERIFICATION.md`**, except for the pieces this callout lists as absent.
 > **Where the shipped app differs from this specification** (`apps/desktop/design-upstream/PROVENANCE.md`, "Deliberate
 > changes"; **updated 2026-11-06:** Settings → Agents and the per-node security level control are now built, ADR-140 and
-> ADR-143; the machine lock is defined and not built, ADR-144; the duress code is dropped, ADR-145): the machine lock, the duress code, content search
-> (search matches names only) and `--age` export are **not in the app** (no backing feature); there is no
+> ADR-143; the machine lock is built for the macOS file tier and has a Settings control, ADR-165; the duress code is dropped, ADR-145; content search is built, `search.content`, ADR-132): the duress code and `--age` export are **not in the app** (no backing feature); there is no
 > re-parent dialog and no approval prompt (no control calls `node.reparent` or `vault.approval_decide`; the CLI has
 > `credmgr node reparent`); since ADR-098 the operations that need a person present (grant creation, the full audit
 > record, a TOTP field's seed, root-key rotation, a registry rebuild, opening a sealed entry) are sent for real and
@@ -90,6 +88,10 @@ pass of `RELEASE_VERIFICATION.md` has not been done) — the three sentences bel
 and the Pass 2 adversarial review, and every later section in this document exists to keep them
 true once a screen is wired.
 
+**Verified 2026-11-30 (D25):** the Lite and Pro modes exist and, per the in-app help (`design/logic/help-data.js`,
+"Lite and Pro mode"), backup, integrity checking and revoking a grant are available in both. That auto-lock runs in both modes was not
+checked; the three sentences themselves are design principle, not a testable claim.
+
 Three sentences that will decide every later argument:
 
 1. **The vault is a map, not a list.** The home screen will show structure. Values will always
@@ -101,7 +103,7 @@ Three sentences that will decide every later argument:
 
 ---
 
-## 2. The shell — **`planned`**
+## 2. The shell — **`built`**
 
 The hosted design (`v2/apps/desktop/src/design/`, `ADR-075`) renders a shell today; what it
 shows comes from the broker where the status callout above names it, and nothing it writes reaches the
@@ -156,9 +158,9 @@ the owning node.
 
 ---
 
-## 3. Node states, expressed without colour — **`planned`**
+## 3. Node states, expressed without colour — **`partial`**
 
-**`planned`** as a rendering. Some of the underlying data already exists: `graph.snapshot`
+**`partial`** as a rendering: the canvas draws the normal, selected, locked, 2FA and orphaned states (`apps/desktop/src/design/logic/graph.js`); the two health rows are not drawn from data. Some of the underlying data already exists: `graph.snapshot`
 (built, `19_FRONTEND_DELIVERY_SCOPE.md §4`) already carries `gate.twofa` (`none` / `enrolled` /
 `required`) and `counts`, which the "2FA required" and orphan rows below will read from directly.
 `health` is `null` in every response today — no integrity or expiry computation exists behind
@@ -175,7 +177,7 @@ target design in full.
 | integrity failure | count in `--danger` | ring recoloured `--danger` |
 | orphaned | dashed row, hatched | dashed hatched node, docked bottom-left |
 
-## 4. The hover card — exactly two numbers — **`planned`**
+## 4. The hover card — exactly two numbers — **`built`**
 
 ```
         ┌──────────────────┐
@@ -199,9 +201,9 @@ not enumerated.
 
 ---
 
-## 5. Pro and Lite — **`planned`**
+## 5. Pro and Lite — **`partial`**
 
-**`planned`.** Neither "Lite" nor "Pro" appears anywhere in `v2/crates/` — mode is a pure UI
+**`partial`.** The Lite/Pro toggle exists in Settings (`apps/desktop/src/design/screens/S12-settings.html`) and gates grant creation (`logic/settings.js`); the rest of the table below is not verified control by control. Neither "Lite" nor "Pro" appears anywhere in `v2/crates/` — mode is a pure UI
 feature-gate with no backend representation, by design: the broker enforces capabilities and node
 scope, never a product tier. One toggle, `Settings → Mode`, will decide which controls a screen
 offers, and switching will be instant, non-destructive, and will never hide data — only controls.
@@ -239,7 +241,7 @@ Pro's will add: Nodes · Grants · Agents · Maintenance · Audit · Advanced.
 
 ---
 
-## 6. Search, and the removal of the noisy palette — **`planned`**
+## 6. Search, and the removal of the noisy palette — **`partial`**
 
 ### 6.1 What V1 did wrong
 
@@ -264,16 +266,23 @@ node. No command, operation, or setting will ever appear in search results.
 
 | | locked | unlocked |
 |---|---|---|
-| node labels | ✅ | ✅ |
-| entry **names** | ✅ (plaintext manifest) | ✅ |
-| field **labels** | ❌ | ✅ |
-| note text | ❌ | ✅ |
-| **values** | ❌ never | ❌ **never, in either state** |
+| node labels | ✅ | ✅ (a front-end filter, `design/logic/search.js`) |
+| entry **names** (and aliases, ADR-121) | ✅ (plaintext manifest) | ✅ |
+| field **labels** | ❌ | ❌ (neither `search` nor `search.content` reads a label) |
+| note text | ❌ | ❌ (neither op reads a note) |
+| **values**, by the name search | ❌ never | ❌ never |
+| **values**, by content search (`search.content`, ADR-132) | ❌ `vault_locked` | ✅ ids and names only, never a value or snippet; see below |
 | orphaned entries | by name only, never previewable | by name only, never previewable |
 
-Values will never be indexed and never searched. A search that matched on a value would be a
-side-channel that reveals secrets to anyone who can type — the row above is a hard limit, not a
-scoping choice a later screen can loosen.
+The name search (`search`, `entry.search`) never indexes or reads a value. **Content search is built** (ADR-132,
+`crates/brokerd/src/ops/stable_ops.rs::content_search`, checked 2026-11-30): `search.content {term, node?}` matches the
+term inside field values on the broker side and answers only `{node, id, name}` per hit and a `truncated` flag. It needs
+the `reveal` capability and an unlocked vault, never matches a stored 2FA seed, skips a node whose names the caller may not
+see and a node asking for a second factor, asks the person to confirm as for a critical reveal, takes a term of 3 to 200
+characters and is rate-limited per caller (12 calls per 60 seconds, ADR-132; the constants are in `stable_ops.rs`). It is
+not on the MCP surface, and the shipped app's search box does not call it (`searchContent` is defined in `lib/bridge.ts` and has no
+caller in `apps/desktop/src/` outside it, 2026-11-30). What stays a hard limit is the answer: a search never returns a
+value, so it cannot reveal one to anyone who can type; a screen cannot loosen that.
 
 **Operations will live in their own panel** (Pro only): `⌘⇧O`, or `Settings → Operations`. It
 will be a proper full-height list — a large, clickable inventory with a one-line description
@@ -300,7 +309,7 @@ replacement for the button.
 
 ---
 
-## 7. Adding a credential — **`planned`**
+## 7. Adding a credential — **`built`**
 
 One flow that will be reachable from the inspector button, search, `N`, or the node context menu.
 The field-level mechanics this flow wraps — the add-field control, the bulk grammar, the preview
@@ -345,7 +354,7 @@ Step 3  ┌ PREVIEW ────────────────────
 - Values will never be echoed to the shell, never logged, never placed in a URL, and the whole
   add flow will be excluded from screen-capture where the OS permits it.
 
-## 8. Revealing a value — **`planned`**
+## 8. Revealing a value — **`built`**
 
 Masked by default per field type (`08_FIELD_MODEL.md §6`). Reveal will be per field, never per
 entry.
@@ -357,7 +366,7 @@ should be the easier one.
 
 Every reveal will write an audit record. Copy will write one too.
 
-### 8.1 A `totp-seed` field will reveal as a live code, not raw text — **`planned`**, gated on `partial` backend work
+### 8.1 A `totp-seed` field will reveal as a live code, not raw text — **`built`**
 
 A field whose type infers as `totp-seed` (`08_FIELD_MODEL.md §6`, `03_DATA_MODEL.md §5`) will not
 reveal the way every other field does. `07_TWO_FACTOR.md §6` names this document, by section, as
@@ -392,7 +401,7 @@ say so rather than fail silently:
 
 ---
 
-### 8.2 The six unmasked types skip the dots, never the gate — **`planned`**
+### 8.2 The six unmasked types skip the dots, never the gate — **`built`**
 
 §8's generic reveal flow (`Reveal` → gate → 20-second window → re-mask) presumes there is
 something masked to unmask. `08_FIELD_MODEL.md §6.1`'s table names six `FieldType`s that are
@@ -419,7 +428,7 @@ sensitivity
 border (§8.3) still renders at the `high` tier — sensitivity and masking are independent axes,
 and this is the type that proves it.
 
-### 8.3 Sensitivity will render as a border, not a label — **`planned`**
+### 8.3 Sensitivity will render as a border, not a label — **`built`**
 
 None of the four sensitivity tiers (`low`/`medium`/`high`/`critical`) has a stated UI treatment
 today; §7's preview mockup shows only a bare, unexplained `crit ▾` abbreviation. The design system
@@ -441,7 +450,7 @@ in `08_FIELD_MODEL.md §6.3` ("the UI does not allow lowering sensitivity below 
 confirm"), not the display treatment — the two are different things and this document previously
 conflated them by showing only one.
 
-### 8.4 Entry detail — viewing and editing a saved entry — **`planned`**
+### 8.4 Entry detail — viewing and editing a saved entry — **`built`**
 
 The single most load-bearing screen in the product, and the one this document did not previously
 specify: what a user sees after opening an entry that already exists. Reached from the inspector
@@ -481,7 +490,7 @@ fail (§7).
 
 ---
 
-## 9. Nodes: add and remove — **`planned`**
+## 9. Nodes: add and remove — **`built`**
 
 `Settings → Nodes`, and the canvas context menu.
 
@@ -560,7 +569,7 @@ product: typed confirmation, 2FA, presence, and a 10-second cooling delay with a
 
 ---
 
-## 10. Grants (Pro) — **`planned`**, over a **`partial`** backend
+## 10. Grants (Pro) — **`built`**
 
 Will be created by dragging node → node on the canvas, or `Settings → Grants → New`.
 
@@ -593,7 +602,7 @@ offers to set Touch ID up. Agents can never hold a proof.
 
 ---
 
-## 11. Lock and unlock — **`planned`**, over a `partial` node-lock and approval backend
+## 11. Lock and unlock — **`built`**
 
 **Locked screen** — no vault contents, no node names, no counts. Vault name, a keyhole, and
 the unlock control. (The graph will render while *locked* in-session; the *lock screen itself*
@@ -639,7 +648,7 @@ will stay locked. It times out in 120 s, defaulting to deny — already true tod
 
 ---
 
-## 12. First run — **`planned`**
+## 12. First run — **`built`**
 
 Five screens are planned, and the flow will not let a user skip the two that matter.
 
@@ -647,7 +656,12 @@ Five screens are planned, and the flow will not let a user skip the two that mat
 2. **Protect it** — a passphrase (**mandatory**, it is the only portable escrow). Touch ID is optional and is
    set up afterwards in Settings → Security (ADR-098); the first-run flow does not enrol it.
 3. **Recovery code** — will be shown once, must be confirmed transcribed. The flow will not
-   continue otherwise.
+   continue otherwise. Confirming it writes the vault, which takes up to a minute; while that runs the screen shows
+   an indeterminate progress status (a hairline pulsing bar, the line "Creating your vault…" and a caption that says
+   it can take up to a minute and why). The card is marked `aria-busy`; the announcement for assistive technology comes from a separate, always-present,
+   visually hidden polite live region outside that card (a live region inside a busy element is not read out), the
+   primary button and "Skip for now" are disabled, and the bar stops pulsing under reduced motion. On failure the
+   status is removed and the form is usable again with the existing error line (**`built`**, 2026-11-27).
 4. **Two-factor** — enrol the global gate, confirm one code, receive 10 recovery codes.
    *Skippable*, with the consequence stated plainly, and a persistent Pro banner until done.
 5. **Your first nodes** — will offer `global` (created automatically) and a node per detected
@@ -667,6 +681,9 @@ escape.
 
 ## 13. States that must be designed, not improvised — **`planned`**
 
+**Verified 2026-11-30 (D25), by searching `apps/desktop/src/design/`:** the "Nothing matches" (search) and "No entries in this node" (inspector)
+empty states exist. The other empty, loading, error and denied states in the table were **not verified**; their wording above is the specification, not a record of the app.
+
 Every view specifies four states. A missing empty state will be a bug.
 
 | View | Empty | Loading | Error | Denied |
@@ -680,6 +697,10 @@ Every view specifies four states. A missing empty state will be a bug.
 ---
 
 ## 14. Accessibility — non-negotiable — **`planned`**
+
+**Verified 2026-11-30 (D25), by searching `apps/desktop/src/design/`:** `prefers-reduced-motion` is honoured in `app.css`, and a worktree view
+("full parity with the graph") exists. The `<ul role="tree">` mirror, the contrast ratios, the 26 px and 34 px hit targets, the tab order and the
+accessible name of the hover card were **not verified** here; `ACCESSIBILITY.md` is the document that tracks them.
 
 - **The canvas will not be the only way to do anything.** Every graph action will have a
   tree/menu equivalent, including creating grants. A canvas-only feature will be a bug.
@@ -696,6 +717,9 @@ Every view specifies four states. A missing empty state will be a bug.
   (`"linux, 12 entries, 3 two-factor items"`).
 
 ## 15. Responsive — **`planned`**
+
+**Verified 2026-11-30 (D25):** `apps/desktop/src/design/app.css` has the two breakpoints, at 1180 px (the rail becomes an overlay sheet) and 820 px (the inspector slides
+over from the right). That the tree view becomes the default below 820 px, and the fit-to-view and larger hit radii of the graph, were **not verified**.
 
 | Width | Layout |
 |---|---|
@@ -764,12 +788,7 @@ pass.
 `design/graph-engine/VAULT_GRAPH_SPEC.md` and the vendored, sha384-pinned `force-graph@1` engine —
 all confirmed present on disk in this pass.
 
-**Tests.** `cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03); the last full run recorded: 571 passing, 0 failing, 41 test binaries, exit 0 (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test binaries on 2026-09-13, run
-`34743281942`; 397 passing, 33 test binaries, verified 2026-08-18) — the broker-side evidence for every "built" claim above. `apps/desktop/src-tauri`:
-40 passing, 0 failing on 2026-08-18; 65 passing, 0 failing on 2026-09-24, after `ADR-062`
-(`19_FRONTEND_DELIVERY_SCOPE.md §12`); 186 tests listed in 12 test executables on 2026-10-03 — not part of the
-workspace count (`ADR-035`). The front end itself (`apps/desktop`): 550 unit tests pass (21 files, vitest,
-2026-10-03); the end-to-end specs list 552 tests (276 specs × WebKit and Chromium) and the real-broker suite 66.
+**Tests.** Test counts are not stated here: `v2/scripts/gates.sh` runs the suites (the workspace; the shell in `apps/desktop/src-tauri`, a separate workspace, `ADR-035`; the front end in `apps/desktop`) and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 
 **Verification.** `python3 -m tools.docgen.cli build v2/docs/09_UI_UX_SPEC.md --formats
 html,json`. `python3 -m tools.corpus_check crossrefs` proves every `NN_NAME.md §S` reference

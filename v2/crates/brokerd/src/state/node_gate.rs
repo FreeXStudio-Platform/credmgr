@@ -14,15 +14,6 @@ impl BrokerState {
         node_id != GLOBAL_ID && self.is_gate_confirmed(node_id)
     }
 
-    /// The gate scope whose code opens `node_id`: its own when it has one, else the vault's.
-    pub fn gate_scope_for_node(&self, node_id: &str) -> String {
-        if self.node_has_own_gate(node_id) {
-            node_id.to_string()
-        } else {
-            super::GATE_SCOPE_VAULT.to_string()
-        }
-    }
-
     /// Remove `scope`'s gate (confirmed or half-enrolled), its pending re-enrolment and its elevation, and
     /// write the vault through. For a holder who has just proved the factor being removed. Returns whether
     /// a confirmed gate was in force.

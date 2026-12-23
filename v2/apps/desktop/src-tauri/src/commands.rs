@@ -323,6 +323,8 @@ pub async fn vault_unlock_with_at(
     if let Some(m) = &method {
         params.insert("method".into(), Value::String(m.clone()));
     }
+    // Doc 30 B-1 (X08): every call comes from this process, so its login is bound to it alone.
+    params.insert("bind".into(), Value::String("self".into()));
     let mut value = dispatch_at(
         session,
         socket.clone(),
@@ -345,7 +347,7 @@ pub async fn vault_gate_verify_at(
         session,
         socket.clone(),
         "vault.gate_verify",
-        json!({ "code": code }),
+        json!({ "code": code, "bind": "self" }),
     )
     .await?;
     if session.capture_token(&mut value) {
@@ -371,6 +373,7 @@ pub async fn vault_recover_at(
     if let Some(c) = code {
         params.insert("code".into(), Value::String(c));
     }
+    params.insert("bind".into(), Value::String("self".into()));
     let mut value = dispatch_at(session, socket, "vault.recover", Value::Object(params)).await?;
     session.capture_token(&mut value);
     Ok(value)
@@ -664,6 +667,136 @@ pub async fn agent_apply(
         .map_err(|e| {
             BridgeError::bridge("worker_failed", format!("the write did not complete: {e}"))
         })?
+}
+
+/// 30 A-8: what connecting `node` for `client` would change, drawn before any token exists. Local; issues nothing.
+#[tauri::command]
+pub async fn agent_project_plan(
+    client: String,
+    node: String,
+    folder: Option<String>,
+) -> Result<Value, BridgeError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::agents::project_plan(&client, &node, folder.as_deref())
+    })
+    .await
+    .map_err(|e| BridgeError::bridge("worker_failed", format!("the plan did not complete: {e}")))?
+}
+
+/// What [`agent_project_connect`] was asked: the client, the node, the project folder, the token's capabilities and
+/// lifetime, and the plan token the diff carried.
+pub struct ProjectConnect {
+    pub client: String,
+    pub node: String,
+    pub folder: Option<String>,
+    pub capabilities: Vec<String>,
+    pub expires: Option<i64>,
+    pub token: String,
+}
+
+/// Socket-injected core of [`agent_project_connect`].
+pub async fn agent_project_connect_at(
+    session: &Session,
+    socket: PathBuf,
+    ask: ProjectConnect,
+) -> Result<Value, BridgeError> {
+    let ProjectConnect {
+        client,
+        node,
+        folder,
+        capabilities,
+        expires,
+        token,
+    } = ask;
+    {
+        let (client, node, folder, token) =
+            (client.clone(), node.clone(), folder.clone(), token.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::agents::project_unchanged(&client, &node, folder.as_deref(), &token)
+        })
+        .await
+        .map_err(|e| {
+            BridgeError::bridge("worker_failed", format!("the check did not complete: {e}"))
+        })??;
+    }
+    let mut params = Map::new();
+    put(&mut params, "node", &node)?;
+    put(&mut params, "label", &format!("{client} {node}"))?;
+    put(&mut params, "capabilities", &capabilities)?;
+    put(&mut params, "expiresIn", &expires)?;
+    let mut value = dispatch_at(
+        session,
+        socket.clone(),
+        "agent.token_issue",
+        Value::Object(params),
+    )
+    .await?;
+    let Some(object) = value.as_object_mut() else {
+        scrub(&mut value);
+        return Err(BridgeError::protocol(
+            "the agent token answer was not an object",
+        ));
+    };
+    let id = object.get("id").cloned();
+    let durable = object.get("durable").and_then(Value::as_bool) == Some(true);
+    let bearer = match object.remove("token") {
+        Some(Value::String(text)) => Zeroizing::new(text),
+        other => {
+            if let Some(mut other) = other {
+                scrub(&mut other);
+            }
+            scrub(&mut value);
+            revoke_unheld(session, socket, id.as_ref()).await;
+            return Err(BridgeError::protocol(
+                "the agent token answer carried no text token",
+            ));
+        }
+    };
+    scrub(&mut value);
+    let agent = id
+        .as_ref()
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let written = tauri::async_runtime::spawn_blocking(move || {
+        crate::agents::project_write(&client, &node, folder.as_deref(), &agent, &bearer)
+    })
+    .await
+    .map_err(|e| BridgeError::bridge("worker_failed", format!("the write did not complete: {e}")));
+    match written {
+        Ok(Ok(mut v)) => {
+            v["durable"] = json!(durable);
+            Ok(v)
+        }
+        Ok(Err(e)) | Err(e) => {
+            revoke_unheld(session, socket, id.as_ref()).await;
+            Err(e)
+        }
+    }
+}
+
+/// 30 A-6, A-8, A-9 in the app: issue an agent token for `node` (owner's login, second factor, Touch ID), write it to
+/// its token file from Rust (the page never sees it), then write the per-project entry the plan showed (or answer
+/// Claude Code's command). A failed write revokes the token.
+#[tauri::command]
+pub async fn agent_project_connect(
+    session: State<'_, Session>,
+    client: String,
+    node: String,
+    folder: Option<String>,
+    capabilities: Vec<String>,
+    expires: Option<i64>,
+    token: String,
+) -> Result<Value, BridgeError> {
+    let ask = ProjectConnect {
+        client,
+        node,
+        folder,
+        capabilities,
+        expires,
+        token,
+    };
+    agent_project_connect_at(&session, socket()?, ask).await
 }
 
 /// The Vault Protocol prompt (`format` `prompt`) or the text of `CREDMGR.md` (`md`) for a node:
@@ -1235,6 +1368,27 @@ pub const SHELL_COMMANDS: &[ShellCommand] = &[
         args: &["client", "action", "token"],
         wraps_op: None,
         op_params: &[],
+    },
+    // 30 A-8: the per-project entry. The plan is local; the connect issues the token (agent.token_issue), writes
+    // its file from Rust and then the entry.
+    ShellCommand {
+        command: "agent_project_plan",
+        args: &["client", "node", "folder"],
+        wraps_op: None,
+        op_params: &[],
+    },
+    ShellCommand {
+        command: "agent_project_connect",
+        args: &[
+            "client",
+            "node",
+            "folder",
+            "capabilities",
+            "expires",
+            "token",
+        ],
+        wraps_op: Some("agent.token_issue"),
+        op_params: &["node", "label", "capabilities", "expiresIn"],
     },
     ShellCommand {
         command: "agent_prompt",
@@ -2458,10 +2612,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shell_commands_are_seventeen_and_their_arguments_are_single_words() {
+    fn the_shell_commands_are_twenty_and_their_arguments_are_single_words() {
         // A single-word snake_case argument is its own camelCase `invoke()` key,
         // so `bridge.ts` and the Rust signature read the same.
-        assert_eq!(SHELL_COMMANDS.len(), 18);
+        assert_eq!(SHELL_COMMANDS.len(), 20);
         for s in SHELL_COMMANDS {
             for arg in s.args {
                 assert!(!arg.contains('_'), "{}: {arg}", s.command);

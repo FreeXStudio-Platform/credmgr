@@ -306,7 +306,7 @@ fn create_is_presence_required_once_every_other_invariant_holds() {
     )
     .unwrap_err();
     assert!(
-        matches!(&err, OpError::PresenceRequired { operation } if operation == "grant.create"),
+        matches!(&err, OpError::PresenceRequired { operation, .. } if operation == "grant.create"),
         "correct but blocked, same shape as node.reparent and audit.get: {err:?}"
     );
 }

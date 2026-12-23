@@ -50,18 +50,16 @@ pub const CLOCK_SKEW_SECS: u64 = 24 * 60 * 60;
 pub const PLUS_DEVICE_LIMIT: u32 = 10;
 
 /// App Store product ids (non-consumable in-app purchases), one per paid tier.
-pub const STORE_PRODUCT_SOLO: &str = "com.credmgr.desktop.licence.solo";
 pub const STORE_PRODUCT_PLUS: &str = "com.credmgr.desktop.licence.plus";
 pub const STORE_PRODUCT_TEAM: &str = "com.credmgr.desktop.licence.team";
 
-/// The four tiers. `Free` is the whole vault; each paid tier adds conveniences to the one before it.
+/// The tiers (ADR-174 item 17: Free and Plus; Solo was dropped). `Free` is the whole vault; each paid tier adds
+/// conveniences to the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tier {
     /// No licence. The complete vault on any number of machines, each its own vault.
     Free,
-    /// One-time licence for one device.
-    Solo,
     /// One-time licence for all of one person's devices (up to [`PLUS_DEVICE_LIMIT`]).
     Plus,
     /// One-time licence per seat for a team sharing nodes.
@@ -74,7 +72,6 @@ impl Tier {
     pub fn label(self) -> &'static str {
         match self {
             Tier::Free => "Free",
-            Tier::Solo => "Solo",
             Tier::Plus => "Plus",
             Tier::Team => "Team",
         }
@@ -111,13 +108,17 @@ pub enum Entitlement {
 #[must_use]
 pub fn entitlements(tier: Tier) -> BTreeSet<Entitlement> {
     use Entitlement::*;
-    let solo = [DoctorApply, BreachCheck, ScheduledBackup, Extras];
-    let plus = [Sync, RemoteAgents, MobileCompanion];
+    let plus = [
+        DoctorApply,
+        BreachCheck,
+        ScheduledBackup,
+        Extras,
+        Sync,
+        RemoteAgents,
+        MobileCompanion,
+    ];
     let team = [TeamVault, TeamAdmin];
     let mut set = BTreeSet::new();
-    if tier >= Tier::Solo {
-        set.extend(solo);
-    }
     if tier >= Tier::Plus {
         set.extend(plus);
     }
@@ -131,7 +132,6 @@ pub fn entitlements(tier: Tier) -> BTreeSet<Entitlement> {
 #[must_use]
 pub fn tier_for_store_product(product_id: &str) -> Option<Tier> {
     match product_id {
-        STORE_PRODUCT_SOLO => Some(Tier::Solo),
         STORE_PRODUCT_PLUS => Some(Tier::Plus),
         STORE_PRODUCT_TEAM => Some(Tier::Team),
         _ => None,
@@ -150,9 +150,9 @@ pub struct LicencePayload {
     pub tier: Tier,
     /// Who it was sold to, for display only ("Licensed to …"). Never used as authority.
     pub holder: String,
-    /// Seats (Team) — 1 for Solo and Plus.
+    /// Seats (Team) — 1 for Plus.
     pub seats: u32,
-    /// Device fingerprints ([`device_fingerprint`]) this licence is bound to. Solo: exactly one. Plus: up
+    /// Device fingerprints ([`device_fingerprint`]) this licence is bound to. Plus: up
     /// to [`PLUS_DEVICE_LIMIT`]. Team: empty (seats are counted by the team vault, not per machine).
     #[serde(default)]
     pub devices: Vec<String>,
@@ -183,7 +183,7 @@ pub enum InvalidReason {
     UnknownKey,
     /// The signature does not verify.
     BadSignature,
-    /// The payload contradicts itself (a Solo licence naming two devices, zero seats …).
+    /// The payload contradicts itself (a Plus licence naming too many devices, zero seats …).
     Inconsistent,
     /// Issued in the future beyond [`CLOCK_SKEW_SECS`] — a clock set back, or a forged date.
     NotYetValid,
@@ -280,7 +280,6 @@ fn consistent(p: &LicencePayload) -> bool {
     }
     match p.tier {
         Tier::Free => false,
-        Tier::Solo => p.seats == 1 && p.devices.len() == 1,
         Tier::Plus => {
             p.seats == 1
                 && (p.holder_key.is_some() || !p.devices.is_empty())
@@ -449,22 +448,21 @@ mod tests {
     #[test]
     fn free_is_empty_and_tiers_are_cumulative() {
         assert!(entitlements(Tier::Free).is_empty());
-        let s = entitlements(Tier::Solo);
         let p = entitlements(Tier::Plus);
         let t = entitlements(Tier::Team);
-        assert!(s.is_subset(&p) && p.is_subset(&t));
-        assert!(s.contains(&Entitlement::DoctorApply) && !s.contains(&Entitlement::Sync));
-        assert!(p.contains(&Entitlement::Sync) && !p.contains(&Entitlement::TeamVault));
+        assert!(p.is_subset(&t));
+        assert!(p.contains(&Entitlement::DoctorApply) && !p.contains(&Entitlement::TeamVault));
+        assert!(p.contains(&Entitlement::Sync));
         assert!(t.contains(&Entitlement::TeamVault));
     }
 
     #[test]
-    fn a_valid_solo_licence_on_its_device_is_licensed() {
+    fn a_valid_plus_licence_on_its_device_is_licensed() {
         let (sk, pk) = key();
-        let tok = issue(&sk, &payload(Tier::Solo, vec![here()])).unwrap();
+        let tok = issue(&sk, &payload(Tier::Plus, vec![here()])).unwrap();
         let st = verify(Some(&tok), &[("k1", &pk)], NOW, &here(), None, NOW);
         assert_eq!(st.code(), "licensed");
-        assert_eq!(st.effective_tier(), Tier::Solo);
+        assert_eq!(st.effective_tier(), Tier::Plus);
     }
 
     #[test]
@@ -510,7 +508,7 @@ mod tests {
     #[test]
     fn a_tampered_payload_fails_the_signature() {
         let (sk, pk) = key();
-        let tok = issue(&sk, &payload(Tier::Solo, vec![here()])).unwrap();
+        let tok = issue(&sk, &payload(Tier::Plus, vec![here()])).unwrap();
         let parts: Vec<&str> = tok.split('.').collect();
         let mut p: LicencePayload =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
@@ -531,7 +529,7 @@ mod tests {
     #[test]
     fn the_signature_is_domain_separated() {
         let (sk, pk) = key();
-        let p = payload(Tier::Solo, vec![here()]);
+        let p = payload(Tier::Plus, vec![here()]);
         let bytes = serde_json::to_vec(&p).unwrap();
         // A signature over the bare payload (no domain) must not verify.
         let sig: Signature = sk.sign(&bytes);
@@ -549,7 +547,7 @@ mod tests {
     #[test]
     fn an_old_build_keeps_working_after_the_update_window() {
         let (sk, pk) = key();
-        let tok = issue(&sk, &payload(Tier::Solo, vec![here()])).unwrap();
+        let tok = issue(&sk, &payload(Tier::Plus, vec![here()])).unwrap();
         // Ten years later, the build they bought still works …
         let st = verify(
             Some(&tok),
@@ -599,8 +597,8 @@ mod tests {
     #[test]
     fn inconsistent_payloads_cannot_be_issued() {
         let (sk, _) = key();
-        let two = vec![here(), device_fingerprint("B")];
-        assert!(issue(&sk, &payload(Tier::Solo, two)).is_err());
+        // A Plus licence names a holder key or at least one device.
+        assert!(issue(&sk, &payload(Tier::Plus, vec![])).is_err());
         assert!(issue(&sk, &payload(Tier::Free, vec![here()])).is_err());
         assert!(issue(&sk, &payload(Tier::Team, vec![here()])).is_err());
         let many = (0..=PLUS_DEVICE_LIMIT)
@@ -641,7 +639,10 @@ mod tests {
 
     #[test]
     fn store_products_map_to_tiers() {
-        assert_eq!(tier_for_store_product(STORE_PRODUCT_SOLO), Some(Tier::Solo));
+        assert_eq!(
+            tier_for_store_product("com.credmgr.desktop.licence.solo"),
+            None
+        );
         assert_eq!(tier_for_store_product(STORE_PRODUCT_PLUS), Some(Tier::Plus));
         assert_eq!(tier_for_store_product(STORE_PRODUCT_TEAM), Some(Tier::Team));
         assert_eq!(tier_for_store_product("com.example.other"), None);

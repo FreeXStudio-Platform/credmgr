@@ -2,7 +2,7 @@
 
 # CredMgr help
 
-What CredMgr 2.0.0-rc.2 can do, and where to find each thing: which screen, button, menu, shortcut or command.
+What CredMgr 2.9.1 can do, and where to find each thing: which screen, button, menu, shortcut or command.
 
 This file is generated from `docs/help/features.json` by `tools/gen_help.py`; edit that file, never this one. The desktop app's Help (the **?** button in the header) holds the same list with a search box. An AI agent should read `docs/llm/credmgr-capabilities.json` instead.
 
@@ -29,13 +29,13 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [Importing](#importing) | 2 |
 | [Settings](#settings) | 19 |
 | [Cosmetics, games and donations](#cosmetics-games-and-donations) | 4 |
-| [AI agents and the MCP server](#ai-agents-and-the-mcp-server) | 25 |
-| [Command line and broker](#command-line-and-broker) | 7 |
+| [AI agents and the MCP server](#ai-agents-and-the-mcp-server) | 27 |
+| [Command line and broker](#command-line-and-broker) | 8 |
 | [Keyboard shortcuts](#keyboard-shortcuts) | 10 |
 | [About, privacy and licence](#about-privacy-and-licence) | 4 |
 | [Planned, not in this build](#planned-not-in-this-build) | 7 |
 
-199 topics in 22 sections.
+202 topics in 22 sections.
 
 ## First run and recovery
 
@@ -1854,15 +1854,15 @@ Each node has a security level. Guarded (the default): an agent reads low and me
 
 ### Connect a coding assistant
 
-Settings, Agents lists the coding assistants it can find (Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Windsurf), shows whether CredMgr is wired in, and copies the exact configuration. Connect shows the change as a diff and writes only the credmgr entry after you press Write, after copying the file to a backup. Claude Code's own state file is never edited: the app copies the one-line command instead. Nothing is written without that click.
+Settings, Agents lists the coding assistants it can find (Claude Code, Claude Desktop, Cursor, VS Code with Copilot, Windsurf, Codex CLI, Gemini CLI, Zed, Cline, Continue, LM Studio), shows whether CredMgr is wired in, and copies the exact configuration. Each client's file is looked for where that client keeps it on this operating system. Connect shows the change as a diff and writes only the credmgr entry after you press Write, after copying the file to a backup. Claude Code's own state file and Zed's settings file (which allows comments) are never edited: CredMgr prints the command or the entry instead. ChatGPT desktop has no documented config file for a local server, so CredMgr supports nothing there. Nothing is written without that click. With --project <node>, credmgr agent connect issues an agent token for that one project (Touch ID), keeps it in a private file in CredMgr's state folder and writes the client's per-project configuration naming only the token's id (credmgr mcp --agent <id>), so that file can be committed. Until the next vault format, restarting the broker ends every agent token, so a connected project needs connecting again after one.
 
 - **Where:** Settings, Agents. CLI: credmgr agent detect|connect|disconnect
 - **How:**
   1. Open Settings, Agents.
   2. Press Copy configuration, or Connect and read the change.
   3. Press Write this change. A copy of the original stays beside the file.
-- **Command line:** `credmgr agent connect <client> [--yes]`
-- **Also searched as:** connect, claude code, cursor, windsurf, vs code, copilot, mcp config, backup, diff
+- **Command line:** `credmgr agent connect <client> [--project <node>] [--yes] [--skill-pack [--dir <folder>]]`
+- **Also searched as:** connect, claude code, cursor, windsurf, vs code, copilot, mcp config, backup, diff, codex, gemini, zed, cline, continue, lm studio, linux
 
 ### The vault prompt and CREDMGR.md
 
@@ -1874,6 +1874,28 @@ The Vault Protocol prompt tells an assistant that has no MCP how to use the vaul
   2. Or in a terminal: credmgr agent init --node <id> --dir <folder>.
 - **Command line:** `credmgr prompt [--node <id>] [--json]`
 - **Also searched as:** prompt, credmgr.md, agent instructions, chatgpt, no mcp, vault protocol
+
+### The agent skill pack
+
+With --skill-pack, credmgr agent connect also writes a short Claude Code skill (~/.claude/skills/credmgr/SKILL.md) and a CredMgr block in the project's AGENTS.md. They tell an assistant to use the credmgr MCP tools, to refer to secrets by entry name, and never to ask you to paste a raw secret. They hold no secret and no node name. An existing file is shown as a diff and copied to a backup before it changes; running it again changes nothing. Using a secret without seeing it (credmgr run, cmref: references) is planned and is not part of the pack.
+
+- **Where:** CLI: credmgr agent connect <client> --skill-pack
+- **How:**
+  1. Run credmgr agent connect claude-code --skill-pack --dir <project folder>.
+  2. Read the diff for each file, then confirm (or pass --yes).
+- **Command line:** `credmgr agent connect <client> --skill-pack`
+- **Also searched as:** skill, skill pack, agents.md, claude code skill, instructions
+
+### Local language models through an MCP front end
+
+A model that runs on your machine (Ollama, LM Studio) reaches CredMgr through a front end that speaks MCP. With LM Studio, run credmgr agent connect lmstudio: it adds credmgr to ~/.lmstudio/mcp.json. With Ollama, use an MCP-capable front end such as Open WebUI through the mcpo bridge, which starts credmgr mcp as a child process and serves it to the front end on your own machine. CredMgr itself opens no network port and speaks only over stdio; a bridge you run is a separate program, and whatever port it opens is yours to keep on localhost. Start the front end inside a project folder bound to a node, so the agent is scoped to that node.
+
+- **Where:** CLI: credmgr agent connect lmstudio; credmgr mcp --print-config lmstudio
+- **How:**
+  1. LM Studio: run credmgr agent connect lmstudio and restart LM Studio.
+  2. Ollama: run credmgr mcp --print-config to get the command and arguments, then give them to your MCP front end or bridge as its stdio server.
+- **Command line:** `credmgr mcp --print-config <client>`
+- **Also searched as:** ollama, lm studio, local llm, open webui, mcpo, local model
 
 ### The switchboard: every setting, also for AI assistants
 
@@ -1999,13 +2021,26 @@ A local log of what the broker and the app did: times, operation names, error co
 
 ### Log in from a shell
 
-credmgr unlock reads the passphrase from stdin and prints an export line for CREDMGR_TOKEN; use eval to apply it. With two-factor on it answers two_factor_required and credmgr gate verify completes it (the code is typed at a prompt or piped in). credmgr lock ends every login.
+Since 2.0.0 credmgr unlock reads the passphrase from stdin, opens the vault and prints no login. For owner commands run them in a session: credmgr session -- <command> (or credmgr session for a shell) gives that command a login that works only for it and the programs it starts, and ends when it exits. credmgr unlock --export prints an export line for CREDMGR_TOKEN for eval, a login that works only in that terminal session for at most 8 hours; a program other than a shell that tries to use it, an AI agent included, needs your Touch ID first. CREDMGR_LEGACY_UNLOCK=1 keeps the old output through every 2.x release. With two-factor on, unlock answers two_factor_required and credmgr gate verify completes it (add --export for a login). credmgr lock ends every login.
 
-- **Where:** CLI: credmgr unlock, credmgr lock
-- **How:** eval "$(credmgr unlock <<< 'your passphrase')"
+- **Where:** CLI: credmgr unlock [--export], credmgr session, credmgr lock
+- **How:**
+  1. credmgr unlock <<< 'your passphrase'
+  2. credmgr session -- <command>   (reads the passphrase from stdin, or --touch-id)
+  3. eval "$(credmgr unlock --export <<< 'your passphrase')"   (this terminal only)
 - **Command line:** `credmgr unlock`
 - **AI agents:** Only you can do this. An AI agent cannot.
-- **Also searched as:** login, unlock cli, token, eval, export
+- **Also searched as:** login, unlock cli, token, eval, export, session
+
+### Run owner commands in a session
+
+credmgr session -- <command> asks for the passphrase (or Touch ID with --touch-id), then runs the command with CREDMGR_TOKEN set to a login bound to that command and the programs it starts. The login is never printed and stops working when the command exits; Ctrl-C reaches the command. Without a command it starts your shell.
+
+- **Where:** CLI: credmgr session [--touch-id] [-- <command>]
+- **How:** credmgr session -- credmgr audit --json <<< 'your passphrase'
+- **Command line:** `credmgr session`
+- **AI agents:** Only you can do this. An AI agent cannot.
+- **Also searched as:** session, login, wrapper, owner command, CREDMGR_TOKEN
 
 ### The broker: credmgrd
 
@@ -2184,16 +2219,15 @@ Neither the app nor the credmgr CLI reads a V1 vault; an in-app V1 copy is plann
 - **How:** Not available.
 - **Also searched as:** v1, migrate, upgrade from v1, migrate.js, v1-to-v2
 
-### MCP tools for notes
+### MCP tool to write notes
 
 *Planned.*
 
-credmgr_notes_read and credmgr_notes_write are specified but not registered: node notes are human-only for now.
+There is no MCP tool that writes or changes a node note, and none will be added (ADR-072 amended, ADR-174): notes are the owner's. The read tool, credmgr_notes_read, exists; see Node notes.
 
 - **Where:** Not available in this build
 - **How:** Not available.
-- **AI agents:** An AI agent can use this through MCP to read names, ids and labels, never a value.
-- **Also searched as:** agent notes, notes tool
+- **Also searched as:** agent notes, notes tool, write note over mcp
 
 ### Duress code
 

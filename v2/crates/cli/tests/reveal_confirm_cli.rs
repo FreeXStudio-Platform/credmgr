@@ -4,10 +4,13 @@
 //! real durable vault (`vault.init_*`) and a real login token — never a fixture token, which is not a login
 //! and could never confirm. The passphrase only ever travels on stdin.
 
+mod common;
+
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -84,11 +87,7 @@ fn start() -> Fixture {
     let owner = resolve_scope(
         &registry,
         &state.tokens,
-        &credmgr_brokerd::peer::PeerInfo {
-            uid: 501,
-            pid: 1,
-            cwd: None,
-        },
+        &PeerIdentity::for_test(OwnerId::for_test(501), 1, None),
         Some(&token),
     )
     .0;
@@ -113,9 +112,10 @@ fn start() -> Fixture {
 
     std::fs::create_dir_all(paths.run_dir()).unwrap();
     std::fs::set_permissions(paths.run_dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-    let socket = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     for _ in 0..200 {
         if std::os::unix::net::UnixStream::connect(paths.run_socket()).is_ok() {
@@ -137,7 +137,7 @@ struct Out {
 }
 
 fn run(fx: &Fixture, args: &[&str], stdin: Option<&str>) -> Out {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .args(args)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
         .env("CREDMGR_TOKEN", &fx.token)

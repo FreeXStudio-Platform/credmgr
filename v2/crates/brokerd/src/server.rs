@@ -1,23 +1,28 @@
-//! The UDS server. Newline-delimited JSON (`10_API_AND_MCP.md §1`), one
+//! The broker's server. Newline-delimited JSON (`10_API_AND_MCP.md §1`), one
 //! thread per connection. `02_ARCHITECTURE.md §3`: **every connection is
-//! identified before the token is even read** — `LOCAL_PEERCRED` first,
-//! hard gate, then the request frame.
+//! identified before the token is even read** — the peer's kernel credentials
+//! first, hard gate, then the request frame.
+//!
+//! X03 PR-1 (ADR-182): the socket, the credential read, the owner gate and the
+//! capped line read are `credmgr-ipc`'s ([`Listener`], [`Incoming::identify`],
+//! [`Connection::read_request`]); this module keeps the JSON answers, the
+//! request handling and the audit helpers, and names no platform type.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Write};
 
-use std::os::unix::io::AsRawFd;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use zeroize::Zeroize;
 
+use credmgr_ipc::{
+    BrokerLock, Connection, Endpoint, Incoming, LineRead, Listener, ListenerOptions, OwnerId,
+    PeerIdentity, REQUEST_LINE_MAX,
+};
 use secrecy::ExposeSecret;
 
 use crate::ops;
-use crate::peer::{self, PeerInfo};
 use crate::protocol::{self, OpError, Request};
-use crate::scope::{self, Anomaly, AnomalyKind};
+use crate::scope::{self, Anomaly, AnomalyKind, ScopeRefusal};
 use crate::state::BrokerState;
 
 /// I-12's own name for the action, exhaustively matched so a future
@@ -28,6 +33,8 @@ fn audit_action_for(kind: AnomalyKind) -> &'static str {
         AnomalyKind::TokenWorkdirMismatch => "anomaly.token_workdir_mismatch",
         AnomalyKind::AgentTokenWorkdirMismatch => "anomaly.agent_token_workdir_mismatch",
         AnomalyKind::ProjectLoginWrongFolder => "anomaly.project_login_wrong_folder",
+        AnomalyKind::LoginOutsideItsProcess => "anomaly.login_outside_its_process",
+        AnomalyKind::LoginThroughUnapprovedProgram => "anomaly.login_through_unapproved_program",
     }
 }
 
@@ -132,9 +139,14 @@ fn record_anomaly(
     let event = scrubbed(credmgr_store::audit::NewEvent {
         actor: actor.to_string(),
         action: audit_action_for(anomaly.kind).to_string(),
-        node_id: Some(scope.node_id.clone()),
+        node_id: Some(
+            anomaly
+                .file_under
+                .clone()
+                .unwrap_or_else(|| scope.node_id.clone()),
+        ),
         entry_id: None,
-        decision: None,
+        decision: anomaly.decision.map(str::to_string),
         detail: Some(anomaly.detail.clone()),
         generation: None,
     });
@@ -146,6 +158,119 @@ fn record_anomaly(
         event,
         now,
     );
+}
+
+/// Doc 30 B-6: what the server decided about a login presented through an unapproved program.
+enum B6 {
+    None,
+    /// `presence.challenge` for approving this program.
+    Challenge(crate::binding::Program),
+    /// A proof approved the program; the request is served.
+    Approved,
+    /// The proof did not verify (or no key is enrolled).
+    Failed(OpError),
+    /// The login already holds [`crate::binding::MAX_APPROVALS`] approvals.
+    TooMany(crate::binding::Program),
+}
+
+/// The login `bearer` names, as its scope, for the one request B-6 answers under it (`presence.challenge`).
+fn login_scope(state: &BrokerState, bearer: &str) -> Option<crate::scope::BrokerScope> {
+    let t = state.tokens.get(bearer)?;
+    Some(crate::scope::BrokerScope {
+        node_id: t.node_id,
+        capabilities: t.capabilities,
+        origin: t.origin,
+        token_id: Some(t.id),
+        bound_workdir: t.bound_workdir,
+    })
+}
+
+/// B-6: the audit record of an approval (`session.program_allowed`), naming the login by its public id and the
+/// program by its name, pid and path.
+fn record_program_allowed(
+    state: &BrokerState,
+    actor: &str,
+    public_id: &str,
+    program: &crate::binding::Program,
+    now: i64,
+) {
+    let Ok(root_key) = state.reauth_root_key("audit: program allowed") else {
+        return;
+    };
+    let event = scrubbed(credmgr_store::audit::NewEvent {
+        actor: actor.to_string(),
+        action: "session.program_allowed".to_string(),
+        node_id: Some(credmgr_core::registry::GLOBAL_ID.to_string()),
+        entry_id: None,
+        decision: Some("allow".to_string()),
+        detail: Some(format!(
+            "login {public_id}: {} (pid {}, {}) approved with a presence proof until it exits",
+            program.name, program.proc.pid, program.path
+        )),
+        generation: None,
+    });
+    let year_month = credmgr_store::audit::year_month_for(now);
+    let _ = credmgr_store::audit::append(
+        &state.paths,
+        root_key.expose_secret(),
+        &year_month,
+        event,
+        now,
+    );
+}
+
+/// The ops that mint a login (doc 30 B-1).
+const MINT_OPS: [&str; 3] = ["vault.unlock", "vault.gate_verify", "vault.recover"];
+
+/// Doc 30 B-1: the binding a mint op's login gets, computed **before** any key work. `Ok(None)` for every other op
+/// and for `params.login: false`; `Err` is the `malformed_request` message, and the request is not dispatched.
+fn mint_binding(
+    state: &BrokerState,
+    peer_info: &PeerIdentity,
+    op: &str,
+    params: &serde_json::Value,
+    now: i64,
+) -> Result<Option<crate::binding::Binding>, String> {
+    if !MINT_OPS.contains(&op) {
+        return Ok(None);
+    }
+    let kind = crate::binding::BindKind::from_param(params.get("bind"))?;
+    match params.get("login") {
+        None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(true)) => {}
+        Some(serde_json::Value::Bool(false)) => return Ok(None),
+        Some(_) => return Err("params.login must be true or false".to_string()),
+    }
+    let mode = crate::format3_seams::login_binding_mode(
+        &state.registry.read().expect("registry poisoned"),
+    );
+    crate::binding::compute(&state.tokens.binding_env(), kind, peer_info, mode, now).map(Some)
+}
+
+/// The error a [`ScopeRefusal`] answers with, for an op that is not one of the `TOKENLESS_OK_OPS`.
+fn refusal_error(refusal: &ScopeRefusal, op: &str) -> OpError {
+    match refusal {
+        // Doc 30 B-6: `presence_required` for the op asked, with the way round it for a caller with no presence
+        // key.
+        ScopeRefusal::ProgramNeedsPresence { program, .. } => OpError::PresenceRequired {
+            operation: op.to_string(),
+            remedy: Some(program.remedy()),
+        },
+        // Doc 30 A-15 (2): `node_access_denied`, naming the token's public id and none of the other project's
+        // node or folder. Not `session_expired`: the token is live, and a client that reads that discards it.
+        ScopeRefusal::AgentTokenOtherProject { public_id, node_id } => OpError::NodeAccessDenied {
+            subject: format!("agent token {public_id}"),
+            target: node_id.clone(),
+            // The refusal is for the token as a whole, whatever the op asked for: named by the least capability.
+            capability: credmgr_core::registry::Capability::List,
+            rule: "A-15",
+            message: format!(
+                "agent token {public_id} was presented from a folder that belongs to another project; that \
+                 project needs its own connection"
+            ),
+            remedy: "connect that project with its own agent token: credmgr agent connect <client> --project <node>"
+                .into(),
+        },
+    }
 }
 
 /// The same short, static discriminant `to_wire`'s `"error"` field uses —
@@ -407,48 +532,35 @@ fn now_epoch() -> i64 {
         .as_secs() as i64
 }
 
-/// `02 §3` point 1, as a standalone predicate so it's testable without a
-/// real second-uid process (which a local test harness cannot spawn without
-/// root): the owning uid is a parameter, not read from the live process.
-pub fn peer_is_owner(peer: &PeerInfo, owning_uid: u32) -> bool {
-    peer.uid == owning_uid
-}
-
-/// Handle exactly one connection to completion — the peer-uid gate, then a
-/// request/response loop until EOF or a framing error. Split out from
-/// [`run`] so tests can drive it directly against a `UnixStream` pair
-/// without a listener thread.
-pub fn serve_connection(state: &Arc<BrokerState>, stream: UnixStream) -> io::Result<()> {
-    let fd = stream.as_raw_fd();
-    let peer_info = match peer::identify_peer(fd) {
-        Ok(p) => p,
-        Err(_) => {
-            // cannot identify the peer — refuse silently, close.
+/// Handle exactly one connection to completion — identification and the
+/// owner gate (`credmgr-ipc`), then a request/response loop until EOF or a
+/// framing error.
+fn serve_connection(
+    state: &Arc<BrokerState>,
+    incoming: Incoming,
+    broker_owner: &OwnerId,
+) -> io::Result<()> {
+    let mut conn = match incoming.identify(broker_owner) {
+        Ok(conn) => conn,
+        Err(refusal) => {
+            // The peer cannot be identified, or it is not the owner: refuse
+            // silently, close — "connection closed before the first frame is
+            // read" (10 §1).
             crate::diag_log::event(
                 "peer",
-                &[("result", crate::diag_log::Value::Str("unidentified"))],
+                &[("result", crate::diag_log::Value::Str(refusal.code()))],
             );
             return Ok(());
         }
     };
-    if !peer_is_owner(&peer_info, peer::owning_uid()) {
-        crate::diag_log::event(
-            "peer",
-            &[("result", crate::diag_log::Value::Str("not_owner"))],
-        );
-        // "connection closed before the first frame is read" (10 §1).
-        return Ok(());
-    }
 
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut writer = stream;
     // K-10 (a), ADR-156: one request line is read under a cap, and the bytes
     // (which carry values and passphrases) are wiped before the buffer is reused.
     let mut bytes = zeroize::Zeroizing::new(Vec::new());
     loop {
         bytes.zeroize();
         bytes.clear();
-        match read_request_line(&mut reader, &mut bytes, REQUEST_LINE_MAX)? {
+        match conn.read_request(&mut bytes)? {
             LineRead::Eof => return Ok(()),
             LineRead::TooLong => {
                 crate::diag_log::event(
@@ -462,7 +574,7 @@ pub fn serve_connection(state: &Arc<BrokerState>, stream: UnixStream) -> io::Res
                         REQUEST_LINE_MAX / (1024 * 1024)
                     ))),
                 );
-                writeln!(writer, "{body}")?;
+                write_reply(&mut conn, &body)?;
                 // The rest of the oversized line cannot be framed again.
                 return Ok(());
             }
@@ -477,7 +589,7 @@ pub fn serve_connection(state: &Arc<BrokerState>, stream: UnixStream) -> io::Res
                 "?",
                 &Err(OpError::Malformed("a request line is UTF-8 JSON".into())),
             );
-            writeln!(writer, "{body}")?;
+            write_reply(&mut conn, &body)?;
             continue;
         };
         let trimmed = text.trim_end();
@@ -492,11 +604,11 @@ pub fn serve_connection(state: &Arc<BrokerState>, stream: UnixStream) -> io::Res
                     &[("error", crate::diag_log::Value::Str("not_json"))],
                 );
                 let body = protocol::to_wire("?", &Err(OpError::Malformed(e.to_string())));
-                writeln!(writer, "{body}")?;
+                write_reply(&mut conn, &body)?;
                 continue;
             }
         };
-        let (response_body, audit_id) = handle_request(state, &peer_info, &request);
+        let (response_body, audit_id) = handle_request(state, conn.peer(), &request);
         let mut wire = protocol::to_wire(&request.id, &response_body);
         // K-23 (b), ADR-156: the parsed request held passphrases and values as
         // plain strings; wipe them before they are freed.
@@ -511,53 +623,39 @@ pub fn serve_connection(state: &Arc<BrokerState>, stream: UnixStream) -> io::Res
         if let Some(id) = &audit_id {
             wire["audit"] = serde_json::Value::String(id.clone());
         }
-        writeln!(writer, "{wire}")?;
+        let written = write_reply(&mut conn, &wire);
         // ADR-164 review P2-5: the answer can hold a secret (a new agent bearer, a revealed value); wipe the copies
-        // this function owns once written. The writer's and the kernel's buffers are out of reach (K-10).
+        // this function owns once written. The writer's and the kernel's buffers are out of reach (K-10). X03 PR-6
+        // (doc 36 §8.5): also when the write failed — a client that never reads is dropped at the write timeout,
+        // and its reply goes with it, wiped.
         protocol::wipe_strings(&mut wire);
         let mut response_body = response_body;
         if let Ok(v) = response_body.as_mut() {
             protocol::wipe_strings(v);
         }
+        written?;
     }
 }
 
-/// K-10 (a), ADR-156: the most bytes one request line may hold, newline
-/// included. Twice the 64 MiB `entry.create_batch` limit, so a full batch
-/// still fits after JSON escaping of ordinary text; a batch whose values are
-/// mostly escaped characters may be refused here before its own check.
-pub const REQUEST_LINE_MAX: usize = 128 * 1024 * 1024;
-
-/// What [`read_request_line`] found.
-#[derive(Debug, PartialEq, Eq)]
-pub enum LineRead {
-    /// End of stream before any byte of a new line.
-    Eof,
-    /// One line (or a final unterminated one) is in the buffer.
-    Line,
-    /// More than `limit` bytes arrived without a newline; the buffer holds a
-    /// prefix only and the stream cannot be framed again.
-    TooLong,
-}
-
-/// Read one newline-terminated line into `buf`, never holding more than
-/// `limit + 1` bytes of it. `pub` so the limit can be tested small.
-pub fn read_request_line<R: BufRead>(
-    reader: &mut R,
-    buf: &mut Vec<u8>,
-    limit: usize,
-) -> io::Result<LineRead> {
-    let n = reader
-        .by_ref()
-        .take(limit as u64 + 1)
-        .read_until(b'\n', buf)?;
-    if n == 0 {
-        return Ok(LineRead::Eof);
+/// One reply line: `value` as compact JSON — the same bytes `writeln!(writer, "{value}")` wrote before X03 PR-1 —
+/// and a newline. The serialised copy is wiped when it goes (ADR-164 review P2-5); it is built in a buffer
+/// allocated once at its exact length, so no grown-and-freed copy of a secret is left behind.
+fn write_reply(conn: &mut Connection, value: &serde_json::Value) -> io::Result<()> {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0 += buf.len();
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
     }
-    if buf.len() > limit && buf.last() != Some(&b'\n') {
-        return Ok(LineRead::TooLong);
-    }
-    Ok(LineRead::Line)
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_err(io::Error::other)?;
+    let mut line = zeroize::Zeroizing::new(Vec::with_capacity(count.0));
+    serde_json::to_writer(&mut *line, value).map_err(io::Error::other)?;
+    conn.write_reply(&line)
 }
 
 /// `pub` (not just crate-private) so the isolation suite can drive the real
@@ -571,7 +669,7 @@ pub fn read_request_line<R: BufRead>(
 /// testing.
 pub fn handle_request(
     state: &Arc<BrokerState>,
-    peer_info: &PeerInfo,
+    peer_info: &PeerIdentity,
     request: &Request,
 ) -> (Result<serde_json::Value, OpError>, Option<String>) {
     handle_request_at(state, peer_info, request, now_epoch(), Instant::now())
@@ -611,7 +709,7 @@ const TOKENLESS_OK_OPS: &[&str] = &[
 /// `handle_request`.
 pub fn handle_request_at(
     state: &Arc<BrokerState>,
-    peer_info: &PeerInfo,
+    peer_info: &PeerIdentity,
     request: &Request,
     now: i64,
     clock: Instant,
@@ -625,18 +723,83 @@ pub fn handle_request_at(
     // ADR-159: timed for the diagnostic log only; `clock` above stays the caller's fixed instant.
     let started = Instant::now();
     let mut _barrier = state.request_barrier(false);
-    let (scope, anomaly) = scope::resolve_scope_at(
-        &state.registry.read().expect("registry poisoned"),
-        &state.tokens,
-        peer_info,
-        request.token.as_deref(),
-        now,
-    );
+    let resolve = || {
+        let registry = state.registry.read().expect("registry poisoned");
+        let (scope, anomaly) = scope::resolve_scope_at(
+            &registry,
+            &state.tokens,
+            peer_info,
+            request.token.as_deref(),
+            now,
+        );
+        (scope, anomaly, !registry.nodes.is_empty())
+    };
+    let (mut scope, mut anomaly, registry_loaded) = resolve();
+    // Doc 30 B-6: a login presented through a program the owner has not approved. `presence.challenge` is the
+    // way out (answered under the login, its sentence naming the program); a retry carrying a proof approves the
+    // program and is then served; anything else is refused below with `presence_required`.
+    let mut b6 = B6::None;
+    if let Some(ScopeRefusal::ProgramNeedsPresence { public_id, program }) =
+        anomaly.as_ref().and_then(|a| a.refusal.clone())
+    {
+        if request.op == "presence.challenge" {
+            if let Some(login) = request
+                .token
+                .as_deref()
+                .and_then(|bearer| login_scope(state, bearer))
+            {
+                scope = login;
+                anomaly = None;
+                b6 = B6::Challenge(program);
+            }
+        } else if request.params.get("presence").is_some()
+            && !TOKENLESS_OK_OPS.contains(&request.op.as_str())
+        {
+            let tagged = crate::binding::tag_program(&request.params, &program);
+            match state.presence_attest(&public_id, &request.op, &tagged, now) {
+                Ok(()) if state.tokens.approve_program(&public_id, program.proc) => {
+                    let actor = request
+                        .token
+                        .as_deref()
+                        .and_then(|bearer| login_scope(state, bearer))
+                        .map_or_else(
+                            || format!("Session:{public_id}"),
+                            |l| audit_actor(state, &l),
+                        );
+                    record_program_allowed(state, &actor, &public_id, &program, now);
+                    (scope, anomaly, _) = resolve();
+                    b6 = B6::Approved;
+                }
+                Ok(()) => b6 = B6::TooMany(program),
+                Err(denied) => {
+                    b6 = B6::Failed(OpError::PresenceFailed {
+                        operation: request.op.clone(),
+                        reason: denied.reason(),
+                    })
+                }
+            }
+        }
+    }
+    // Doc 30 A-15 (2), B-8: a live token that is not honoured for this peer. The server answers with the refusal
+    // before dispatch; the `TOKENLESS_OK_OPS` are answered as for a caller with no token.
+    let refusal = anomaly.as_ref().and_then(|a| a.refusal.clone());
     // ADR-077: named once, before dispatch, from the session's public id —
     // never from the bearer (see `audit_actor`).
-    let actor = match dead_agent_actor(state, &scope, request.token.as_deref()) {
-        Some(dead) => dead,
-        None => audit_actor(state, &scope),
+    let actor = match (
+        &refusal,
+        dead_agent_actor(state, &scope, request.token.as_deref()),
+    ) {
+        (Some(ScopeRefusal::AgentTokenOtherProject { public_id, .. }), _) => {
+            format!("Agent:{public_id}")
+        }
+        // Doc 30 B-6: named by the login's public id, like any request made with it.
+        (Some(ScopeRefusal::ProgramNeedsPresence { .. }), _) => request
+            .token
+            .as_deref()
+            .and_then(|bearer| login_scope(state, bearer))
+            .map_or_else(|| audit_actor(state, &scope), |l| audit_actor(state, &l)),
+        (None, Some(dead)) => dead,
+        (None, None) => audit_actor(state, &scope),
     };
     if let Some(anomaly) = &anomaly {
         record_anomaly(state, &scope, &actor, anomaly, now);
@@ -702,7 +865,11 @@ pub fn handle_request_at(
         || (request.op == "keystore.unbind" && request.params.get("passphrase").is_some())
         || (request.op == "vault.approval_decide" && request.params.get("passphrase").is_some());
     let locked_out = is_auth_path
-        .then(|| state.auth_backoff.remaining_lockout(peer_info.uid, clock))
+        .then(|| {
+            state
+                .auth_backoff
+                .remaining_lockout(peer_info.owner(), clock)
+        })
         .flatten();
     // ADR-068: a token was presented and `resolve_scope` did not find it, so
     // `scope` is the caller's cwd fallback, not the login it believes it
@@ -712,6 +879,14 @@ pub fn handle_request_at(
     let dead_token = request.token.is_some()
         && scope.token_id.is_none()
         && !TOKENLESS_OK_OPS.contains(&request.op.as_str());
+    // Doc 30 A-4: before the first unlock after a restart no registry is loaded, so no agent token can be resolved.
+    // A presented agent bearer is then `vault_locked`, not `session_expired`, so a client keeps a token that is
+    // merely unreadable for now.
+    let agent_bearer_unreadable = !registry_loaded
+        && request
+            .token
+            .as_deref()
+            .is_some_and(crate::token::is_agent_bearer);
     // ADR-076 (review P3): a rotation drains every in-flight request and holds
     // off the next, so asking for it must cost something. Only a live login
     // session that is neither backed off nor carrying a dead token gets to stop
@@ -752,15 +927,47 @@ pub fn handle_request_at(
         Some(remaining) => Err(OpError::RateLimited {
             retry_after_seconds: remaining.as_secs().max(1),
         }),
-        None if dead_token => Err(OpError::SessionExpired),
-        None => {
-            // ADR-148 §P1-5: `_peer` is the server's to fill — a client's value is always removed, and the
-            // Touch ID unlock is given the description of the process that is actually asking.
-            let params = with_peer_param(&request.op, &request.params, peer_info);
-            guard_against_panic(&request.op, || {
-                ops::dispatch(state, &scope, now, &request.op, &params)
-            })
-        }
+        None if dead_token => Err(match (&b6, &refusal) {
+            (B6::Failed(e), _) => e.clone(),
+            (B6::TooMany(program), _) => OpError::PresenceRequired {
+                operation: request.op.clone(),
+                remedy: Some(format!(
+                    "this login already has {} programs approved; {}",
+                    crate::binding::MAX_APPROVALS,
+                    program.remedy()
+                )),
+            },
+            (_, Some(refusal)) => refusal_error(refusal, &request.op),
+            (_, None) if agent_bearer_unreadable => OpError::VaultLocked,
+            (_, None) => OpError::SessionExpired,
+        }),
+        None => match mint_binding(state, peer_info, &request.op, &request.params, now) {
+            Err(message) => Err(OpError::Malformed(message)),
+            Ok(mint) => {
+                // ADR-148 §P1-5: `_peer` is the server's to fill — a client's value is always removed, and the
+                // Touch ID unlock is given the description of the process that is actually asking.
+                let params = with_peer_param(&request.op, &request.params, peer_info);
+                // B-6: a proof that approved a program was for the approval; the op does not see it.
+                let params = match b6 {
+                    B6::Approved => {
+                        let mut p = params.into_owned();
+                        if let Some(map) = p.as_object_mut() {
+                            map.remove("presence");
+                        }
+                        std::borrow::Cow::Owned(p)
+                    }
+                    _ => params,
+                };
+                let program = match &b6 {
+                    B6::Challenge(program) => Some(program.clone()),
+                    _ => None,
+                };
+                let _request = crate::binding::begin_request(mint, program);
+                guard_against_panic(&request.op, || {
+                    ops::dispatch(state, &scope, now, &request.op, &params)
+                })
+            }
+        },
     };
 
     if is_auth_path {
@@ -769,16 +976,16 @@ pub fn handle_request_at(
             // holds a login; letting a confirm clear the backoff would let that login guess node and vault gate
             // codes without limit by confirming between guesses. It records failures only.
             Ok(_) if request.op == "session.confirm" => {}
-            Ok(_) => state.auth_backoff.record_success(peer_info.uid),
+            Ok(_) => state.auth_backoff.record_success(peer_info.owner()),
             Err(OpError::WrongPassphrase) | Err(OpError::GateVerificationFailed) => {
-                state.auth_backoff.record_failure(peer_info.uid, clock);
+                state.auth_backoff.record_failure(peer_info.owner(), clock);
             }
             // ADR-163: a wrong recovery code is a failed guess. (`recovery_code_mismatch` elsewhere is
             // `vault.init_confirm`'s "you copied it down wrong", which guesses at nothing.)
             Err(OpError::RecoveryCodeMismatch)
                 if request.op == "vault.recover" || request.op == "keystore.bind" =>
             {
-                state.auth_backoff.record_failure(peer_info.uid, clock);
+                state.auth_backoff.record_failure(peer_info.owner(), clock);
             }
             // ADR-148 §P1-5: a dismissed or locked-out Touch ID prompt is a failed attempt too. Otherwise a
             // caller could put the prompt in front of the person again and again, for free, until a tired
@@ -787,7 +994,7 @@ pub fn handle_request_at(
                 operation,
                 reason: "cancelled" | "locked_out",
             }) if operation == "vault.unlock" => {
-                state.auth_backoff.record_failure(peer_info.uid, clock);
+                state.auth_backoff.record_failure(peer_info.owner(), clock);
             }
             // ADR-150 (review P3-b): the same for `session.confirm`. Its Touch ID prompt is shown by the client,
             // so the broker sees a failed check as a proof that does not verify (`invalid`); a cancel or lockout
@@ -796,7 +1003,7 @@ pub fn handle_request_at(
                 operation,
                 reason: "cancelled" | "locked_out" | "invalid",
             }) if operation == "session.confirm" => {
-                state.auth_backoff.record_failure(peer_info.uid, clock);
+                state.auth_backoff.record_failure(peer_info.owner(), clock);
             }
             // `two_factor_required` is neither: the passphrase was correct
             // (factor 1 passed) but authentication is not yet complete, so
@@ -811,20 +1018,27 @@ pub fn handle_request_at(
     if let Err(OpError::NodeAccessDenied { target, .. }) = &result {
         // ADR-156: the trip is no longer thrown away. It counts as an unseen alarm (`vault.status` tells the
         // owner's login) and is written to the audit trail, so the owner can see when it happened.
-        if target != &scope.node_id && state.rate_limiter.record_denial(peer_info.uid, clock) {
+        if target != &scope.node_id && state.rate_limiter.record_denial(peer_info.owner(), clock) {
             record_cross_node_alarm(state, &scope, &actor, target, now);
         }
     }
 
-    let audit_id = record_decision(
-        state,
-        &scope,
-        &actor,
-        now,
-        &request.op,
-        &request.params,
-        &result,
-    );
+    // ADR-175: a token-less look that was answered (`passive` above: the Lock screen and the approval notifier ask
+    // every few seconds) is not use of the vault and writes no record; on a fresh vault those polls were most of
+    // the trail. A refusal is still recorded, and so is everything asked with a token.
+    let audit_id = if passive && result.is_ok() {
+        None
+    } else {
+        record_decision(
+            state,
+            &scope,
+            &actor,
+            now,
+            &request.op,
+            &request.params,
+            &result,
+        )
+    };
     // ADR-159: the op's own label (never the caller's text), `ok` or the static error code, and the time.
     crate::diag_log::request(
         &request.op,
@@ -890,13 +1104,13 @@ fn flush_unaudited_recoveries(state: &BrokerState, root_key: &[u8; 32]) {
 }
 
 /// ADR-148 §P1-5: the params `ops::dispatch` sees. [`ops::PEER_PARAM`] is removed from whatever the client sent
-/// and, for `vault.unlock`, set to [`crate::peer::describe`] of the connecting process — the requester named
+/// and, for `vault.unlock`, set to [`credmgr_ipc::describe`] of the connecting process — the requester named
 /// in the Touch ID dialog. Every other op's params are passed through unchanged (no copy when there is
 /// nothing to remove).
 fn with_peer_param<'a>(
     op: &str,
     params: &'a serde_json::Value,
-    peer_info: &PeerInfo,
+    peer_info: &PeerIdentity,
 ) -> std::borrow::Cow<'a, serde_json::Value> {
     let carries = params.get(ops::PEER_PARAM).is_some();
     if op != "vault.unlock" && !carries {
@@ -908,7 +1122,10 @@ fn with_peer_param<'a>(
         if op == "vault.unlock" {
             map.insert(
                 ops::PEER_PARAM.to_string(),
-                serde_json::Value::String(crate::peer::describe(peer_info)),
+                serde_json::Value::String(credmgr_ipc::describe(
+                    &credmgr_ipc::SystemProcessTable,
+                    peer_info,
+                )),
             );
         }
     }
@@ -948,106 +1165,64 @@ fn guard_against_panic(
 /// overshoots by more than this.
 const AUTOLOCK_TICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// `10 §1.1`: the socket lives in a `0700` folder. `atomic::ensure_dir` sets that mode only on a folder it
-/// creates, so a `run/` folder that already existed with a looser mode kept it (wiring audit 2026-11-20). The
-/// folder is tightened here, before anything binds in it; a folder this process cannot change refuses the start.
-pub fn secure_socket_dir(socket_path: &Path) -> io::Result<()> {
-    match socket_path.parent() {
-        Some(dir) if !dir.as_os_str().is_empty() => {
-            std::fs::set_permissions(dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
-        }
-        _ => Ok(()),
-    }
+/// Serve forever on a bound [`Listener`], one OS thread per connection, with
+/// the auto-lock ticker beside it. The owner gate compares every peer with this
+/// process's own owner, read once here (I-2; `getuid` cannot change in this
+/// process, so reading it per connection, as before X03, gave the same answer).
+/// Returns only when an accept fails with an error `Listener::accept` does not
+/// retry (X03 PR-6: running out of descriptors or memory is waited out).
+pub fn run(state: Arc<BrokerState>, listener: Listener) -> io::Result<()> {
+    let owner = OwnerId::current()?;
+    serve(state, listener, owner)
 }
 
-/// Bind and serve forever, one OS thread per connection. `run/` must already
-/// exist (Phase 2's `atomic::ensure_dir` creates it); [`secure_socket_dir`]
-/// makes it `0700` whatever mode it had, and the socket is `0600` right after
-/// the bind.
-pub fn run(state: Arc<BrokerState>, socket_path: &Path) -> io::Result<()> {
-    if socket_path.exists() {
-        // Review M4: a socket that still answers belongs to a live broker for
-        // this vault. Two brokers over one vault would each write it through
-        // from their own view and overwrite one another — refuse to start
-        // rather than steal the socket. Only a dead socket is replaced.
-        if std::os::unix::net::UnixStream::connect(socket_path).is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AddrInUse,
-                format!(
-                    "another credmgrd is already serving {} — stop it first",
-                    socket_path.display()
-                ),
-            ));
-        }
-        std::fs::remove_file(socket_path)?;
-    }
-    secure_socket_dir(socket_path)?;
-    let listener = UnixListener::bind(socket_path)?;
-    // `0600`, owner-only (`02 §2`).
-    std::fs::set_permissions(
-        socket_path,
-        std::os::unix::fs::PermissionsExt::from_mode(0o600),
-    )?;
+/// I-33: [`run`] with a broker owner the caller chooses, so a test can make
+/// every real client a stranger without a second account. Tests only.
+#[cfg(feature = "test-utils")]
+pub fn run_as(state: Arc<BrokerState>, listener: Listener, owner: OwnerId) -> io::Result<()> {
+    serve(state, listener, owner)
+}
 
+/// Take the vault's [`BrokerLock`] (X03 PR-6: the vault and run folders are
+/// checked, and the run folder is created `0700` if missing), bind `endpoint`
+/// with the broker's own listener limits (`ListenerOptions::default()`), and
+/// [`run`] — what `main` does, for the tests that
+/// host a broker in their own process. Another broker holding the lock, or a
+/// broker older than PR-6 still answering on the socket, is refused as
+/// `AddrInUse` (Review M4); an unsafe folder as `PermissionDenied`.
+pub fn bind_and_run(state: Arc<BrokerState>, endpoint: &Endpoint) -> io::Result<()> {
+    let lock = BrokerLock::acquire(endpoint, credmgr_ipc::BROKER_LOCK_WAIT)?;
+    let listener = Listener::bind(endpoint, lock, ListenerOptions::default())?;
+    run(state, listener)
+}
+
+fn serve(state: Arc<BrokerState>, listener: Listener, owner: OwnerId) -> io::Result<()> {
     // ADR-043's idle half of auto-lock — the sleep/screen-lock/session-end
-    // half has no timer at all, it's `BrokerState::external_lock_signal`,
-    // called directly by whatever native code observes those events.
+    // half has no timer at all: the session observer (`session_watch`, X09)
+    // calls `BrokerState::session_lock` when it sees one. X09 SL-3: each tick
+    // first compares the wall and monotonic clocks, so a sleep nobody observed
+    // locks on wake.
     let autolock_state = Arc::clone(&state);
     std::thread::spawn(move || loop {
         std::thread::sleep(AUTOLOCK_TICK_INTERVAL);
+        autolock_state.tick_session_backstop(SystemTime::now(), Instant::now(), now_epoch());
         autolock_state.tick_autolock(now_epoch());
     });
 
-    for incoming in listener.incoming() {
-        let stream = incoming?;
+    let owner = Arc::new(owner);
+    loop {
+        let incoming = listener.accept()?;
         let state = Arc::clone(&state);
+        let owner = Arc::clone(&owner);
         std::thread::spawn(move || {
-            let _ = serve_connection(&state, stream);
+            let _ = serve_connection(&state, incoming, &owner);
         });
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_request_line_over_the_limit_is_cut_off_and_one_at_the_limit_is_read() {
-        let mut buf = Vec::new();
-        let mut at_limit = io::Cursor::new(b"0123456\nnext\n".to_vec());
-        assert_eq!(
-            read_request_line(&mut at_limit, &mut buf, 8).unwrap(),
-            LineRead::Line
-        );
-        assert_eq!(buf, b"0123456\n");
-        buf.clear();
-        assert_eq!(
-            read_request_line(&mut at_limit, &mut buf, 8).unwrap(),
-            LineRead::Line
-        );
-        assert_eq!(buf, b"next\n");
-        buf.clear();
-        assert_eq!(
-            read_request_line(&mut at_limit, &mut buf, 8).unwrap(),
-            LineRead::Eof
-        );
-
-        let mut over = io::Cursor::new(vec![b'x'; 64]);
-        buf.clear();
-        assert_eq!(
-            read_request_line(&mut over, &mut buf, 8).unwrap(),
-            LineRead::TooLong
-        );
-        assert_eq!(buf.len(), 9, "never more than limit + 1 bytes are held");
-
-        let mut unterminated = io::Cursor::new(b"{}".to_vec());
-        buf.clear();
-        assert_eq!(
-            read_request_line(&mut unterminated, &mut buf, 8).unwrap(),
-            LineRead::Line
-        );
-    }
 
     /// ADR-077 (MX-1): an op that panics is answered, not propagated. The
     /// panic message still goes to stderr through the default hook (that is how
@@ -1131,30 +1306,5 @@ mod tests {
         assert!(detail.ends_with(" +8 more"), "{detail}");
         assert!(detail.contains("f_0000001f"), "the 32nd id is listed");
         assert!(!detail.contains("f_00000020"), "the 33rd is not");
-    }
-
-    #[test]
-    fn peer_uid_gate_rejects_any_non_owning_uid() {
-        let peer = PeerInfo {
-            uid: 502,
-            pid: 1,
-            cwd: None,
-        };
-        assert!(!peer_is_owner(&peer, 501));
-        assert!(peer_is_owner(&peer, 502));
-    }
-
-    /// Wiring audit 2026-11-20: a `run/` folder that already existed with a looser mode was left as it was,
-    /// so the socket did not sit in the `0700` folder `10 §1.1` promises.
-    #[test]
-    fn a_pre_existing_loose_run_folder_is_made_owner_only_before_the_bind() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let run = dir.path().join("run");
-        std::fs::create_dir(&run).unwrap();
-        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o755)).unwrap();
-        secure_socket_dir(&run.join("broker.sock")).unwrap();
-        let mode = std::fs::metadata(&run).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700, "run/ is {mode:o}");
     }
 }

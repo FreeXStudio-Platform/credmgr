@@ -1,0 +1,153 @@
+{
+  "nodes": {
+    "fxother": {
+      "id": "fxother",
+      "label": "Fixture other",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357396,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "fac229b1f09d9c9d51c883ae4c7c84ed49f44907672fbd26d59b8864cd3c273a"
+    },
+    "global": {
+      "id": "global",
+      "label": "Global",
+      "kind": "global",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "isolated",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357395,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "aa142a5c161ec9675f2598f6dcccf94847e62f0479b657c0fb6f546fa46d0d37"
+    },
+    "fxproj": {
+      "id": "fxproj",
+      "label": "Fixture project",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357396,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "1dec99e1c1c7b28e2266ff51254c132e71f06bb6807dd2fe85e07b37d7f18c6d"
+    },
+    "orphan": {
+      "id": "orphan",
+      "label": "Orphaned",
+      "kind": "orphan",
+      "depth": 0,
+      "parentId": null,
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357395,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "6a58b64cab79b461afc52298c94d57ef0d677502e1d4f49a3152db10485bc91e"
+    }
+  },
+  "grants": [],
+  "vaultGeneration": 18,
+  "manifests": {
+    "fxother": {
+      "generation": 1,
+      "manifestHmac": "cd5709d1f26c86a34c0575a2e6064db0cc840386794bd1e5ecf6d123da852679"
+    },
+    "orphan": {
+      "generation": 1,
+      "manifestHmac": "f6f29788409941735b2740921956de51b8d159cee2d7bd47005ff50d2600f840"
+    },
+    "fxproj": {
+      "generation": 10,
+      "manifestHmac": "c077b81c67a67fdde517b5691e270b2593e066b37b1a939202ce741378e09202"
+    },
+    "global": {
+      "generation": 0,
+      "manifestHmac": "9e8d06ab6afd51e8b00690ef50f67f13eb8044beaf1f7e03133cff6a63ef8496"
+    }
+  },
+  "format": 2,
+  "sealed": {
+    "fxseal": {
+      "v": 1,
+      "id": "fxseal",
+      "label": "Fixture sealed",
+      "kind": "project",
+      "depth": 1,
+      "parentId": "global",
+      "workdirs": [],
+      "policy": {
+        "siblingVisibility": "shared",
+        "descendantRead": false,
+        "requireTwoFactor": "reveal",
+        "lockAfterSeconds": null,
+        "privateNames": false,
+        "agentAccess": "read-write",
+        "securityLevel": "guarded"
+      },
+      "created": 1796357396,
+      "gate": {
+        "twofa": null
+      },
+      "pinned": null,
+      "publicKey": "c764988e07a786c061ced7ef9c51aaa91a10c5c5c512c8dea2eb6bfeef8c8352",
+      "sealedAt": 1796357396,
+      "manifest": {
+        "generation": 1,
+        "manifestHmac": "2d6bb93b749c6113952baf15d79b5cd0bed3a4d85d4516a24047509fdc01713b"
+      },
+      "nodeKeySha256": "aaac84896624055d4f5b0ea012fb14d374886b51817fbaa392148dbec3298d68",
+      "orphanEntryIds": [
+        "e_e552c836ba78"
+      ]
+    }
+  },
+  "presenceKeys": []
+}

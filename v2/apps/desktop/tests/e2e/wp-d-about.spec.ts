@@ -37,7 +37,7 @@ test("About shows the real configured version when nothing is scripted", async (
   const { page } = app;
   await open(app);
   await openFromMenu(app, "About CredMgr");
-  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.0.0-rc.2");
+  await expect(page.locator('[data-about-version="true"]')).toHaveText("2.9.1");
 });
 
 test("a shell that cannot report its version is shown as unknown, not as a guess", async ({ app }) => {

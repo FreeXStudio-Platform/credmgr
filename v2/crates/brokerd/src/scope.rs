@@ -6,8 +6,9 @@
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{AgentAccess, Capability, Registry, GLOBAL_ID};
 
-use crate::peer::PeerInfo;
+use crate::binding::Verdict;
 use crate::token::{AgentLookup, Token, TokenStore};
+use credmgr_ipc::PeerIdentity;
 
 #[derive(Clone, PartialEq)]
 pub struct BrokerScope {
@@ -87,7 +88,7 @@ pub(crate) fn match_workdir<'a>(registry: &'a Registry, cwd: &str) -> Option<&'a
     for (node_id, node) in &registry.nodes {
         for wd in &node.workdirs {
             let matches = cwd == wd || cwd.starts_with(&format!("{wd}/"));
-            if matches && best.map_or(true, |(b, _)| wd.len() > b.len()) {
+            if matches && best.is_none_or(|(b, _)| wd.len() > b.len()) {
                 best = Some((wd.as_str(), node_id.as_str()));
             }
         }
@@ -95,7 +96,22 @@ pub(crate) fn match_workdir<'a>(registry: &'a Registry, cwd: &str) -> Option<&'a
     best.map(|(_, id)| id)
 }
 
-/// ADR-174 (3): is `cwd` inside one of `node_id`'s own registered folders (equal to one, or beneath it)? Unlike
+/// Doc 30 A-15 (1): a node's **project** — the node itself at depth 1 (or Global at depth 0), its depth-1 ancestor
+/// at depth 2. `None` for a node the registry does not hold.
+pub(crate) fn project_of<'a>(registry: &'a Registry, node_id: &'a str) -> Option<&'a str> {
+    let mut id = node_id;
+    // The registry's depth is at most 2 (`02 §1`); the bound only keeps a malformed parent cycle finite.
+    for _ in 0..8 {
+        let node = registry.nodes.get(id)?;
+        match node.parent_id.as_deref() {
+            Some(parent) if node.depth > 1 => id = parent,
+            _ => return Some(id),
+        }
+    }
+    None
+}
+
+/// ADR-174 item 4: is `cwd` inside one of `node_id`'s own registered folders (equal to one, or beneath it)? Unlike
 /// [`match_workdir`] this does not ask which node owns the folder most closely: a folder nested under another
 /// node's still belongs to the project that registered the outer one.
 pub(crate) fn cwd_within_node_workdirs(registry: &Registry, node_id: &str, cwd: &str) -> bool {
@@ -106,7 +122,7 @@ pub(crate) fn cwd_within_node_workdirs(registry: &Registry, node_id: &str, cwd: 
     })
 }
 
-/// ADR-174 (3): a login minted by an unlock made from inside a project's folder is a **project login**
+/// ADR-174 item 4: a login minted by an unlock made from inside a project's folder is a **project login**
 /// (`Origin::Cli`, that project's node, the folder recorded). Every other session token is the owner's
 /// (`Origin::HumanUi`, Global) or a fixture's without a folder, and is unaffected.
 pub(crate) fn is_project_login(
@@ -121,6 +137,41 @@ pub(crate) fn is_project_login(
 pub struct Anomaly {
     pub kind: AnomalyKind,
     pub detail: String,
+    /// The audit record's `decision` when the anomaly itself decided something (doc 30 A-15: `deny` or `allow`);
+    /// `None` for a signal that decides nothing.
+    pub decision: Option<&'static str>,
+    /// The node the record is filed under when it is not the request's scope (A-15 files it under the token's
+    /// node, whose scope the refused request no longer has).
+    pub file_under: Option<String>,
+    /// What the server answers before dispatch instead of serving the request, if anything.
+    pub refusal: Option<ScopeRefusal>,
+}
+
+impl Anomaly {
+    fn signal(kind: AnomalyKind, detail: String) -> Anomaly {
+        Anomaly {
+            kind,
+            detail,
+            decision: None,
+            file_under: None,
+            refusal: None,
+        }
+    }
+}
+
+/// A presented token that is live but is not honoured for this peer, and how the server answers for it. The
+/// `TOKENLESS_OK_OPS` are answered as for a caller with no token instead (doc 30 A-15 (2), B-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScopeRefusal {
+    /// Doc 30 A-15: an agent token presented from a folder registered to another project: `node_access_denied`.
+    /// Names the token by its public id and its own node, never the other node or the folder.
+    AgentTokenOtherProject { public_id: String, node_id: String },
+    /// Doc 30 B-6: a login presented through a program other than a shell or `credmgr` that the owner has not
+    /// approved: `presence_required` until a presence proof approves `program` for this login.
+    ProgramNeedsPresence {
+        public_id: String,
+        program: crate::binding::Program,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,12 +179,19 @@ pub enum AnomalyKind {
     /// A token's `boundWorkdir` disagrees with the presenting process's
     /// live cwd (`06 §4`, `05 §7`).
     TokenWorkdirMismatch,
-    /// ADR-164 review P2-10: an agent token presented from a folder registered to another node — a sign it was
-    /// copied to where it does not belong. Logged only; the request proceeds under the token's own node.
+    /// An agent token presented from a folder registered to another node — a sign it was copied to where it does
+    /// not belong. Doc 30 A-15 (superseding ADR-164 review P2-10): refused (`decision: deny`) when that folder is
+    /// another **project's**; logged with `decision: allow` when it belongs to another node of the token's own
+    /// project.
     AgentTokenWorkdirMismatch,
-    /// ADR-174 (3): a project login presented from outside its project's registered folders. The request is
+    /// ADR-174 item 4: a project login presented from outside its project's registered folders. The request is
     /// refused (the login is not honoured); the record names only the session, never the project or the folder.
     ProjectLoginWrongFolder,
+    /// Doc 30 B-4: a login presented by a process that is not on its binding's path (not the minting process, not
+    /// a descendant of its anchor, or below a `credmgr run`). Not honoured, not revoked.
+    LoginOutsideItsProcess,
+    /// Doc 30 B-6: a login presented through a program the owner has not approved.
+    LoginThroughUnapprovedProgram,
 }
 
 /// `06_ACCESS_GRAPH.md §4`'s resolution order. Returns the scope plus any
@@ -143,7 +201,7 @@ pub enum AnomalyKind {
 pub fn resolve_scope(
     registry: &Registry,
     tokens: &TokenStore,
-    peer: &PeerInfo,
+    peer: &PeerIdentity,
     presented_token: Option<&str>,
 ) -> (BrokerScope, Option<Anomaly>) {
     let now = std::time::SystemTime::now()
@@ -176,7 +234,7 @@ pub fn agent_token_ceiling(
 pub fn resolve_scope_at(
     registry: &Registry,
     tokens: &TokenStore,
-    peer: &PeerInfo,
+    peer: &PeerIdentity,
     presented_token: Option<&str>,
     now: i64,
 ) -> (BrokerScope, Option<Anomaly>) {
@@ -193,17 +251,44 @@ pub fn resolve_scope_at(
             } else {
                 let capabilities = agent_token_ceiling(registry, &t.node_id, &t.capabilities);
                 // Re-review N-4: the record is filed under the token's own node, whose readers may not see the other
-                // project, so it names neither that node nor the folder: only that it was another project's.
-                let anomaly = peer.cwd.as_deref().and_then(|cwd| {
+                // node, so it names neither that node nor the folder.
+                // Doc 30 A-15: a folder registered to another **project** refuses the token (an unreadable cwd, a
+                // folder outside every registered one, or one of T's own project, does not).
+                let mut other_project = false;
+                let anomaly = peer.cwd().and_then(|cwd| {
                     let other = match_workdir(registry, cwd)?;
-                    (other != t.node_id).then(|| Anomaly {
-                        kind: AnomalyKind::AgentTokenWorkdirMismatch,
-                        detail: format!(
-                            "agent token {} for node {} presented from a folder registered to another project",
-                            t.public_id, t.node_id
-                        ),
-                    })
+                    if other == t.node_id {
+                        return None;
+                    }
+                    other_project = project_of(registry, other) != project_of(registry, &t.node_id);
+                    let mut a = Anomaly::signal(
+                        AnomalyKind::AgentTokenWorkdirMismatch,
+                        if other_project {
+                            format!(
+                                "agent token {} for node {} presented from a folder registered to another project",
+                                t.public_id, t.node_id
+                            )
+                        } else {
+                            format!(
+                                "agent token {} for node {} presented from a folder of another node of its project",
+                                t.public_id, t.node_id
+                            )
+                        },
+                    );
+                    a.file_under = Some(t.node_id.clone());
+                    a.decision = Some(if other_project { "deny" } else { "allow" });
+                    if other_project {
+                        a.refusal = Some(ScopeRefusal::AgentTokenOtherProject {
+                            public_id: t.public_id.clone(),
+                            node_id: t.node_id.clone(),
+                        });
+                    }
+                    Some(a)
                 });
+                if other_project {
+                    // Not honoured: the caller is answered as a token-less one would be (A-15 (2)).
+                    return (tokenless_scope(registry, peer), anomaly);
+                }
                 return (
                     BrokerScope {
                         node_id: t.node_id,
@@ -217,33 +302,69 @@ pub fn resolve_scope_at(
             }
         }
     }
-    // ADR-174 (3): set when a project login is presented from outside its project's folders. It is not honoured,
+    // ADR-174 item 4: set when a project login is presented from outside its project's folders. It is not honoured,
     // so the caller falls through to the scope its folder gives it, and the server answers `session_expired`
     // (a presented token that names no scope, ADR-068) and files this record.
     let mut wrong_folder: Option<Anomaly> = None;
     // 1. Explicit token — its nodeId wins, always.
     if let Some(token_id) = presented_token.filter(|b| !crate::token::is_agent_bearer(b)) {
-        if let Some(Token {
-            id,
-            public_id,
-            node_id,
-            capabilities,
-            origin,
-            bound_workdir,
-        }) = tokens.get(token_id)
-        {
+        if let Some(token) = tokens.get(token_id) {
+            // Doc 30 B-3…B-6, before the ADR-174 folder check (B-7: a project login must pass both).
+            match tokens.binding_verdict(&token, peer, now) {
+                Verdict::Honoured => {}
+                Verdict::Revoke => {
+                    // B-3: the anchor is gone or runs something else; the login ends now, as if its idle clock had
+                    // run out, and the request answers `session_expired`.
+                    tokens.revoke(&token.id);
+                    return (tokenless_scope(registry, peer), None);
+                }
+                Verdict::Outside => {
+                    return (
+                        tokenless_scope(registry, peer),
+                        Some(Anomaly::signal(
+                            AnomalyKind::LoginOutsideItsProcess,
+                            outside_detail(&tokens.binding_env(), &token, peer),
+                        )),
+                    );
+                }
+                Verdict::NeedsPresence(program) => {
+                    let mut a = Anomaly::signal(
+                        AnomalyKind::LoginThroughUnapprovedProgram,
+                        format!(
+                            "login {} ({}) presented through {} (pid {}), which the owner has not approved",
+                            token.public_id,
+                            token.binding.as_ref().map_or("unbound", |b| b.kind.as_str()),
+                            program.name,
+                            program.proc.pid
+                        ),
+                    );
+                    a.refusal = Some(ScopeRefusal::ProgramNeedsPresence {
+                        public_id: token.public_id.clone(),
+                        program,
+                    });
+                    return (tokenless_scope(registry, peer), Some(a));
+                }
+            }
+            let Token {
+                id,
+                public_id,
+                node_id,
+                capabilities,
+                origin,
+                bound_workdir,
+                binding: _,
+            } = token;
             if is_project_login(&node_id, origin, &bound_workdir) {
                 let inside = peer
-                    .cwd
-                    .as_deref()
+                    .cwd()
                     .is_some_and(|cwd| cwd_within_node_workdirs(registry, &node_id, cwd));
                 if !inside {
-                    wrong_folder = Some(Anomaly {
-                        kind: AnomalyKind::ProjectLoginWrongFolder,
-                        detail: format!(
+                    wrong_folder = Some(Anomaly::signal(
+                        AnomalyKind::ProjectLoginWrongFolder,
+                        format!(
                             "login {public_id} (a project login) presented from outside its project's folders"
                         ),
-                    });
+                    ));
                 }
             }
             if wrong_folder.is_none() {
@@ -251,13 +372,13 @@ pub fn resolve_scope_at(
                 // returned by `audit.tail`, so it names the session by its public
                 // id. It used to interpolate `id` — the bearer — which handed any
                 // process that could read the feed a login to replay.
-                let anomaly = match (&bound_workdir, &peer.cwd) {
-                    (Some(bound), Some(live)) if bound != live => Some(Anomaly {
-                        kind: AnomalyKind::TokenWorkdirMismatch,
-                        detail: format!(
-                        "session {public_id} bound to {bound:?}, presenting process cwd is {live:?}"
-                    ),
-                    }),
+                let anomaly = match (&bound_workdir, peer.cwd()) {
+                    (Some(bound), Some(live)) if bound != live => Some(Anomaly::signal(
+                        AnomalyKind::TokenWorkdirMismatch,
+                        format!(
+                            "session {public_id} bound to {bound:?}, presenting process cwd is {live:?}"
+                        ),
+                    )),
                     _ => None,
                 };
                 return (
@@ -274,38 +395,63 @@ pub fn resolve_scope_at(
         }
     }
 
-    // 2. No token, cwd matches a registered workdirs[] entry.
-    if let Some(cwd) = &peer.cwd {
-        if let Some(node_id) = match_workdir(registry, cwd) {
+    (tokenless_scope(registry, peer), wrong_folder)
+}
+
+/// B-4's audit detail: the login's public id, its binding kind and anchor pid, and who asked (the peer's pid and
+/// executable), never its folder.
+fn outside_detail(env: &crate::binding::BindingEnv, token: &Token, peer: &PeerIdentity) -> String {
+    let (kind, anchor) = token
+        .binding
+        .as_ref()
+        .map_or(("unbound", 0), |b| (b.kind.as_str(), b.anchor.pid));
+    format!(
+        "login {} (bound {kind} to pid {anchor}) presented by {}, which is not on its process path",
+        token.public_id,
+        crate::binding::who_asked(env, peer)
+    )
+}
+
+/// Steps 2 and 3 of `06 §4`: the scope of a caller that presents no token (or one that is not honoured).
+fn tokenless_scope(registry: &Registry, peer: &PeerIdentity) -> BrokerScope {
+    tokenless_scope_under(registry, peer, crate::format3_seams::folder_scope(registry))
+}
+
+/// [`tokenless_scope`] under a given `vault.folderScope` (doc 30 A-10). Under `recognise` a registered folder only
+/// recognises its caller as an agent: Global with `list`, exactly what an unknown folder gets.
+fn tokenless_scope_under(
+    registry: &Registry,
+    peer: &PeerIdentity,
+    folder_scope: crate::format3_seams::FolderScope,
+) -> BrokerScope {
+    // 2. No token, cwd matches a registered workdirs[] entry (only while `vault.folderScope` is `scope`).
+    if let Some(cwd) = peer.cwd() {
+        if let Some(node_id) = match_workdir(registry, cwd)
+            .filter(|_| folder_scope == crate::format3_seams::FolderScope::Scope)
+        {
             let access = registry
                 .nodes
                 .get(node_id)
                 .map(|n| n.policy.agent_access)
                 .unwrap_or(AgentAccess::None);
-            return (
-                BrokerScope {
-                    node_id: node_id.to_string(),
-                    capabilities: capabilities_for_agent_access(access),
-                    origin: Origin::Agent,
-                    token_id: None,
-                    bound_workdir: Some(cwd.clone()),
-                },
-                wrong_folder,
-            );
+            return BrokerScope {
+                node_id: node_id.to_string(),
+                capabilities: capabilities_for_agent_access(access),
+                origin: Origin::Agent,
+                token_id: None,
+                bound_workdir: Some(cwd.to_owned()),
+            };
         }
     }
 
     // 3. No token, cwd unknown (or no cwd at all) — global, list only.
-    (
-        BrokerScope {
-            node_id: GLOBAL_ID.to_string(),
-            capabilities: vec![Capability::List],
-            origin: Origin::Agent,
-            token_id: None,
-            bound_workdir: peer.cwd.clone(),
-        },
-        wrong_folder,
-    )
+    BrokerScope {
+        node_id: GLOBAL_ID.to_string(),
+        capabilities: vec![Capability::List],
+        origin: Origin::Agent,
+        token_id: None,
+        bound_workdir: peer.cwd().map(str::to_owned),
+    }
 }
 
 #[cfg(test)]
@@ -313,12 +459,8 @@ mod tests {
     use super::*;
     use credmgr_core::registry::{Node, NodePolicy};
 
-    fn peer(cwd: Option<&str>) -> PeerInfo {
-        PeerInfo {
-            uid: 501,
-            pid: 1234,
-            cwd: cwd.map(str::to_string),
-        }
+    fn peer(cwd: Option<&str>) -> PeerIdentity {
+        PeerIdentity::for_test(credmgr_ipc::OwnerId::for_test(501), 1234, cwd)
     }
 
     fn registry_with_northwind() -> Registry {
@@ -337,6 +479,29 @@ mod tests {
             },
         );
         reg
+    }
+
+    #[test]
+    fn folder_scope_scope_gives_the_folders_node_and_recognise_gives_global_list() {
+        use crate::format3_seams::{folder_scope, FolderScope};
+        let reg = registry_with_northwind();
+        let p = peer(Some("/Users/x/projects/Northwind/src"));
+        // A vault before format 3 reads as `scope` (A-10), today's behaviour.
+        assert_eq!(folder_scope(&reg), FolderScope::Scope);
+        let scoped = tokenless_scope(&reg, &p);
+        assert_eq!(scoped.node_id, "northwind");
+        // `recognise`: the same folder gives Global with `list` only, still as an agent.
+        let recognised = tokenless_scope_under(&reg, &p, FolderScope::Recognise);
+        assert_eq!(recognised.node_id, GLOBAL_ID);
+        assert_eq!(recognised.capabilities, vec![Capability::List]);
+        assert_eq!(recognised.origin, Origin::Agent);
+        assert!(recognised.token_id.is_none());
+        // Outside every folder both values give the same answer.
+        let outside = peer(Some("/tmp/elsewhere"));
+        assert_eq!(
+            tokenless_scope_under(&reg, &outside, FolderScope::Recognise).node_id,
+            tokenless_scope_under(&reg, &outside, FolderScope::Scope).node_id
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: corrected 2026-08-18 (Session 21, closing this
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: corrected 2026-08-18 (Session 21, closing this
      document's entry in VERIFICATION_BACKLOG_S21.md). The previous stamp (rewritten the same
      day, pre-verification) attested to a body that an independent skeptic pass then found six
      surviving defects in: a claim that the day-7 archive trees are covered by `verify` and
@@ -61,8 +61,8 @@ last_reviewed: 2026-08-19
 
 > **Status.** The **enforcement architecture is built**. The broker library serves the real
 > newline-delimited-JSON protocol over a Unix domain socket, identifies its peer before it
-> reads a single frame, resolves every request through one access resolver, and dispatches 53
-> operations; the CLI (24 top-level subcommands) and the MCP server (15 tools) are socket
+> reads a single frame, resolves every request through one access resolver, and dispatches every
+> operation counted in the block below; the CLI (commands in `v2/HELP.md`) and the MCP server (tools in `10_API_AND_MCP.md §3`) are socket
 > clients that hold no key material. One claim this document carried is **false and is
 > corrected here rather than quietly dropped**: the runtime is **Rust, not Node.js**. Two more
 > were true when this document was written and **stopped being true on 2026-08-31** (ADR-061),
@@ -74,8 +74,8 @@ last_reviewed: 2026-08-19
 > living only in memory — **stopped being true on 2026-09-24** (ADR-063): the live unlock builds
 > the Software keystore from the passphrase, loads and verifies the vault from disk, and every
 > change is written through (§2.1). Nothing *installs* the launchd unit; `RELEASE.md` has the
-> operator copy it by hand. The desktop shell is **built**: a Tauri bridge exposing all 63
-> operations exists and is tested, behind a real Content Security Policy (ADR-062), and the window
+> operator copy it by hand. The desktop shell is **built**: a Tauri bridge exposing every broker
+> operation exists and is tested, behind a real Content Security Policy (ADR-062), and the window
 > hosts the precompiled design (ADR-075) with every screen wired to the broker — reads and writes
 > alike, with no demo data and no local-only write path in a release build (§5). On macOS, user presence and an optional hardware wrap
 > of the root key are **built** since ADR-098 (§6.3: a Secure Enclave key proves presence for the gated operations and
@@ -83,14 +83,20 @@ last_reviewed: 2026-08-19
 > Windows transport and release self-integrity are **planned**, and are designed in full
 > below. Evidence for every marking is cited in place and collected in §11.
 
+Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
+
+<!-- counts:begin -->
+broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
+<!-- counts:end -->
+
 ---
 
 ## 1. The central change: one enforcement point — **built**
 
 **Evidence.** `crates/brokerd/src/server.rs` (`serve_connection`, `handle_request`),
-`crates/brokerd/src/ops.rs` (53 dispatched ops), `crates/core/src/access.rs` (the one resolver);
+`crates/brokerd/src/ops.rs` (111 dispatched ops), `crates/core/src/access.rs` (the one resolver);
 proven end to end over a real socket by `crates/cli/tests/broker_integration.rs` and by the
-isolation suite `crates/brokerd/tests/isolation.rs` (I-1…I-25, I-10 excepted, and I-27…I-29).
+isolation suite `crates/brokerd/tests/isolation.rs` (I-1…I-25, I-10 closed by ADR-156, and I-27…I-32).
 
 V1 has **three** independent paths to plaintext:
 
@@ -165,9 +171,9 @@ and the built/partial/planned split runs *across the clients*, never through the
 | Process | Artifact | Lifetime | Started by | Holds node keys? | Status |
 |---|---|---|---|---|---|
 | **`credmgrd`** (broker) | `crates/brokerd`, bin `credmgrd` | long-running, auto-locks | launchd user agent `com.credmgr.brokerd` *(the unit ships in `packaging/`; nothing installs it — `RELEASE.md` has the operator copy it)* | **Yes**, only between unlock and lock — node keys and, on a live vault, the root key; zeroised on lock | **`partial`** — `src/main.rs` runs and serves the socket (ADR-061); since ADR-063 it unlocks an existing vault by passphrase, loads it from disk, and writes every change through. Hardware keystores and presence are `planned` (§6.3) |
-| **`credmgr`** (CLI) | `crates/cli`, bin `credmgr` | per invocation | user shell | No | **`built`** — 24 top-level subcommands |
-| **`credmgr mcp`** (MCP stdio) | `crates/mcp`, hosted by the same binary | per agent session | an agent's MCP config | No | **`built`** — 15 tools |
-| **CredMgr desktop** (Tauri 2) | `apps/desktop` | user session | user | No — it brokers presence (asks for the fingerprint), never keys | **`partial`** — every broker op bridged (63 since ADR-098) plus the shell's own commands (ADR-062, ADR-075, ADR-078; the Touch ID prompt commands in `src/presence.rs`, ADR-098), and the hosted design with every screen wired to the broker, writes included. `partial` because signing and notarisation are not done and the Touch ID tier exists on macOS only (§6.3) |
+| **`credmgr`** (CLI) | `crates/cli`, bin `credmgr` | per invocation | user shell | No | **`built`** — the commands are listed in `v2/HELP.md` |
+| **`credmgr mcp`** (MCP stdio) | `crates/mcp`, hosted by the same binary | per agent session | an agent's MCP config | No | **`built`** — the tools are listed in `10_API_AND_MCP.md §3` |
+| **CredMgr desktop** (Tauri 2) | `apps/desktop` | user session | user | No — it brokers presence (asks for the fingerprint), never keys | **`partial`** — every broker op bridged plus the shell's own commands (ADR-062, ADR-075, ADR-078; the Touch ID prompt commands in `src/presence.rs`, ADR-098), and the hosted design with every screen wired to the broker, writes included. `partial` because signing and notarisation are not done and the Touch ID tier exists on macOS only (§6.3) |
 
 **The stub was the load-bearing caveat of this document, and it is gone.** Until 2026-08-31
 `crates/brokerd/src/main.rs` printed one line and exited, and `credmgr_brokerd::server::run`
@@ -262,10 +268,10 @@ not exist.
 **Windows transport — `planned`.** The design is a named pipe `\\.\pipe\credmgr-<sid-hash>`
 with a DACL granting only the current user's SID, and peer identity by
 `GetNamedPipeClientProcessId` → `OpenProcess` → token SID comparison, refusing any SID that is
-not the owner (`16_CROSS_PLATFORM.md §5.3`). The `interprocess` crate is already a declared
-dependency of `credmgr-brokerd` for exactly this and is currently unused: the Unix transport is
-written directly against `std::os::unix::net` so that the raw peer-credential syscalls are
-unambiguous about which file descriptor they are interrogating.
+not the owner (`16_CROSS_PLATFORM.md §5.3`). It will live in `credmgr-ipc` (ADR-182), which today compiles for
+Windows and refuses every call; the Unix transport there is written directly against
+`std::os::unix::net` so that the raw peer-credential syscalls are unambiguous about which file
+descriptor they are interrogating. No outside IPC crate is used (`interprocess` was removed by X03 PR-5).
 
 ### 2.3 Write serialisation — **built**
 
@@ -295,12 +301,15 @@ stop two concurrent creates *on different nodes* from computing the same next va
   vault-wide idle timer. Every request, allowed or denied, touches the activity clocks before
   dispatch, so a denied request still counts as a human being present. Tests:
   `phase3_exit_gate.rs::{idle_past_the_vault_threshold_locks_on_tick, activity_resets_the_idle_clock, a_nodes_own_lock_after_seconds_locks_only_that_node_not_the_vault}`.
-- **Sleep, screen lock and session end — partial.** `BrokerState::external_lock_signal` exists
-  and is tested (`external_lock_signal_locks_immediately_regardless_of_any_timer_state`), and
-  **nothing in the product calls it.** The observer that would — the native shell noticing
-  `NSWorkspace` sleep/screen-lock notifications, or the Windows/Linux equivalents — is part of
-  the desktop app and does not exist. ADR-043 split it this way on purpose: build the half that
-  needs no native code, and do not pretend the other half is wired.
+- **Sleep, screen lock and session end — built for macOS, not yet compiled on a Mac (X09, ADR-188).** The broker owns these events
+  (`32_PLATFORM_SEAMS_AND_CI_MATRIX.md §4`). `crates/brokerd/src/session_watch.rs` starts and supervises the Swift
+  helper `credmgr-session-watch` from the broker's own folder; each event it reports locks through
+  `BrokerState::external_lock_signal`, with one audited `vault.lock` record carrying the reason. A helper that falls
+  silent for two heartbeats or exits locks an unlocked vault (`session_watch_lost`) and is restarted with a back-off;
+  the 30-second ticker also locks on a wall-clock jump the broker did not see coming (`slept_unobserved`), on every
+  OS. On Linux and Windows the observer reports `source_unavailable` (no `zbus`/`windows-sys` yet). The desktop
+  app keeps its own observer for the clipboard clear and the webview reload, and its follow-up `vault.lock` is a
+  no-op on a locked vault. Tests: `tests/session_watch.rs`.
 - **Explicit lock — built.** `vault.lock` calls `BrokerState::lock` directly.
 
 **What locking does, precisely.** It zeroises each hot node key's bytes in place and, on a live
@@ -342,8 +351,14 @@ connection that cannot be identified is closed silently without a frame being pa
   directory — cwd itself is directly authoritative: `resolve_scope` step 2 derives the caller's
   node and `agentAccess` capabilities from cwd alone (`06_ACCESS_GRAPH.md §4`). This is accepted
   risk AR-5, permanently, on the tokenless path (`05_THREAT_MODEL.md`, the AR-5 row).
-- **The peer's executable path is not captured today.** `PeerInfo` carries uid, pid and cwd, and
-  nothing else. Resolving the executable via `proc_pidpath` and recording it on every decision is
+- **Design 30 (ADR-184) narrows this.** An agent's scope is its agent token (`credmgr agent connect --project`),
+  and cwd is directly authoritative only on the token-less fallback while `vault.folderScope` is `scope` (every vault
+  until format 3, X17; answered with the `folder_scope_deprecated` warning). A login is **bound** to the process that
+  asked for it (`self`, `wrapper` or `terminal`, `30 §4.2`): the broker walks the process table (`credmgr-ipc`, start
+  times included) and refuses it from anywhere else. The binding uses the peer's pid and process tree, not an
+  executable-path check on the peer itself.
+- **The peer's executable path is not captured today.** `PeerIdentity` (`crates/ipc/src/peer.rs`) carries the
+  owner, pid and cwd, and nothing else. Resolving the executable via `proc_pidpath` and recording it on every decision is
   **planned**; until it lands, any statement elsewhere in this corpus that a denial is logged
   with the requesting process's executable path describes the target design, not the code.
   When it does land it will be an audit field only — an executable-path check is advisory on an
@@ -359,14 +374,15 @@ which is what would exercise the real-socket peer-identification tests in
 `crates/cli/tests/{broker_integration,success_criteria,mcp_integration}.rs`) triggers on
 `workflow_dispatch` only and has zero recorded runs. `security.yml`'s Linux CI jobs (`v2-isolation`,
 `v2-deny`, `v2-audit`, all `runs-on: ubuntu-latest`) do run routinely, but `isolation.rs` builds
-`BrokerState` in-process rather than over a real socket, so they never reach `peer.rs` either.
+`BrokerState` in-process rather than over a real socket, so they never reach the credential read either (since X03
+PR-1 one test there, I-33, does: `crates/ipc/src/sys/linux.rs`).
 **Windows — `planned`,** per §2.2.
 
 ---
 
 ## 4. Runtime and language — **built** (Rust), and the record of how it changed
 
-**Rust, 2021 edition, MSRV 1.78, in two Cargo workspaces.**
+**Rust, 2021 edition, MSRV 1.89, pinned at 1.94.1 (ADR-178), in two Cargo workspaces.**
 
 This section previously specified Node.js 22 with a zero-dependency core, and recorded a Rust
 broker as deferred. That was ADR-008 and ADR-009, and **both were resolved on 2026-08-05** by
@@ -382,10 +398,10 @@ propagates — is the one this whole rewrite exists to end.
 | Go | ❌ Same objection as Node on memory, fewer benefits than Rust. |
 | Keeping the `age` binary on the hot path | ❌ Rejected. Shelling out per decrypt means plaintext through a pipe, a temp identity file on disk, a process spawn in a hot loop, and a hard dependency on a package manager. `age` is retained as an export/backup format only. |
 
-**Two workspaces, deliberately (ADR-035).** `v2/Cargo.toml` pins the six security crates to
-MSRV 1.78 and excludes `apps/desktop/src-tauri`, which tracks current stable, because Tauri 2's
-dependency tree transitively requires Cargo's `edition2024` feature. Several crypto and dev
-dependencies are pinned *below* their latest majors for the same reason (ADR-036, ADR-038); each
+**Two workspaces, deliberately (ADR-035).** `v2/Cargo.toml` sets the six security crates' MSRV to
+1.89 and excludes `apps/desktop/src-tauri`, a separate workspace with its own lockfile (ADR-035; Tauri 2's
+dependency tree transitively requires Cargo's `edition2024` feature, which the old 1.78 pin could not parse; since ADR-178 both workspaces build with the same 1.94.1 pin). Several crypto and dev
+dependencies are still pinned *below* their latest majors, a choice kept until a separate upgrade (ADR-036, ADR-038); each
 pin carries its reason in `crates/core/Cargo.toml` next to the version, which is the only place
 a future reader will look. The cost of the split is that the shell cannot link the broker's
 types, so a handful of constants are hand-copied across the boundary — paid for by the drift
@@ -393,11 +409,12 @@ guards named in §2.2 and §6.
 
 **Memory hygiene — `partial`, and stated precisely.**
 
-- **Built:** `unsafe_code = "forbid"` at the workspace level, relaxed to `deny` in exactly one
-  crate (`credmgr-brokerd`) so that exactly two modules can carry a scoped, justified
-  `#[allow(unsafe_code)]`: `peer.rs` for the peer-credential syscalls, and
+- **Built:** `unsafe_code = "forbid"` at the workspace level, relaxed to `deny` in two crates so
+  that a few modules can carry a scoped, justified `#[allow(unsafe_code)]`: in `credmgr-ipc`, `src/sys/`
+  for the peer-credential syscalls (moved from the broker's `peer.rs` in X03 PR-1, ADR-182); in
+  `credmgr-brokerd`, `locked_key.rs` (`mlock`, ADR-156) and
   `state/rotate/vault_lock.rs` for the per-vault `flock(2)` and `O_NOFOLLOW` calls of ADR-076
-  (`File::lock` needs Rust 1.89; the MSRV is 1.78). Secrets are held in
+  (`File::lock` is stable since Rust 1.89, the MSRV floor under ADR-178; the `flock` call stays until row X02). Secrets are held in
   `secrecy::SecretBox`, wiped by `zeroize` on drop. The hot key set is stored as raw `[u8; 32]`
   rather than an opaque secret type for one specific reason: `lock()` zeroises those bytes **in
   place** and leaves them inspectable, so the Phase 3 exit gate can prove zeroisation by reading
@@ -480,15 +497,13 @@ Each of these was a gate rather than a nicety. Items 1–3 and 5 are built; item
 
 The shell's JS↔Rust boundary is an allowlist: anything not registered in
 `tauri::generate_handler!` is not callable from the webview, which is the boundary that keeps a
-UI bug from becoming a vault bug. **All 53 of the broker's operations are bridged** — one command
+UI bug from becoming a vault bug. **Every operation the broker dispatches is bridged** — one command
 per op, named with dots replaced by underscores: eight hand-written by ADR-057 (`vault.status`,
 `vault.unlock`, `vault.gate_verify`, `vault.lock`, `whoami`, `graph.snapshot`, `entry.list`,
-`entry.reveal`), and forty-five generated from one `bridge_ops!` table — thirty-four by ADR-062,
-five more for ADR-071…073, `maintenance.rotate_root` for ADR-076, and `entry.get` and the four
-`field.*` operations for ADR-078 — with a typed TypeScript client
-(`apps/desktop/src/lib/bridge.ts`) held to the same table. `generate_handler!` registers **56**
-commands in all: those 53 plus the shell's own three that are not broker ops (`entry_copy`,
-`copy_text`, `fields_preview`, §6.2).
+`entry.reveal`), and the rest generated from one `bridge_ops!` table in `src/commands.rs`, with a typed TypeScript client
+(`apps/desktop/src/lib/bridge.ts`) held to the same table. `generate_handler!` registers those plus the shell's
+own commands that are not broker ops (`commands::SHELL_COMMANDS`: `entry_copy`, `copy_text`, `fields_preview`, §6.2, and the rest);
+`drift_guards.rs` fails when an op has no command, and the ops are counted in the block below, not here.
 
 Three properties of that bridge are worth stating because they are what make a pass-through
 safe:
@@ -510,15 +525,14 @@ safe:
   cited for months.
 
 These tests live in the desktop workspace and are therefore **not** part of the count
-`cargo test --workspace` reports; they run under the shell's own manifest — 65 passing on
-2026-09-24, 156 listed in 10 test binaries on 2026-10-02 and 186 listed in 12 test executables on 2026-10-03
-(`cargo test -- --list` from `apps/desktop/src-tauri`), and in CI as `security.yml` → `v2-desktop-bridge` (ADR-062).
+`cargo test --workspace` reports; they run under the shell's own manifest (`cargo test` from `apps/desktop/src-tauri`; the gate runner
+`v2/scripts/gates.sh` reports the counts), and in CI as `security.yml` → `v2-desktop-bridge` (ADR-062).
 
 ### 6.2 The shell's own commands — **partly built**
 
 Beyond the broker bridge the shell does what the webview cannot do for itself:
 
-- **`entry_copy`, `copy_text` and `fields_preview` — `built` and wired to the app** (the three commands registered beside the 53 broker ops, §6.1).
+- **`entry_copy`, `copy_text` and `fields_preview` — `built` and wired to the app** (three of the shell's own commands registered beside the broker ops, §6.1).
   `fields_preview` (ADR-078) parses and types a bulk paste locally with `credmgr-core`'s own parser and
   inference, makes no broker call and writes no audit record, so the preview a screen shows is the
   document that is stored (`08_FIELD_MODEL.md §5`). `copy_text` puts a non-secret string (a donation
@@ -695,7 +709,7 @@ while the vault is locked, which the graph screen requires.
 rewrites everything and every read decrypts everything. Per-entry envelopes give constant-time
 single-entry reads, per-node key separation, and a corruption blast radius of one credential.
 
-**Two different seven-day windows, and one twelve-month one.** `archive/<sealedId>/`
+**Two different seven-day windows, and the audit log's own rule.** `archive/<sealedId>/`
 retains a sealed node's original envelopes *and* its private key for 7 days, so "restore node" is
 a move rather than a re-encryption of everything (F-4, ADR-027); `archive/removed-entries/` does
 the same for a single removed entry (ADR-048). **Neither is covered by `verify` or included in a
@@ -714,9 +728,8 @@ sealed node's private key can sit on disk past its stated seven-day lifetime
 is the refusal half, not the destruction half: a day-8 restore returns `OpError::ArchiveExpired`
 rather than quietly succeeding, and its own comment says restore "must refuse rather than
 quietly succeed" — it asserts nothing about anything being deleted. The audit log is a
-**different** mechanism with a **different**, still-`planned` retention: it will be rotated
-monthly and kept **12 months**, with purge gated to a human-only, 2FA-required command
-(`03_DATA_MODEL.md §9`). Conflating the two is easy and this corpus has done it before.
+**different** mechanism with a **different** rule: it is never purged in 2.x and the full chain is kept
+(ADR-174 item 13, `03_DATA_MODEL.md §9`). Conflating the two is easy and this corpus has done it before.
 
 ### 7a. Fail-closed needs a door — **partial**
 
@@ -754,9 +767,10 @@ direct dependencies that constitute a decision.
 | `credmgr-core` | `chacha20poly1305`, `x25519-dalek`, `hkdf`, `hmac`, `sha2`, `base32`, `totp-rs`, `rand_core`, `secrecy`, `zeroize`(+`zeroize_derive`), `serde` |
 | `credmgr-store` | `serde`, `serde_json`, `sha2`, and `libc` on Unix for file-mode assertions |
 | `credmgr-keystore` | `argon2`(+pinned `base64ct`), `chacha20poly1305`, `rand_core`, `secrecy`, `serde`, `serde_json`, `zeroize` |
-| `credmgr-brokerd` | `interprocess` (declared for the future Windows pipe, currently unused), `x25519-dalek`, `sha2`, `rand_core`, `secrecy`, `serde`, `serde_json`, `zeroize`, and `libc` on Unix |
+| `credmgr-brokerd` | `credmgr-ipc` (the local transport, ADR-182), `x25519-dalek`, `sha2`, `rand_core`, `secrecy`, `serde`, `serde_json`, `zeroize`, and `libc` on Unix |
 | `credmgr-cli` | `serde_json` |
 | `credmgr-mcp` | `serde_json` |
+| `credmgr-ipc` | `zeroize`, and `libc` on Unix — nothing else (ADR-182, `36_IPC_CRATE.md §3.2`) |
 
 Pass 1's "zero runtime dependencies" target came from a Node core where the standard library
 already carried the primitives. In Rust it would have meant hand-rolling AEAD and X25519, which
@@ -785,7 +799,7 @@ exists only so an exported archive is readable without CredMgr.
 ├── CLAUDE.md                agent rules + Project Surface
 ├── docs/                    this corpus
 ├── design/                  KEEP design system (tokens, template, graph engine spec)
-├── crates/                  the MSRV-1.78 workspace
+├── crates/                  the MSRV-1.89 workspace
 │   ├── core/                crypto, envelopes, registry types, access graph, parser — pure, no I/O
 │   ├── store/               on-disk layout, atomic writes, manifests, audit log, archives
 │   ├── keystore/            PlatformKeystore trait + the software implementation
@@ -864,7 +878,7 @@ prose above never mentioned:
 | feeds | `10_API_AND_MCP.md §5` | the Tauri IPC allowlist §6.1 partially implements and §6.2 completes |
 | feeds | `05_THREAT_MODEL.md §7` | AR-2 (broker memory holds unlocked node keys — and, on a live vault, the root key, ADR-063) and AR-5 (cwd is spoofable), both bounded by mechanisms specified here |
 | feeds | `21_RELEASE_AND_INTEGRITY.md §3` | the self-integrity check §6.4 defers, including the signing primitive `crates/core` does not yet have |
-| feeds | `19_FRONTEND_DELIVERY_SCOPE.md §3` | what a delivered screen can actually call today: all 53 bridged operations (ADR-062, ADR-078) |
+| feeds | `19_FRONTEND_DELIVERY_SCOPE.md §3` | what a delivered screen can actually call today: every bridged operation (ADR-062, ADR-078) |
 
 ## 11. Source
 
@@ -882,12 +896,12 @@ passphrase parameter) · `ADR-062` (every op bridged; the CSP) · `ADR-063` (the
 load-from-disk and write-through; the root key resident while unlocked) · `ADR-065` (a login's
 reach, and its own idle revocation) · `ADR-072` (`notes.env`'s writer, §7).
 
-**Code.** `crates/brokerd/src/server.rs` (bind, `0600` chmod, peer gate, dispatch, auto-lock
-ticker) · `crates/brokerd/src/peer.rs` (`LOCAL_PEERCRED`/`LOCAL_PEERPID`/`PROC_PIDVNODEPATHINFO`,
-and the Linux `SO_PEERCRED` path) · `crates/brokerd/src/state.rs` (hot key set, `lock`,
+**Code.** `crates/brokerd/src/server.rs` (the connection loop, dispatch, auto-lock ticker) ·
+`crates/ipc/src/` (since X03 PR-1: bind, `0600` chmod, the owner gate; `sys/` holds
+`LOCAL_PEERCRED`/`LOCAL_PEERPID`/`PROC_PIDVNODEPATHINFO` and the Linux `SO_PEERCRED` path) · `crates/brokerd/src/state.rs` (hot key set, `lock`,
 `node_write_lock`, `tick_autolock`, `external_lock_signal`; `begin_init`/`confirm_init` for
 §2.1) · `crates/brokerd/src/state/durable.rs` (§2.1's live unlock, load and write-through) ·
-`crates/brokerd/src/ops.rs` (53 dispatched ops, including the `vault.init_begin` and
+`crates/brokerd/src/ops.rs` (the dispatched ops, including the `vault.init_begin` and
 `vault.init_confirm` pair; `PERSISTED_OPS`; the `maintenance.doctor` arm for §7a) ·
 `crates/brokerd/src/entry_doc.rs` (ADR-078) · `crates/brokerd/src/state/seal.rs` (ADR-079) ·
 `crates/brokerd/src/main.rs` (vault-path resolution, `run/` creation, `server::run`, and the
@@ -898,16 +912,16 @@ placeholder keystore a passphrase-less unlock meets) ·
 `crates/store/src/atomic.rs` (`0700` directories, `write temp → fsync → rename`) ·
 `crates/store/src/rebuild.rs` (§7a's diff/apply) · `crates/keystore/src/{lib,software}.rs` (the
 trait, the software implementation and `PresenceUnavailable`), `crates/keystore/src/{secure_enclave,presence_client}.rs` and
-`native/macos/presence` (the macOS Secure Enclave layer, ADR-098) · `crates/cli/src/main.rs` (24
-top-level subcommands; `cmd_init`, and `cmd_unlock`), `crates/cli/src/fields.rs` and
-`crates/cli/src/transport.rs` · `crates/mcp/src/tools.rs` (15 tools) ·
-`apps/desktop/src-tauri/src/{lib,commands}.rs` (the 56-command allowlist: 53 broker ops and three shell commands) ·
+`native/macos/presence` (the macOS Secure Enclave layer, ADR-098) · `crates/cli/src/main.rs` (the
+top-level dispatch in `run`; `cmd_init`, and `cmd_unlock`), `crates/cli/src/fields.rs` and
+`crates/cli/src/transport.rs` · `crates/mcp/src/tools.rs` (the tool registry) ·
+`apps/desktop/src-tauri/src/{lib,commands}.rs` (the command allowlist: every broker op plus the shell's own commands) ·
 `apps/desktop/src-tauri/tauri.conf.json` (the CSP) · the six
 `crates/*/Cargo.toml` manifests (§8, §9) · `v2/Cargo.toml` and `v2/rust-toolchain.toml` (the
 MSRV pin) · `v2/deny.toml`.
 
-**Tests.** `crates/brokerd/tests/isolation.rs` — I-1…I-25 with **I-10 implemented nowhere**
-(accepted risk K-1), and I-27…I-29 (ADR-078; there is no I-26); specifically `i25_concurrent_writers_same_starting_generation_exactly_one_wins`
+**Tests.** `crates/brokerd/tests/isolation.rs` — I-1…I-25 with I-10 closed by ADR-156
+(was accepted risk K-1), and I-27…I-32 (ADR-078, ADR-164, ADR-155; there is no I-26); specifically `i25_concurrent_writers_same_starting_generation_exactly_one_wins`
 (§2.3), `i12_token_workdir_mismatch_proceeds_and_writes_an_anomaly_to_the_audit_log` (§3),
 `i20_rolled_back_registry_is_refused_on_the_generation_check` (§7),
 `i21_seal_then_restore_day_6_succeeds_byte_identical_day_8_is_gone` (§7) ·
@@ -920,12 +934,13 @@ survivability claim) ·
 `crates/mcp/tests/i13_tool_registry.rs` · `crates/brokerd/tests/durable_vault.rs` (§2.1's live
 unlock, restart and reload, and write-through) · and, in the desktop workspace and therefore
 outside the workspace count, `apps/desktop/src-tauri/tests/bridge_wire.rs`, `bridge_ops.rs` and
-`drift_guards.rs` (§6.1) and `shell_config.rs` (§5.3's CSP). `cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03; the last full pass/fail run recorded: 571 passing, 0 failing, 41 test binaries on 2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test binaries as of 2026-09-13, run `34743281942`; 397 passing, 33 test binaries, verified 2026-08-18).
+`drift_guards.rs` (§6.1) and `shell_config.rs` (§5.3's CSP). Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md` records the last run on this tree.
 
 **Verification.** `python3 -m tools.corpus_check crossrefs` proves every `NN_NAME.md §S`
 reference in §10 resolves; `stamps` proves this document's stamp still matches its body.
-The counts quoted here — 38 ops, 11 MCP tools, 19 CLI subcommands, I-1…I-25 — were re-derived
-from source in this pass, not carried forward (re-measured against live source 2026-09-13: 40
+Counts are not quoted in this document's prose; they are the checked block under the status line. The earlier
+dated measurements, kept as history and superseded (2026-08 pass: 38 ops, 11 MCP tools, 19 CLI subcommands, I-1…I-25;
+re-measured against live source 2026-09-13: 40
 ops, 11 MCP tools, 20 CLI subcommands — ADR-061 added `vault.init_begin`, `vault.init_confirm`
 and `init` on 2026-08-31; re-measured 2026-09-24: 42 ops — ADR-064 and ADR-066 added
 `vault.gate_recover` and `node.set_workdirs`; re-measured again 2026-09-24: 47 ops — ADR-071…073
@@ -939,7 +954,6 @@ record, not a current count).
 `v2/docs/02_ARCHITECTURE_spec.json` (a two-entry array): `broker-trust-boundary`
 (`kind: "system_map"`) re-derived from `crates/brokerd/src/state.rs` (`hot_keys`),
 `crates/cli/src/transport.rs` and `crates/mcp/src/transport.rs` (socket + token handling),
-`apps/desktop/src-tauri/src/{commands,session}.rs` (8 bridged commands when rendered — 42 since
-ADR-062, 47 since ADR-071…073, 48 since ADR-076, 53 since ADR-078; the token never leaves Rust) and `apps/desktop/src/` (the scaffold's `routes/` is gone, ADR-075); `crate-dependency-graph`
+`apps/desktop/src-tauri/src/{commands,session}.rs` (8 bridged commands when rendered, every broker op since ADR-062 and ADR-078; the token never leaves Rust) and `apps/desktop/src/` (the scaffold's `routes/` is gone, ADR-075); `crate-dependency-graph`
 (`kind: "dependency_graph"`) parsed from the `[dependencies]`/`[dev-dependencies]` blocks of all
 six `crates/*/Cargo.toml` files, verified 2026-08-23.

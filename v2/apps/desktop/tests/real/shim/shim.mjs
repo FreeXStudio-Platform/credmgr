@@ -374,6 +374,8 @@ export class Shim {
       case "agent_plan":
       case "agent_apply":
       case "agent_prompt":
+      case "agent_project_plan":
+      case "agent_project_connect":
         throw bridgeError("agent_refused", "the shim has no assistant config files to read or write");
 
       case "capture_protection_set":

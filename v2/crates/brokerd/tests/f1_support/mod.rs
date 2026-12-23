@@ -13,13 +13,13 @@ use secrecy::SecretBox;
 use serde_json::{json, Value};
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::OpError;
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::state::BrokerState;
 use credmgr_core::access::Origin;
 use credmgr_core::registry::{Capability, GLOBAL_ID};
 use credmgr_core::totp::{decode_gate_secret_base32, Totp};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::secure_enclave::Helper;
 use credmgr_keystore::software::SoftwareKeystore;
 use credmgr_store::paths::VaultPaths;
@@ -44,25 +44,39 @@ pub fn test_helper() -> Option<Helper> {
     h.probe().ok()?.secure_enclave.then_some(h)
 }
 
+/// S26: a test that cannot run because a tool it needs is missing. Prints `skipped:` and the test returns, as
+/// before; with `CREDMGR_STRICT_SKIPS=1` it panics instead, naming what is missing, so a CI box that is meant to
+/// have the tool cannot pass without testing.
+pub fn skip_or_panic(what: &str) {
+    if std::env::var("CREDMGR_STRICT_SKIPS").is_ok_and(|v| v == "1") {
+        panic!("CREDMGR_STRICT_SKIPS=1: this test cannot run here, it needs {what}");
+    }
+    eprintln!("skipped: {what}");
+}
+
+/// S26: a skip that is about hardware a CI box cannot have (a real Secure Enclave). It skips even under
+/// `CREDMGR_STRICT_SKIPS=1`, but always says so on a line CI can grep for.
+pub fn skipped_hardware(what: &str) {
+    eprintln!("SKIPPED(hardware): {what}");
+}
+
 #[macro_export]
 macro_rules! helper_or_skip {
     () => {
         match $crate::f1_support::test_helper() {
             Some(h) => h,
             None => {
-                eprintln!("skipped: no Secure Enclave test helper (run native/macos/presence/build.sh --test-noauth)");
+                $crate::f1_support::skipped_hardware(
+                    "no Secure Enclave test helper (run native/macos/presence/build.sh --test-noauth)",
+                );
                 return;
             }
         }
     };
 }
 
-pub fn peer() -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    }
+pub fn peer() -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), None)
 }
 
 pub fn anyone() -> BrokerScope {
@@ -375,7 +389,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 
 /// The vault's root key, opened from `root.wrap.pass` with the test passphrase.
 pub fn root_key(v: &Vault) -> [u8; 32] {
-    use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+    use credmgr_keystore::{KeystoreId, WrappedKey};
     use secrecy::ExposeSecret;
     let bytes = std::fs::read(v.paths().root_wrap_pass()).unwrap();
     SoftwareKeystore::new(
@@ -446,7 +460,7 @@ pub fn seed_acme(state: &BrokerState, owner: &BrokerScope) -> Seed {
 /// ADR-165 N5: the root key a vault folder's `root.wrap.pass` opens to with `passphrase` — what an attacker
 /// holding a copy of the folder and that passphrase computes offline. `None` if it does not open.
 pub fn root_from_folder(vault_dir: &Path, passphrase: &str) -> Option<[u8; 32]> {
-    use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+    use credmgr_keystore::{KeystoreId, WrappedKey};
     use secrecy::ExposeSecret;
     let bytes = std::fs::read(vault_dir.join("keys/root.wrap.pass")).ok()?;
     let scratch = tempfile::tempdir().ok()?;

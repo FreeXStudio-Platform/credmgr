@@ -107,6 +107,9 @@ pub enum OpError {
     /// yet on this build.
     PresenceRequired {
         operation: String,
+        /// Doc 30 B-6: what to do instead when the proof is for approving a program on a login's path (`None`
+        /// for an op that is presence-gated itself). Sent as `remedy` (additive).
+        remedy: Option<String>,
     },
     /// ADR-098: a presence proof was needed and was missing, expired, reused, or did not verify; or no
     /// presence key is enrolled on this vault; or the Touch ID prompt was dismissed. `reason` is one
@@ -279,10 +282,16 @@ pub fn to_wire(id: &str, result: &OpResult) -> Value {
         Err(OpError::Internal(detail)) => json!({
             "id": id, "ok": false, "error": "internal", "message": detail,
         }),
-        Err(OpError::PresenceRequired { operation }) => json!({
-            "id": id, "ok": false, "error": "presence_required", "operation": operation,
-            "message": "this operation needs a Touch ID check: ask for a challenge with presence.challenge, have the Secure Enclave sign it, and repeat the request with params.presence",
-        }),
+        Err(OpError::PresenceRequired { operation, remedy }) => {
+            let mut v = json!({
+                "id": id, "ok": false, "error": "presence_required", "operation": operation,
+                "message": "this operation needs a Touch ID check: ask for a challenge with presence.challenge, have the Secure Enclave sign it, and repeat the request with params.presence",
+            });
+            if let Some(remedy) = remedy {
+                v["remedy"] = json!(remedy);
+            }
+            v
+        }
         Err(OpError::PresenceFailed { operation, reason }) => json!({
             "id": id, "ok": false, "error": "presence_failed", "operation": operation, "reason": reason,
             "message": match *reason {

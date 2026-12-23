@@ -32,11 +32,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// S26: a test that cannot run because a tool or privilege it needs is missing. Prints `skipped:` and the test
+/// returns, as before; with `CREDMGR_STRICT_SKIPS=1` it panics instead, naming what is missing.
+fn skip_or_panic(what: &str) {
+    if std::env::var("CREDMGR_STRICT_SKIPS").is_ok_and(|v| v == "1") {
+        panic!("CREDMGR_STRICT_SKIPS=1: this test cannot run here, it needs {what}");
+    }
+    eprintln!("skipped: {what}");
+}
+
 use secrecy::{ExposeSecret, SecretBox};
 use serde_json::{json, Value};
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
@@ -48,8 +56,9 @@ use credmgr_core::keys::{unwrap_node_key, WrappedNodeKey};
 use credmgr_core::recovery::parse_recovery_code;
 use credmgr_core::registry::{Capability, GLOBAL_ID, ORPHAN_ID};
 use credmgr_core::totp::{decode_gate_secret_base32, Totp};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::generation::{FileGenerationCounter, GenerationCounter, VAULT_GENERATION};
 use credmgr_store::paths::VaultPaths;
 use credmgr_store::{audit, manifest, registry_file};
@@ -91,12 +100,8 @@ fn anyone() -> BrokerScope {
     }
 }
 
-fn peer() -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    }
+fn peer() -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), None)
 }
 
 struct Vault {
@@ -381,7 +386,7 @@ fn hex(bytes: &[u8]) -> String {
     })
 }
 
-/// `bytes` without trailing newlines (`trim_ascii_end` is past the 1.78 MSRV).
+/// `bytes` without trailing newlines (written when `trim_ascii_end` was past the 1.78 MSRV; the floor is 1.89 since ADR-178).
 fn trim_nl(bytes: &[u8]) -> &[u8] {
     let mut end = bytes.len();
     while end > 0 && (bytes[end - 1] == b'\n' || bytes[end - 1] == b'\r') {
@@ -1072,7 +1077,7 @@ fn the_offline_emergency_script_opens_the_rotated_vault_with_the_new_code_only()
             String::from_utf8_lossy(&out.stderr)
         ),
         Err(_) => {
-            eprintln!("skipped: `node` is not installed");
+            skip_or_panic("`node` on PATH (the offline emergency-decrypt script)");
             return;
         }
     }
@@ -1587,7 +1592,9 @@ fn a_roll_forward_that_fails_in_a_live_broker_locks_it_and_the_next_unlock_finis
     if std::fs::write(keys_nodes.join("probe"), b"x").is_ok() {
         let _ = std::fs::remove_file(keys_nodes.join("probe"));
         std::fs::set_permissions(&keys_nodes, std::fs::Permissions::from_mode(0o700)).unwrap();
-        eprintln!("skipped: this user ignores directory permissions");
+        skip_or_panic(
+            "a user subject to directory permissions (this one, probably root, ignores them)",
+        );
         return;
     }
 
@@ -1719,7 +1726,8 @@ fn the_wire_gate_is_human_admin_two_factor_then_presence_and_a_refusal_changes_n
             params.clone()
         ),
         Err(OpError::PresenceRequired {
-            operation: "maintenance.rotate_root".to_string()
+            operation: "maintenance.rotate_root".to_string(),
+            remedy: None,
         })
     );
     // Nothing moved.
@@ -1874,7 +1882,8 @@ fn the_servers_request_path_takes_the_barrier_exclusively_for_a_rotation_and_sha
         rx.recv_timeout(Duration::from_secs(30))
             .expect("it runs once the barrier is free"),
         Err(OpError::PresenceRequired {
-            operation: "maintenance.rotate_root".to_string()
+            operation: "maintenance.rotate_root".to_string(),
+            remedy: None,
         })
     );
     rotation.join().unwrap();
@@ -2560,7 +2569,7 @@ fn a_second_daemon_starting_mid_staging_waits_and_leaves_the_stage_alone() {
 }
 
 /// Review M4 plus the P2: a second daemon must not touch a vault a live broker
-/// is serving — it leaves recovery to that broker, then `server::run` refuses it.
+/// is serving — it leaves recovery to that broker, then the listener's bind refuses it.
 #[test]
 fn a_second_daemon_does_not_touch_the_vault_while_one_is_already_serving_it() {
     use std::time::{Duration, Instant};
@@ -2922,7 +2931,7 @@ fn a_rotation_request_from_a_caller_who_could_not_run_it_does_not_stop_the_world
     for _ in 0..5 {
         state
             .auth_backoff
-            .record_failure(peer().uid, Instant::now());
+            .record_failure(peer().owner(), Instant::now());
     }
     let backed_off = ask(Some(&token))
         .recv_timeout(patience)

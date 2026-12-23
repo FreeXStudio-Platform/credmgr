@@ -49,7 +49,18 @@ export const TOKEN_EXPIRIES = [
   {secs:28800, label:'8 hours'},
   {secs:86400, label:'1 day'},
   {secs:604800, label:'7 days'},
+  {secs:2592000, label:'30 days'},
+  {secs:15552000, label:'180 days'},
 ];
+/** 30 A-3: the broker's default lifetime, thirty days. */
+export const TOKEN_DEFAULT_EXPIRY = 2592000;
+/** 30 A-8: the clients with a per-project entry, and where it goes. */
+export const PROJECT_CLIENTS = {cursor:'file', vscode:'file', 'claude-code':'command', 'claude-desktop':'user', windsurf:'user'};
+/** 30 §2.5's caveat while the broker reports tokens as not durable (until vault format 3, X17). Short, in one place. */
+export const NOT_DURABLE_NOTE = 'Until the next vault format, a broker restart revokes agent tokens: connect again after one.';
+/** 30 A-11: shown while an assistant is connected through the global, token-less entry (the folder-scoped fallback,
+ * kept in 2.0.x). The remedy is the one `whoami` answers with. */
+export const FOLDER_SCOPE_NOTICE = 'An assistant connected here without a token is scoped by the folder it runs in, which is deprecated. Connect each project with its own agent token: credmgr agent connect <client> --project <node>.';
 const TOKEN_DEFAULT_CAPS = {list:true, read:true, reveal:false, create:false, update:false};
 /** A time in UTC, to the minute, as the CLI prints it. */
 export function utcMinute(secs){
@@ -137,6 +148,49 @@ export const agentsMethods = {
   },
   agentCancel(){ this.setState({agentDlg:null,dialog:null}); },
 
+  // ── a project connected with its own agent token (30 A-6, A-8) ──
+  /** Open the dialog for `client`, on the selected project (never Global). */
+  openProjectConnect(client){
+    const s=this.state, v=this.vault;
+    const projects=((v&&v.nodes)||[]).filter((n)=>n.kind!=='orphan'&&n.id!=='global');
+    const sel=s.selected?projects.find((n)=>n.id===s.selected):null;
+    const first=sel||projects[0];
+    this.setState({dialog:'agentProject', projDlg:{client, kind:PROJECT_CLIENTS[client], node:first?first.id:'', folder:'', plan:null, busy:false, err:null, done:null}});
+    this.focusLater('[data-proj-node]');
+  },
+  /** A change of node or folder drops the drawn plan: the diff must be the one written. */
+  setProjectForm(patch){
+    this.setState((st)=>({projDlg:{...(st.projDlg||{}), err:null, plan:null, ...patch}}));
+  },
+  closeProjectConnect(){ this.setState({dialog:null, projDlg:null}); },
+  /** Draw the change, with a placeholder id.  Issues and writes nothing. */
+  async planProjectConnect(){
+    const d=this.state.projDlg; if(!d||d.busy)return;
+    if(!d.node){ this.setState({projDlg:{...d, err:'Choose the project first.'}}); return; }
+    const folder=String(d.folder||'').trim();
+    if(d.kind==='file'&&!folder.startsWith('/')){ this.setState({projDlg:{...d, err:'Give the project folder as an absolute path.'}}); return; }
+    try{
+      const plan=await admin.agentProjectPlan(d.client,d.node,d.kind==='file'?folder:undefined);
+      if(!plan)throw new Error('This needs the CredMgr app.');
+      this.setState((st)=>({projDlg:{...(st.projDlg||d), plan, err:null}}));
+    }catch(e){ this.setState((st)=>({projDlg:{...(st.projDlg||d), err:errText(e)}})); }
+  },
+  /** Issue the token (Touch ID), have the shell write its file, then the entry the plan showed. */
+  async confirmProjectConnect(){
+    const d=this.state.projDlg; if(!d||d.busy||!d.plan)return;
+    this.setState({projDlg:{...d, busy:true, err:null}});
+    try{
+      const folder=d.kind==='file'?String(d.folder||'').trim():undefined;
+      const r=await admin.agentProjectConnect(d.client,d.node,folder,['list','read','reveal'],TOKEN_DEFAULT_EXPIRY,d.plan.token||'');
+      this.setState((st)=>({projDlg:{...(st.projDlg||d), busy:false, done:r}}));
+      this.loadAgentTokens();
+    }catch(e){
+      this.setState((st)=>({projDlg:{...(st.projDlg||d), busy:false}}));
+      if(e&&(e.code==='agent_changed'||e.code==='agent_refused'||e.code==='agent_write_failed'))this.setState((st)=>({projDlg:{...(st.projDlg||d), err:errText(e), plan:null}}));
+      else this.routeError(e,{op:'agent.token_issue', node:d.node});
+    }
+  },
+
   // ── agent tokens (ADR-164) ──
   /** Read the live tokens.  Metadata only; a refusal is said in words on the section, never as an empty list. */
   loadAgentTokens(){
@@ -160,7 +214,7 @@ export const agentsMethods = {
     // ADR-164 review P2-7: the broker issues no token for Global, so the dialog never starts there.
     const projects=nodes.filter((n)=>n.id!=='global');
     const first=(sel&&sel.id!=='global'?sel:null)||projects[0];
-    this.setState({dialog:'agentToken', atForm:{node:first?first.id:'', label:'', caps:{...TOKEN_DEFAULT_CAPS}, expires:86400, busy:false, err:null}, atIssued:null});
+    this.setState({dialog:'agentToken', atForm:{node:first?first.id:'', label:'', caps:{...TOKEN_DEFAULT_CAPS}, expires:TOKEN_DEFAULT_EXPIRY, busy:false, err:null}, atIssued:null});
     this.focusLater('[data-at-label]');
   },
   /** Close the dialog.  The form and the issued summary leave the page's state here. */
@@ -197,7 +251,7 @@ export const agentsMethods = {
     }catch(e){
       const code=e&&e.code;
       if(code==='malformed_request'){
-        this.setState({atForm:{...f, busy:false, err:'The broker refused this token. Check that the node gives agents what you ticked (its agent access), and that fewer than 32 tokens are live.'}});
+        this.setState({atForm:{...f, busy:false, err:'The broker refused this token. Check that the node gives agents what you ticked (its agent access), and that fewer than 256 tokens are live.'}});
         return;
       }
       this.setState({atForm:{...f, busy:false}});
@@ -250,6 +304,9 @@ export const agentsMethods = {
         canDisconnect:r.writable&&r.state==='connected',
         connect:()=>this.openAgentPlan(r.client,'connect'),
         disconnect:()=>this.openAgentPlan(r.client,'disconnect'),
+        canProject:!!PROJECT_CLIENTS[r.client]&&r.state!=='unreadable',
+        project:()=>this.openProjectConnect(r.client),
+        projectAria:'connect a project to '+r.label+' with its own agent token',
       };
     });
     // the dialog
@@ -276,6 +333,13 @@ export const agentsMethods = {
       };
     });
     const atNodes=((this.vault&&this.vault.nodes)||[]).filter((n)=>n.kind!=='orphan'&&n.id!=='global').map((n)=>({id:n.id, label:n.label||n.id}));
+    // a project connected with its own token (30 A-8)
+    const pd=s.projDlg, pp=pd&&pd.plan, pdone=pd&&pd.done;
+    const projDiffRows=pp?(pp.diff||[]).map((l)=>({
+      mark:l.kind==='+'?'+':l.kind==='-'?'-':' ', text:l.text===''?' ':l.text,
+      bg:l.kind==='+'?'var(--steel-3)':'transparent',
+      fg:l.kind==='-'?'var(--danger-fg)':l.kind==='+'?'var(--bone)':'var(--ash)',
+    })):[];
     // the node's security level, in the inspector
     const lvl=levelOf(sel);
     const lvlBusy=!!s.lvlBusy;
@@ -285,6 +349,8 @@ export const agentsMethods = {
       agentsNoShell:!!s.agentsNoShell,
       agentsNoBinary:!!(a&&a.binaryFound===false),
       agentRows:rows,
+      folderScopeShow:rows.some((r)=>r.canDisconnect),
+      folderScopeNotice:FOLDER_SCOPE_NOTICE,
       agentCopyGeneric:()=>this.agentCopy('generic'),
       agentGenericLabel:label('generic','Copy JSON'),
       agentCopyPrompt:()=>this.agentCopyText('prompt'),
@@ -305,6 +371,38 @@ export const agentsMethods = {
       agentDlgBackupName:plan&&plan.backupName?plan.backupName.replace('<time>','the time'):'',
       agentDlgCanWrite:!!plan&&!plan.unchanged,
       agentDlgWriteLabel:d&&d.busy?'Writing…':'Write this change',
+      dlgAgentProject:s.dialog==='agentProject'&&!!pd,
+      projTitle:pd?'connect a project to '+pd.client:'',
+      projNodes:atNodes,
+      projNodeVal:pd?pd.node:'',
+      onProjNode:(ev)=>this.setProjectForm({node:ev.target.value}),
+      projNeedsFolder:!!pd&&pd.kind==='file',
+      projFolder:pd?pd.folder:'',
+      onProjFolder:(ev)=>this.setProjectForm({folder:ev.target.value}),
+      projUserNote:!!pd&&pd.kind==='user',
+      projFormShow:!!pd&&!pdone,
+      projErrShow:!!(pd&&pd.err),
+      projErr:pd&&pd.err||'',
+      projPlanShow:!!pp&&!pdone,
+      projPlanPath:pp&&pp.path?pp.path:'',
+      projPlanCommand:pp&&pp.command?pp.command:'',
+      projPlanHasCommand:!!(pp&&pp.command),
+      projDiffRows,
+      projShowLabel:'Show the change',
+      planProject:()=>this.planProjectConnect(),
+      projCanConnect:!!pp&&!pdone,
+      projConnectLabel:pd&&pd.busy?'Waiting for Touch ID…':'Issue token and connect',
+      projBusy:!!(pd&&pd.busy),
+      confirmProject:()=>this.confirmProjectConnect(),
+      closeProject:()=>this.closeProjectConnect(),
+      projDoneShow:!!pdone,
+      projDoneText:pdone?('Connected with agent token '+pdone.id+'. The token is in its file on this Mac, '+pdone.tokenFile+', and the entry names only its id.'+(pdone.written?' Restart '+(pdone.restart||'the assistant')+' to pick the change up.':'')):'',
+      projDoneCommandShow:!!(pdone&&pdone.command),
+      projDoneCommand:pdone&&pdone.command?pdone.command:'',
+      projNotDurableShow:!!(pdone&&pdone.durable!==true),
+      projNotDurable:NOT_DURABLE_NOTE,
+      atNotDurableShow:!!at&&((at.tokens||[]).some((t)=>t.durable!==true)),
+      atNotDurable:NOT_DURABLE_NOTE,
       atLoading:!!s.atLoading,
       atErrShow:!!s.atError,
       atErr:s.atError||'',
@@ -321,7 +419,7 @@ export const agentsMethods = {
       atCaps:TOKEN_CAPS.map((c)=>({id:c.id, label:c.label, on:!!(af&&af.caps&&af.caps[c.id]), toggle:()=>this.setAgentTokenForm({caps:{...((af&&af.caps)||{}), [c.id]:!(af&&af.caps&&af.caps[c.id])}})})),
       atExpiries:TOKEN_EXPIRIES.map((x)=>({secs:String(x.secs), label:x.label})),
       atNodeVal:af?af.node:'',
-      atExpiresVal:af?String(af.expires):'86400',
+      atExpiresVal:af?String(af.expires):String(TOKEN_DEFAULT_EXPIRY),
       onAtExpires:(ev)=>this.setAgentTokenForm({expires:Number(ev.target.value)}),
       atFormErrShow:!!(af&&af.err),
       atFormErr:af&&af.err||'',

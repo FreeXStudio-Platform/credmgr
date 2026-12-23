@@ -12,9 +12,11 @@
 //! never builds, because every other command in this binary needs a vault
 //! that already exists.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -51,9 +53,10 @@ fn start_fixture_broker_on_empty_vault() -> Fixture {
     let state = Arc::new(BrokerState::new(Box::new(keystore), paths.clone()));
     state.set_state_dir_for_test(state_dir);
 
-    let socket_path = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket_path).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     wait_for_socket(&paths.run_socket());
 
@@ -93,7 +96,7 @@ fn run_credmgr_init(
     passphrase: &str,
     confirm_with: impl FnOnce(&str) -> String,
 ) -> InitRun {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .arg("init")
         .env("CREDMGR_VAULT_DIR", vault_dir)
         .stdin(Stdio::piped())

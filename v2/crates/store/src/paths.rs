@@ -5,9 +5,17 @@
 //! pulling in a `dirs`-family crate — see ADR-039. `VaultPaths` itself is a
 //! plain struct over a base directory so every test constructs one over a
 //! throwaway `tempdir()` instead of touching a real home directory.
+//!
+//! X04 (`28_IPC_AND_PEER_IDENTITY.md §4.4`): the folder rules — default vault, state and log
+//! directories, the Mac App Store flavour, and the layout of the state folder (`StatePaths`) — live in
+//! `credmgr-paths` and are re-exported here, so `credmgr_store::paths::default_state_dir` and the rest
+//! keep their names. What stays in this file is vault knowledge: [`VaultPaths`], the layout *inside* the
+//! vault folder and the socket-length limit (the git-tree check moved to `credmgr-paths`, which the agent token
+//! file of `30_TOKENS_AND_AGENT_SCOPE.md` A-6 shares, and is re-exported here under its old name).
 
-use std::env;
 use std::path::{Path, PathBuf};
+
+pub use credmgr_paths::*;
 
 /// The vault root and every path inside it. Construct with an explicit
 /// `base` (tests, `--vault-dir`) or [`VaultPaths::default_location`].
@@ -99,10 +107,6 @@ impl VaultPaths {
     /// under `keys/nodes/`, never wrapped by `node-wrap/<id>`, never resident.
     pub fn orphan_key(&self) -> PathBuf {
         self.keys_cold_dir().join("orphan.key")
-    }
-
-    pub fn nodes_dir(&self) -> PathBuf {
-        self.base.join("nodes")
     }
 
     pub fn node_dir(&self, node_id: &str) -> PathBuf {
@@ -284,258 +288,19 @@ impl VaultPaths {
     }
 }
 
-/// `16 §5` "Vault" row. In the Mac App Store flavour (ADR-162) the default is
-/// the app-group container instead: [`mas_vault_dir`].
-pub fn default_vault_dir() -> PathBuf {
-    if let Some(over) = env::var_os("CREDMGR_VAULT_DIR") {
-        return PathBuf::from(over);
-    }
-    if FLAVOUR == Flavour::Mas {
-        return mas_vault_dir(&home_dir(), &mas_app_group());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir()
-            .join("Library")
-            .join("Application Support")
-            .join("credmgr")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(home_dir)
-            .join("credmgr")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir().join(".local").join("share"))
-            .join("credmgr")
-    }
-}
-
-/// ADR-061: V1 parity (`v1/CHANGELOG.md` 1.9.0 — "`credmgr init` refuses to
-/// create a vault inside a git repository, and every command warns if an
-/// existing vault is in one"). `default_vault_dir` above never reads cwd, so
-/// the *default* path is structurally safe already; a `CREDMGR_VAULT_DIR`
-/// override pointed at a checkout is not, which is what this exists to
-/// catch. Shared by `credmgr-cli` (a courtesy, fast, no-broker-round-trip
-/// check before even calling `vault.init_begin`) and `credmgr-brokerd` (the
-/// authoritative check, inside `BrokerState::begin_init`) — one
-/// implementation rather than two that could quietly disagree.
-///
-/// Walks up from `path` looking for a `.git` entry. Works whether or not
-/// `path` itself exists yet, since `Path::join`/`Path::exists` need no part
-/// of the tree to be real.
-pub fn is_inside_git_working_tree(path: &Path) -> bool {
-    let mut current = Some(path);
-    while let Some(dir) = current {
-        if dir.join(".git").exists() {
-            return true;
-        }
-        current = dir.parent();
-    }
-    false
-}
-
-/// A per-user location for state that must live **outside** the vault
-/// directory — currently only the [`crate::generation`] counter file, per
-/// `04_CRYPTO_AND_KEYS.md §6a` ("outside the vault directory") and
-/// `16_CROSS_PLATFORM.md §4.3`'s own Linux fallback path, generalised to
-/// every platform per ADR-039.
-pub fn default_state_dir() -> PathBuf {
-    if let Some(over) = env::var_os("CREDMGR_STATE_DIR") {
-        return PathBuf::from(over);
-    }
-    if FLAVOUR == Flavour::Mas {
-        return mas_state_dir(&home_dir(), &mas_app_group());
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir()
-            .join("Library")
-            .join("Application Support")
-            .join("credmgr-state")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(home_dir)
-            .join("credmgr")
-            .join("state")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir().join(".local").join("state"))
-            .join("credmgr")
-    }
-}
-
-/// ADR-159: the diagnostic log's directory (`16_CROSS_PLATFORM.md §6.1`, "Logs" row). Outside the
-/// vault on purpose: nothing in it is vault data, a backup never carries it, and deleting it loses
-/// nothing but history. `CREDMGR_LOG_DIR` overrides, the same way `CREDMGR_VAULT_DIR` moves a vault;
-/// else `~/Library/Logs/credmgr` on macOS, `%LOCALAPPDATA%\credmgr\logs` on Windows, and
-/// `$XDG_STATE_HOME/credmgr/logs` or `~/.local/state/credmgr/logs` elsewhere. The desktop shell
-/// mirrors this table in `apps/desktop/src-tauri/src/vault_paths.rs::log_dir_from`, held to it by
-/// `tests/drift_guards.rs`.
-pub fn default_log_dir() -> PathBuf {
-    if let Some(over) = env::var_os("CREDMGR_LOG_DIR") {
-        return PathBuf::from(over);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        home_dir().join("Library").join("Logs").join("credmgr")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        env::var_os("LOCALAPPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(home_dir)
-            .join("credmgr")
-            .join("logs")
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home_dir().join(".local").join("state"))
-            .join("credmgr")
-            .join("logs")
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// ADR-162: the Mac App Store flavour.
-//
-// A sandboxed process sees only its own container and the app-group containers its signature names, so
-// the MAS edition keeps the vault, the socket and the state directory in the group container
-// `~/Library/Group Containers/<TEAMID>.<name>/`, shared by the app, `credmgrd` (an SMAppService agent),
-// the bundled CLI and the Touch ID helper. Selected at compile time by the `mas` cargo feature, so a
-// default build cannot reach any of it. The group id is read from `packaging/mas/identity.conf`, the one
-// file the operator edits when the final ids are chosen (26_PRODUCT_PLAN_2X.md §9 decision 4).
-
-/// Which edition this binary is (ADR-162).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Flavour {
-    /// The Developer ID edition: LaunchAgent broker, CLI on PATH, Application Support paths.
-    Direct,
-    /// The Mac App Store edition: sandboxed, everything in the app-group container.
-    Mas,
-}
-
-/// The flavour this binary was compiled as: [`Flavour::Mas`] only with the `mas` feature.
-pub const FLAVOUR: Flavour = if cfg!(feature = "mas") {
-    Flavour::Mas
-} else {
-    Flavour::Direct
-};
-
-/// `packaging/mas/identity.conf`, compiled in. The desktop shell includes the same file
-/// (`vault_paths.rs`), so the two workspaces cannot disagree on the group id.
-pub const MAS_IDENTITY: &str = include_str!("../../../packaging/mas/identity.conf");
-
-/// The vault's folder inside the group container. Short on purpose: see [`SOCKET_PATH_MAX`].
-pub const MAS_VAULT_SUBDIR: &str = "vault";
-
-/// The state directory's folder inside the group container: a sibling of the vault, never inside it
-/// (ADR-039 holds in both flavours).
-pub const MAS_STATE_SUBDIR: &str = "state";
-
-/// The longest socket path `bind`/`connect` take on macOS: `sun_path` is 104 bytes, one of them the NUL.
+/// The longest socket path `bind`/`connect` take on macOS: `sun_path` is 104 bytes, one of them the NUL. A copy of
+/// `credmgr_ipc::SOCKET_PATH_MAX` on macOS, which refuses a longer endpoint (E-2, X03 PR-6); kept until X04, and
+/// held equal by `the_socket_path_limit_is_credmgr_ipcs_on_macos`.
 pub const SOCKET_PATH_MAX: usize = 103;
-
-/// The value of `key` in an `identity.conf`-format text (`KEY=VALUE` lines, `#` comments).
-pub fn mas_identity_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split_once('='))
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| v.trim())
-        .filter(|v| !v.is_empty())
-}
-
-/// `<MAS_TEAM_ID>.<MAS_APP_GROUP_NAME>` from `text`. A group id that starts with the Team ID is what
-/// macOS 15 accepts without asking the user for access (memo 04 §1.1).
-pub fn mas_app_group_from(text: &str) -> Option<String> {
-    let team = mas_identity_value(text, "MAS_TEAM_ID")?;
-    let name = mas_identity_value(text, "MAS_APP_GROUP_NAME")?;
-    Some(format!("{team}.{name}"))
-}
-
-/// The compiled-in app-group id.
-pub fn mas_app_group() -> String {
-    mas_app_group_from(MAS_IDENTITY)
-        .expect("packaging/mas/identity.conf names MAS_TEAM_ID and MAS_APP_GROUP_NAME")
-}
-
-/// The user's real home folder, given `$HOME`. Inside the sandbox `$HOME` may be the app's own container,
-/// `<home>/Library/Containers/<bundle id>/Data`; the group container hangs off the real home, so that
-/// suffix is removed. Lexical only: no file-system access, no `getpwuid` (this crate forbids `unsafe`).
-pub fn real_home(home: &Path) -> PathBuf {
-    let parts: Vec<_> = home.components().collect();
-    let n = parts.len();
-    if n >= 4
-        && parts[n - 1].as_os_str() == "Data"
-        && parts[n - 3].as_os_str() == "Containers"
-        && parts[n - 4].as_os_str() == "Library"
-    {
-        return parts[..n - 4].iter().collect();
-    }
-    home.to_path_buf()
-}
-
-/// `<real home>/Library/Group Containers/<group>`.
-pub fn group_container(home: &Path, group: &str) -> PathBuf {
-    real_home(home)
-        .join("Library")
-        .join("Group Containers")
-        .join(group)
-}
-
-/// The MAS flavour's vault directory: `<group container>/vault`.
-pub fn mas_vault_dir(home: &Path, group: &str) -> PathBuf {
-    group_container(home, group).join(MAS_VAULT_SUBDIR)
-}
-
-/// The MAS flavour's state directory: `<group container>/state`.
-pub fn mas_state_dir(home: &Path, group: &str) -> PathBuf {
-    group_container(home, group).join(MAS_STATE_SUBDIR)
-}
 
 /// Whether `socket` is short enough for a Unix socket on macOS ([`SOCKET_PATH_MAX`]).
 pub fn socket_path_fits(socket: &Path) -> bool {
     socket.as_os_str().len() <= SOCKET_PATH_MAX
 }
 
-#[cfg_attr(target_os = "windows", allow(dead_code))]
-fn home_dir() -> PathBuf {
-    #[cfg(target_os = "windows")]
-    {
-        env::var_os("USERPROFILE")
-            .map(PathBuf::from)
-            .expect("USERPROFILE must be set on Windows")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .expect("HOME must be set")
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The tests that change `CREDMGR_VAULT_DIR`/`CREDMGR_STATE_DIR` hold this, so they cannot see each
-    /// other's half-restored environment (`cargo test` runs them on parallel threads in one process).
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn layout_matches_02_architecture_7() {
@@ -603,133 +368,51 @@ mod tests {
     }
 
     #[test]
-    fn env_override_wins_on_every_platform() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY-of-intent note (not unsafe code): this mutates process-wide
-        // env state, which is inherently test-order-sensitive; scoped to this
-        // single assertion and restored immediately.
-        let prev = env::var_os("CREDMGR_VAULT_DIR");
-        env::set_var("CREDMGR_VAULT_DIR", "/tmp/credmgr-test-vault");
+    fn the_socket_is_where_the_shared_constants_say_and_the_kb_says_so_too() {
+        let p = VaultPaths::new(PathBuf::from("/vault"));
         assert_eq!(
-            default_vault_dir(),
-            PathBuf::from("/tmp/credmgr-test-vault")
+            p.run_socket(),
+            Path::new("/vault")
+                .join(RUN_DIR_NAME)
+                .join(BROKER_SOCKET_NAME)
         );
-        match prev {
-            Some(v) => env::set_var("CREDMGR_VAULT_DIR", v),
-            None => env::remove_var("CREDMGR_VAULT_DIR"),
-        }
-    }
-
-    // ---- ADR-162: the Mac App Store flavour -------------------------------------------------
-
-    const IDENTITY: &str = "# comment\nMAS_TEAM_ID=ABCDE12345\nMAS_BUNDLE_ID=com.example.app\n\
-                            MAS_APP_GROUP_NAME=credmgr\nMAS_IDS_FINAL=no\n";
-
-    #[test]
-    fn the_default_build_is_the_direct_flavour_and_the_mas_feature_selects_mas() {
-        assert_eq!(
-            FLAVOUR,
-            if cfg!(feature = "mas") {
-                Flavour::Mas
-            } else {
-                Flavour::Direct
-            }
+        assert_eq!(p.run_dir(), Path::new("/vault").join(RUN_DIR_NAME));
+        // The language-model knowledge base is generated text in `credmgr-core`, which cannot see this
+        // crate; this is the one place that holds its socket row to the constants.
+        let kb = credmgr_core::settings::kb_markdown();
+        let socket = format!("<vault>/{RUN_DIR_NAME}/{BROKER_SOCKET_NAME}");
+        assert!(
+            kb.contains(&format!("| Broker socket | `{socket}` |")),
+            "the knowledge base does not name the broker socket as {socket}"
+        );
+        let state_row = kb
+            .lines()
+            .find(|l| l.starts_with("| State ("))
+            .expect("the knowledge base has a State row");
+        assert!(
+            !state_row.contains("socket"),
+            "the broker socket is in the vault folder, not the state folder: {state_row}"
         );
     }
 
     #[test]
-    fn the_identity_file_is_parsed_key_by_key_and_comments_are_skipped() {
-        assert_eq!(
-            mas_identity_value(IDENTITY, "MAS_TEAM_ID"),
-            Some("ABCDE12345")
-        );
-        assert_eq!(mas_identity_value(IDENTITY, "MAS_IDS_FINAL"), Some("no"));
-        assert_eq!(mas_identity_value(IDENTITY, "MISSING"), None);
-        assert_eq!(
-            mas_identity_value("# MAS_TEAM_ID=commented\n", "MAS_TEAM_ID"),
-            None
-        );
-        assert_eq!(
-            mas_identity_value("MAS_TEAM_ID=\n", "MAS_TEAM_ID"),
-            None,
-            "empty is absent"
-        );
-        assert_eq!(
-            mas_app_group_from(IDENTITY).as_deref(),
-            Some("ABCDE12345.credmgr")
-        );
-    }
-
-    #[test]
-    fn the_compiled_in_identity_is_the_marked_placeholder_until_the_operator_chooses() {
-        // The real file: a group prefixed by a ten-character team id, and the final flag present.
-        let group = mas_app_group();
-        let team = mas_identity_value(MAS_IDENTITY, "MAS_TEAM_ID").unwrap();
-        assert_eq!(
-            team.len(),
-            10,
-            "a Team ID is ten characters (the placeholder too)"
-        );
-        assert!(group.starts_with(&format!("{team}.")), "{group}");
-        let final_flag = mas_identity_value(MAS_IDENTITY, "MAS_IDS_FINAL").unwrap();
-        assert!(final_flag == "yes" || final_flag == "no");
-        if final_flag == "no" {
-            assert_eq!(
-                team, "XXXXXXXXXX",
-                "until chosen, the placeholder is the marked one"
-            );
-        } else {
-            assert_ne!(
-                team, "XXXXXXXXXX",
-                "MAS_IDS_FINAL=yes with the placeholder team id"
-            );
-        }
-        assert!(mas_identity_value(MAS_IDENTITY, "MAS_BUNDLE_ID").is_some());
-    }
-
-    #[test]
-    fn the_real_home_is_recovered_from_a_sandbox_container_home() {
-        assert_eq!(
-            real_home(Path::new(
-                "/Users/alice/Library/Containers/com.example.app/Data"
-            )),
-            PathBuf::from("/Users/alice")
-        );
-        assert_eq!(
-            real_home(Path::new("/Users/alice")),
-            PathBuf::from("/Users/alice")
-        );
-        // Only the exact container shape is stripped.
-        assert_eq!(
-            real_home(Path::new("/Users/alice/Library/Data")),
-            PathBuf::from("/Users/alice/Library/Data")
-        );
-    }
-
-    #[test]
-    fn the_mas_layout_puts_vault_and_state_side_by_side_in_the_group_container() {
+    fn the_mas_vault_socket_is_vault_run_broker_sock_in_the_group_container() {
         let home = Path::new("/Users/alice/Library/Containers/com.example.app/Data");
         let vault = mas_vault_dir(home, "ABCDE12345.credmgr");
-        let state = mas_state_dir(home, "ABCDE12345.credmgr");
-        assert_eq!(
-            vault,
-            PathBuf::from("/Users/alice/Library/Group Containers/ABCDE12345.credmgr/vault")
-        );
-        assert_eq!(
-            state,
-            PathBuf::from("/Users/alice/Library/Group Containers/ABCDE12345.credmgr/state")
-        );
-        assert_ne!(vault, state);
-        assert!(
-            !state.starts_with(&vault) && !vault.starts_with(&state),
-            "ADR-039"
-        );
         assert_eq!(
             VaultPaths::new(vault).run_socket(),
             PathBuf::from(
                 "/Users/alice/Library/Group Containers/ABCDE12345.credmgr/vault/run/broker.sock"
             )
         );
+    }
+
+    /// X03 PR-6 (`docs/36_IPC_CRATE.md §4.1`): the store's copy of the limit is `credmgr-ipc`'s on macOS, the
+    /// platform both name (Linux's `sun_path` is longer, and only `credmgr-ipc` knows it).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_socket_path_limit_is_credmgr_ipcs_on_macos() {
+        assert_eq!(SOCKET_PATH_MAX, credmgr_ipc::SOCKET_PATH_MAX);
     }
 
     #[test]
@@ -751,81 +434,5 @@ mod tests {
             "/{}",
             "a".repeat(SOCKET_PATH_MAX - 1)
         ))));
-    }
-
-    #[test]
-    #[cfg(feature = "mas")]
-    fn the_mas_flavour_defaults_to_the_group_container_and_the_override_still_wins() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev_vault = env::var_os("CREDMGR_VAULT_DIR");
-        let prev_state = env::var_os("CREDMGR_STATE_DIR");
-        env::remove_var("CREDMGR_VAULT_DIR");
-        env::remove_var("CREDMGR_STATE_DIR");
-        let vault = default_vault_dir();
-        let state = default_state_dir();
-        assert!(
-            vault.ends_with(PathBuf::from(mas_app_group()).join("vault")),
-            "{}",
-            vault.display()
-        );
-        assert!(
-            state.ends_with(PathBuf::from(mas_app_group()).join("state")),
-            "{}",
-            state.display()
-        );
-        assert!(vault
-            .to_string_lossy()
-            .contains("/Library/Group Containers/"));
-        env::set_var("CREDMGR_VAULT_DIR", "/tmp/credmgr-mas-override");
-        assert_eq!(
-            default_vault_dir(),
-            PathBuf::from("/tmp/credmgr-mas-override")
-        );
-        match prev_vault {
-            Some(v) => env::set_var("CREDMGR_VAULT_DIR", v),
-            None => env::remove_var("CREDMGR_VAULT_DIR"),
-        }
-        if let Some(v) = prev_state {
-            env::set_var("CREDMGR_STATE_DIR", v);
-        }
-    }
-
-    #[test]
-    fn the_log_dir_is_never_the_vault_and_its_override_wins() {
-        // ADR-159: the diagnostic log lives outside the vault, so a backup never carries it.
-        let prev_vault = env::var_os("CREDMGR_VAULT_DIR");
-        let prev_log = env::var_os("CREDMGR_LOG_DIR");
-        env::remove_var("CREDMGR_VAULT_DIR");
-        env::remove_var("CREDMGR_LOG_DIR");
-        let log = default_log_dir();
-        assert!(!log.starts_with(default_vault_dir()));
-        assert!(log.ends_with("credmgr") || log.ends_with("logs"));
-        env::set_var("CREDMGR_LOG_DIR", "/tmp/credmgr-test-logs");
-        assert_eq!(default_log_dir(), PathBuf::from("/tmp/credmgr-test-logs"));
-        match prev_log {
-            Some(v) => env::set_var("CREDMGR_LOG_DIR", v),
-            None => env::remove_var("CREDMGR_LOG_DIR"),
-        }
-        if let Some(v) = prev_vault {
-            env::set_var("CREDMGR_VAULT_DIR", v);
-        }
-    }
-
-    #[test]
-    fn vault_and_state_dirs_never_coincide() {
-        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // ADR-039: the generation counter must live outside the vault
-        // directory, or a rollback of the vault directory rolls it back too.
-        let prev_vault = env::var_os("CREDMGR_VAULT_DIR");
-        let prev_state = env::var_os("CREDMGR_STATE_DIR");
-        env::remove_var("CREDMGR_VAULT_DIR");
-        env::remove_var("CREDMGR_STATE_DIR");
-        assert_ne!(default_vault_dir(), default_state_dir());
-        if let Some(v) = prev_vault {
-            env::set_var("CREDMGR_VAULT_DIR", v);
-        }
-        if let Some(v) = prev_state {
-            env::set_var("CREDMGR_STATE_DIR", v);
-        }
     }
 }

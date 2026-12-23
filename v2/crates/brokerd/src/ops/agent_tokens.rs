@@ -11,8 +11,8 @@
 //!   check that needs no finger runs first, so a request that will be refused never costs a prompt.
 //! - **A token is one node, a subset of what the node gives agents, and a short life.** Capabilities are
 //!   at most `list, read, reveal, create, update`, and at most what the node's `agentAccess` gives an agent
-//!   now (re-applied at every request, `scope::agent_token_ceiling`). The expiry is mandatory: one day by
-//!   default, seven at most.
+//!   now (re-applied at every request, `scope::agent_token_ceiling`). The expiry is mandatory: thirty days by
+//!   default, 180 at most (doc 30 A-3).
 //! - **The bearer is in the issue or rotate answer and nowhere else.** The store keeps its hash; the status
 //!   answer is metadata; the audit record of the issue holds the node and the op, never the answer.
 
@@ -110,7 +110,7 @@ fn valid_ttl(raw: Option<&Value>) -> Result<i64, OpError> {
             Some(t) if (AGENT_TOKEN_TTL_MIN..=AGENT_TOKEN_TTL_MAX).contains(&t) => Ok(t),
             _ => Err(OpError::Malformed(format!(
                 "params.expiresIn must be whole seconds from {AGENT_TOKEN_TTL_MIN} to {AGENT_TOKEN_TTL_MAX} \
-                 (seven days); an agent token always expires"
+                 (180 days); an agent token always expires"
             ))),
         },
     }
@@ -221,6 +221,9 @@ fn view(state: &BrokerState, t: &AgentToken) -> Value {
         "expiresAt": t.expires_at,
         "lastUsedAt": t.last_used_at,
         "rotatedAt": t.rotated_at,
+        // Doc 30 §3.3 (additive): `false` until X17 writes the records into the registry, so a client can say a
+        // broker restart means connecting again (the CLI and the app say so while `durable` is false).
+        "durable": crate::format3_seams::agent_tokens_durable(),
     })
 }
 
@@ -281,7 +284,7 @@ pub(super) fn status(
         .tokens
         .agent_tokens(now)
         .iter()
-        .filter(|t| only_node.map_or(true, |n| t.node_id == n))
+        .filter(|t| only_node.is_none_or(|n| t.node_id == n))
         .map(|t| view(state, t))
         .collect();
     Ok(json!({

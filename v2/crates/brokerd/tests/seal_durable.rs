@@ -27,7 +27,6 @@ use secrecy::{ExposeSecret, SecretBox};
 use serde_json::{json, Value};
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::OpError;
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::state::{BrokerState, PersistFault, SealFault, SealPause};
@@ -35,8 +34,9 @@ use credmgr_core::access::Origin;
 use credmgr_core::keys::wrap_node_key;
 use credmgr_core::registry::{Capability, GLOBAL_ID, ORPHAN_ID};
 use credmgr_core::{cold, envelope};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::paths::VaultPaths;
 use credmgr_store::{archive, atomic, manifest, registry_file};
 
@@ -59,12 +59,8 @@ fn anyone() -> BrokerScope {
     }
 }
 
-fn peer() -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: None,
-    }
+fn peer() -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), None)
 }
 
 struct Env {
@@ -395,7 +391,7 @@ fn init_create_set_seal_restart_restore_reveal_restart_is_byte_identical_end_to_
         .read()
         .unwrap()
         .get(ORPHAN_ID)
-        .map_or(true, |m| m.entries.is_empty()));
+        .is_none_or(|m| m.entries.is_empty()));
     assert_verify_ok(&state, &owner);
 
     // --- and it is still restored after another restart ----------------------------
@@ -1343,7 +1339,7 @@ fn crash_row_seal_s4_partial_orphan_manifest_written_registry_not() {
             .read()
             .unwrap()
             .get(ORPHAN_ID)
-            .map_or(true, |m| m.entries.is_empty()),
+            .is_none_or(|m| m.entries.is_empty()),
         "doctor removed the rows"
     );
     assert!(!env.paths().entry_env(ORPHAN_ID, &one).exists());
@@ -1621,7 +1617,7 @@ fn a_seal_whose_commit_fails_is_rolled_back_in_memory_and_on_disk() {
         .read()
         .unwrap()
         .get(ORPHAN_ID)
-        .map_or(true, |m| m.entries.is_empty()));
+        .is_none_or(|m| m.entries.is_empty()));
 
     // And the same broker seals it on a retry, and the result survives a restart.
     seal(&c.state, &c.owner, "acme", NOW + 1).expect("a retry succeeds");
@@ -2334,7 +2330,7 @@ fn node_set_workdirs_waits_for_a_restores_window_and_is_then_refused_as_a_duplic
     assert!(
         restored
             .get("workdirsDropped")
-            .map_or(true, |d| d == &json!([])),
+            .is_none_or(|d| d == &json!([])),
         "the restore saw the directory free: {restored}"
     );
     assert!(matches!(claimed, Err(OpError::Malformed(_))), "{claimed:?}");

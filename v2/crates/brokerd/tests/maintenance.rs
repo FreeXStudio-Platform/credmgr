@@ -215,6 +215,31 @@ fn verify_without_list_capability_is_refused() {
     ));
 }
 
+/// S10 (decision 15A, amending ADR-054): verify is human-only in the broker
+/// too. An agent caller is refused even when it holds List and Admin.
+#[test]
+fn verify_refuses_an_agent_caller_even_with_every_capability() {
+    let f = build_fixture();
+    let mut scope = admin_scope("a");
+    scope.origin = Origin::Agent;
+    let err = ops::dispatch(&f.state, &scope, NOW, "maintenance.verify", &json!({})).unwrap_err();
+    assert!(matches!(
+        err,
+        OpError::CapabilityNotHeld {
+            capability: Capability::Admin
+        }
+    ));
+}
+
+#[test]
+fn verify_still_runs_for_a_cli_caller() {
+    let f = build_fixture();
+    let mut scope = list_only_scope("a");
+    scope.origin = Origin::Cli;
+    let value = ops::dispatch(&f.state, &scope, NOW, "maintenance.verify", &json!({})).unwrap();
+    assert_eq!(value["ok"], true);
+}
+
 #[test]
 fn verify_requires_the_vault_unlocked_to_check_hmacs() {
     let f = build_fixture();

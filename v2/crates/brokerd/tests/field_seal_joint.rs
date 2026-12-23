@@ -40,7 +40,6 @@ use secrecy::{ExposeSecret, SecretBox};
 use serde_json::{json, Value};
 
 use credmgr_brokerd::ops;
-use credmgr_brokerd::peer::PeerInfo;
 use credmgr_brokerd::protocol::{OpError, Request};
 use credmgr_brokerd::scope::BrokerScope;
 use credmgr_brokerd::server;
@@ -51,8 +50,9 @@ use credmgr_core::inference::EntryType;
 use credmgr_core::keys::{unwrap_node_key, WrappedNodeKey};
 use credmgr_core::registry::{Capability, GLOBAL_ID, ORPHAN_ID};
 use credmgr_core::{cold, fields};
+use credmgr_ipc::{OwnerId, PeerIdentity};
 use credmgr_keystore::software::SoftwareKeystore;
-use credmgr_keystore::{KeystoreId, PlatformKeystore, WrappedKey};
+use credmgr_keystore::{KeystoreId, WrappedKey};
 use credmgr_store::manifest::{ManifestEntry, Sensitivity};
 use credmgr_store::paths::VaultPaths;
 
@@ -83,12 +83,8 @@ fn anyone() -> BrokerScope {
     }
 }
 
-fn peer(cwd: Option<&str>) -> PeerInfo {
-    PeerInfo {
-        uid: 501,
-        pid: 1,
-        cwd: cwd.map(str::to_string),
-    }
+fn peer(cwd: Option<&str>) -> PeerIdentity {
+    PeerIdentity::for_test_this_process(OwnerId::for_test(501), cwd)
 }
 
 struct Env {

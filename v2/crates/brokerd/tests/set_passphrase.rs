@@ -259,7 +259,8 @@ fn a_second_factor_and_an_enrolled_presence_key_are_each_required() {
     assert_eq!(
         call(&state, &owner, NOW, "vault.set_passphrase", params.clone()),
         Err(OpError::PresenceRequired {
-            operation: "vault.set_passphrase".to_string()
+            operation: "vault.set_passphrase".to_string(),
+            remedy: None,
         })
     );
     let wrong_op = with_proof(

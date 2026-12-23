@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-09-13
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved @ 9e0937e) still resolved, and this
      rewrite invalidates it by construction, because the body changed. Every claim below was
      checked against live source in this pass — including the two that the previous version
@@ -75,7 +75,7 @@ last_reviewed: 2026-09-13
 `CredMgr V2` · the decision not to have a migration, and everything that follows from it · `2026-09-13`
 
 > **Status (2026-11-20).** The decision still holds for the product and is **verifiable in code**: `grep -rni "migrat"` over
-> `v2/crates/**/*.rs` returns nothing, the CLI's 46 top-level subcommands include no `migrate`
+> `v2/crates/**/*.rs` returns nothing, the CLI's top-level subcommands (`v2/HELP.md`) include no `migrate`
 > (`import` and `import-env` read `.env` text and nothing else, §5), and neither the CLI nor the app reads a V1 vault. **What changed since 2026-09-13:** a one-way, read-only copy script exists outside the crates, `tools/v1-to-v2/migrate.js` (`ADR-097`, scope in `ADR-147`; see the last section and `tools/v1-to-v2/README.md`); an in-app V1 copy is planned for `2.1`. `credmgr alias` and `credmgr import-env` (preview and collision options) are built (§4, §5), and no crate contains a reader for any
 > V1 file format. One thing this document describes is still **not built**: the short-name alias
 > display of `ADR-032` (§4); `credmgr import` for `.env` files (§5) is **built** as of 2026-10-02,
@@ -102,7 +102,7 @@ unlocked V2 vault through the V2 CLI, V1 is never written).**
 
 A user installs V2, runs first-run setup, creates nodes, and adds their own credentials. That is
 the whole story, and first-run setup is **built** as of `ADR-061` (2026-08-31, `b43e1d7`).
-`credmgr init` is one of the CLI's 46 top-level subcommands; it drives the broker's
+`credmgr init` is one of the CLI's top-level subcommands; it drives the broker's
 `vault.init_begin` / `vault.init_confirm` ops, writes the vault tree and root wrap, and prints a
 one-time recovery code the user must retype before anything is committed
 (`crates/cli/src/main.rs::cmd_init`). `credmgrd`'s `main()` resolves the vault path, creates
@@ -147,9 +147,9 @@ will not.
 |---|---|---|
 | Path resolution for where a V2 vault will live, at a platform default path or `CREDMGR_VAULT_DIR` | `built` | `crates/store/src/paths.rs` — `default_vault_dir()`, and its `vault_and_state_dirs_never_coincide` test |
 | Vault bootstrap / first-run setup — actually creating that vault | `built` | `ADR-061` (2026-08-31, `b43e1d7`): `credmgr init` (`crates/cli/src/main.rs::cmd_init`) drives the broker's `vault.init_begin` / `vault.init_confirm` arms. Proven on disk by `crates/brokerd/tests/vault_init.rs::begin_then_confirm_writes_a_vault_a_separately_keyed_broker_can_unlock`, and over a real socket with the real binary by `crates/cli/tests/vault_init.rs::init_over_the_real_binary_and_socket_creates_a_vault` |
-| A `credmgrd` that serves `<vault>/run/broker.sock` outside a test | `built` | `crates/brokerd/src/main.rs` — `main()` creates `run/`, then calls `server::run(state, &paths.run_socket())`; since `ADR-063` its `vault.unlock` opens an existing vault from disk and every change is written through (`crates/brokerd/tests/durable_vault.rs`). `grep -rn "server::run" v2/crates --include='*.rs'` now matches that real call site plus four test fixtures (`broker_integration.rs`, `success_criteria.rs`, `vault_init.rs`, `mcp_integration.rs`), two doc-comments, and one unrelated call, `credmgr_mcp::server::run` in `crates/cli/src/main.rs`'s `cmd_mcp()` |
+| A `credmgrd` that serves `<vault>/run/broker.sock` outside a test | `built` | `crates/brokerd/src/main.rs` — `main()` creates `run/`, then calls `server::bind_and_run(state, &endpoint)` (`credmgr-ipc`, X03 PR-1; before it `server::run(state, &paths.run_socket())`); since `ADR-063` its `vault.unlock` opens an existing vault from disk and every change is written through (`crates/brokerd/tests/durable_vault.rs`). `grep -rn "server::bind_and_run" v2/crates --include='*.rs'` matches that real call site plus the test fixtures that host a broker in the test process (`broker_integration.rs`, `success_criteria.rs`, `vault_init.rs`, `mcp_integration.rs` and the others under `crates/cli/tests`, `durable_vault.rs`, `frames.rs`) |
 | Absence of any V1 reader in any crate | `built` | `grep -rni "migrat" v2/crates --include='*.rs'` → 0 matches; no V1 format module exists |
-| Absence of a `migrate` CLI subcommand, and of any import that reads a V1 format | `built` | `crates/cli/src/main.rs::run` — 46 top-level subcommands (`help` and `--version` aside), none of them `migrate`; the one `import` arm (`cmd_import`) parses `.env` text only (`crates/cli/src/dotenv.rs`) and has no relationship to V1 (§5) |
+| Absence of a `migrate` CLI subcommand, and of any import that reads a V1 format | `built` | `crates/cli/src/main.rs::run` — every top-level subcommand (`help` and `--version` aside; listed in `v2/HELP.md`), none of them `migrate`; the one `import` arm (`cmd_import`) parses `.env` text only (`crates/cli/src/dotenv.rs`) and has no relationship to V1 (§5) |
 | `emergency-decrypt.mjs` — disaster recovery for a **V2** vault | `built` | `v2/scripts/emergency-decrypt.mjs`, exercised by `crates/cli/tests/emergency_decrypt.rs` |
 | Manual carry of one value, V1 → V2 (§6) | `built` | The CLI plumbing is built and tested (`no_secret_in_argv.rs`), and the two rows above — the vault to write into, the running broker to write through — closed with `ADR-061`. No automated test pipes V1 into V2 and none can: that join needs a V1 install this workspace deliberately does not vendor |
 | `credmgr import` and `credmgr import-env` for `.env` files (§5) | `built` (preview, `--dry-run` and `--on-conflict refuse|skip` on `import-env`) | built 2026-10-02: `crates/cli/src/main.rs::cmd_import` parses `.env` text (`crates/cli/src/dotenv.rs`) and writes it through `entry.create_batch` (`ADR-073`, single-value form), all-or-nothing, into a node named by `--node`; locked-vault batches are held for review. Not built: the preview with confirmation, and the skip / `--replace` collision options. Proven by `crates/cli/tests/cli_parity.rs` (`import_*`, `an_import_*`) |
@@ -421,15 +421,7 @@ was removed.
 `crates/store/src/paths.rs::vault_and_state_dirs_never_coincide` (§1's vault location);
 `crates/brokerd/tests/vault_init.rs` and `crates/cli/tests/vault_init.rs` (§1's and §2's bootstrap
 rows, `ADR-061`).
-`cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03); the last full run recorded:
-571 passing, 0 failing, 41 test binaries (2026-10-02); it read 448
-passing across 37 test binaries on 2026-09-24 (re-measured 2026-10-01) and 406 passing across 35
-test binaries when verified 2026-09-13 (run `34743281942`). That line read 397 passing across 33 test binaries when verified 2026-08-18; that
-figure is recorded rather than overwritten because it was true on its date, and the two added
-binaries are the `vault_init.rs` pair above. 2026-09-24 added a 36th and a 37th binary,
-`crates/brokerd/tests/durable_vault.rs` (§2's `credmgrd` row) and
-`crates/mcp/tests/schemas_match_the_broker.rs` (the MCP tool schemas checked against the broker's
-real ops); see `BUILD_LOG.md`'s latest entry for the current count.
+Test counts are not stated here: `v2/scripts/gates.sh` runs the suites and `BUILD_LOG.md`'s latest entry records the last run on this tree.
 
 **Verification.** The negative claims are greps, and they are the point of this document, so they
 are written out to be re-run: `grep -rni "migrat" v2/crates --include='*.rs'` → 0 matches;

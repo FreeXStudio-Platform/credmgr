@@ -190,7 +190,7 @@ const shellCommand = (c: string) => c.startsWith("plugin:");
 
 describe("the declarations are read correctly (so the guard cannot pass by reading nothing)", () => {
   it("finds the shapes the app depends on", () => {
-    expect(splitTop(D.interfaces.get("AuthState")!, ";").length).toBe(7); // +1: ADR-163 recoveryUnlock
+    expect(splitTop(D.interfaces.get("AuthState")!, ";").length).toBe(9); // +1: ADR-163 recoveryUnlock; +2: X09 sessionLock, lastLock
     expect(D.commands.get("vault_status")).toBe("AuthState");
     expect(D.commands.get("entry_list")).toBe("EntryList");
     expect(D.commands.get("vault_pending_list")).toMatch(/pending: PendingItem\[\]/);

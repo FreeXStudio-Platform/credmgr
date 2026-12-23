@@ -1,6 +1,6 @@
 <sc-if value="{{isFirstRun}}" hint-placeholder-val="{{false}}">
 <div data-screen-label="S17 First run" style="flex:1;display:flex;align-items:center;justify-content:center;background:var(--void);padding:24px;overflow-y:auto">
-  <div style="width:560px;max-width:100%;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);padding:32px;display:flex;flex-direction:column;gap:16px">
+  <div aria-busy="{{frFormBusy}}" style="width:560px;max-width:100%;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);padding:32px;display:flex;flex-direction:column;gap:16px">
     <div style="display:flex;gap:8px">
       <sc-for list="{{frDots}}" as="d" hint-placeholder-count="4"><div style="width:24px;height:2px;background:{{d.bg}}"></div></sc-for>
     </div>
@@ -55,13 +55,21 @@
       </div>
       <div class="t-caption">V2 starts empty. Nothing is imported from V1; anything you want here, you add yourself.</div>
     </sc-if>
+    <sc-if value="{{frCreating}}" hint-placeholder-val="{{false}}">
+      <div data-fr-creating="true" style="display:flex;flex-direction:column;gap:8px">
+        <div class="cm-busy-track" aria-hidden="true"><div class="cm-busy-bar"></div></div>
+        <div class="t-body-sm">Creating your vault…</div>
+        <div class="t-caption">This can take up to a minute. Your passphrase is being turned into the key that protects the vault, and that is slow on purpose. Keep this window open.</div>
+      </div>
+    </sc-if>
     <sc-if value="{{frErr}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{frErr}}</div></sc-if>
     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
       <sc-if value="{{frCanBack}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{frBack}}">Back</button></sc-if>
-      <sc-if value="{{frSkipConfirmShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{frSkipConfirm}}">Skip for now</button></sc-if>
+      <sc-if value="{{frSkipConfirmShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{frSkipConfirm}}" disabled="{{frSkipConfirmDisabled}}">Skip for now</button></sc-if>
       <sc-if value="{{frSkipShow}}" hint-placeholder-val="{{false}}"><button class="k-btn" onClick="{{frSkip}}">Enrol later</button></sc-if>
       <button class="k-btn" data-variant="primary" onClick="{{frNext}}" disabled="{{frNextDisabled}}">{{frNextLabel}}</button>
     </div>
   </div>
+  <div class="cm-sr-only" data-fr-announce="true" role="status" aria-live="polite">{{frAnnounce}}</div>
 </div>
 </sc-if>

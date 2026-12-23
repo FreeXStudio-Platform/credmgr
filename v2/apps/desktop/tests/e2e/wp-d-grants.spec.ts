@@ -79,13 +79,16 @@ test("creating a grant sends grant.create and shows the broker's presence_requir
 
   const create = dialog.getByRole("button", { name: "Create grant" });
   await expect(create).toBeDisabled(); // no reason yet
+  await expect(dialog.locator('[data-grant-needs="true"]')).toContainText("needs a reason of at least 8 characters"); // a dimmed button says why
   await dialog.getByLabel("grant from node").selectOption("beacon");
   await dialog.getByLabel("grant to node").selectOption("atlas");
   await dialog.getByLabel("reveal values").check();
   await dialog.getByLabel("reason for the grant").fill("short");
   await expect(create).toBeDisabled(); // under 8 characters
+  await expect(dialog.locator('[data-grant-needs="true"]')).toContainText("at least 8 characters");
   await dialog.getByLabel("reason for the grant").fill("the build needs the registry token");
   await expect(create).toBeEnabled();
+  await expect(dialog.locator('[data-grant-needs="true"]')).toHaveCount(0);
   await create.click();
 
   await expect(page.getByRole("alert").filter({ hasText: "Needs Touch ID" })).toContainText("(grant.create)");
@@ -95,6 +98,20 @@ test("creating a grant sends grant.create and shows the broker's presence_requir
   await expect(dialog).toBeVisible(); // the dialog stays, so what the user typed is not lost
   expect((await broker.state()).grants.length).toBe(1);
   expect(await broker.calls("grant_list")).toHaveLength(1); // nothing succeeded, so nothing was reloaded
+});
+
+test("a grant the broker accepts closes the dialog and says so", async ({ app }) => {
+  const { page } = app;
+  const broker = await open(app);
+  await openSettings(app, "Grants");
+  await page.getByRole("button", { name: "+ New grant" }).click();
+  const dialog = app.screen("S11 Grant");
+  await dialog.getByLabel("reason for the grant").fill("a perfectly good reason");
+  await broker.script("grant_create", { result: { created: true } });
+  await dialog.getByRole("button", { name: "Create grant" }).click();
+  await expect(notice(app)).toContainText("Grant created.");
+  await expect(dialog).toHaveCount(0);
+  expect(await broker.calls("grant_create")).toHaveLength(1);
 });
 
 test("a grant request the broker rejects is shown, and the dialog keeps what was typed", async ({ app }) => {

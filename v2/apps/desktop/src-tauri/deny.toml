@@ -1,8 +1,7 @@
 # cargo-deny configuration for the desktop shell.
 #
-# `apps/desktop/src-tauri` is its own Cargo workspace (ADR-035: Tauri 2's
-# dependency tree needs a newer toolchain than the 1.78 MSRV the security crates
-# are pinned to), so `v2/deny.toml` does not see it. This file is that policy,
+# `apps/desktop/src-tauri` is its own Cargo workspace (ADR-035; since ADR-178
+# both workspaces build with the same 1.94.1 pin, and the split is kept for the separate lockfiles), so `v2/deny.toml` does not see it. This file is that policy,
 # mirrored, for the tree the desktop app actually links. Keep the two in step:
 # `tests/dependency_policy.rs` fails if this file stops banning what it bans.
 #
@@ -29,8 +28,14 @@ no-default-features = false
 
 [advisories]
 version = 2
-# Every entry needs a reason and an upstream reference. None are needed today.
-ignore = []
+# Every entry needs a reason and an upstream reference. The desktop shell links
+# `credmgr-core`, so it carries the same two crypto crates as the main workspace,
+# with the same documented ignores and the same end conditions; the full reasoning
+# is in `v2/deny.toml`. Keep the two lists in step.
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend; stable build, no backend/target-cpu cfg; remove with the move to curve25519-dalek >= 5.1 (see v2/deny.toml)" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint timing on secret integers; p256 here only verifies signatures over public values (ADR-098); fix needs the p256 0.14 generation (see v2/deny.toml)" },
+]
 
 [licenses]
 version = 2

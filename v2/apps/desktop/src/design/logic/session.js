@@ -51,7 +51,7 @@ export const freshEphemeral = () => ({
   selected: 'global', recentNodes: [], renamingNode: null, renameVal: '',
   addNode: 'global', addName: '', addMode: 'single', singleFields: [{ label: '', value: '' }], bulkText: '', splitSegs: false, typeOverrides: {}, entryTypeOverride: null, preview: null, previewBusy: false,
   aliasForm: null, importForm: null, addSimilar: null, // the alias dialog's list, the .env import (a pasted text and its values are secrets), the name hint
-  rotateForm: null, removeForm: null, removedUndo: null, restoreClash: null, restoreForm: null, nodeFilter: '', nodeFind: null, auditReport: null, // Rotate's typed value and the backup passphrase are secrets; the removed-entry Undo, the node filter, Find in this node and the audit report are this login's
+  rotateForm: null, removeForm: null, removedUndo: null, restoreClash: null, restoreForm: null, nodeFilter: '', nodeFind: null, tagFilter: null, auditReport: null, // Rotate's typed value and the backup passphrase are secrets; the removed-entry Undo, the node filter, Find in this node and the audit report are this login's
   fieldMenu: null, fieldForm: null, // the field menu, and the add / edit / remove dialog's form (a half-typed value is a secret)
   undo: null, undoDone: null, tf: null, tfUntil: 0, tfNow: 0, // the Undo offer (an audit id of this login), and the second-factor dialog
   aprOpen: false, aprReq: '', aprPass: '', aprCode: '', aprResult: '', aprErr: '', aprBusy: false, aprWaiting: [], // the locked-approval panel: a typed passphrase and code die with the screen
@@ -62,7 +62,11 @@ export const freshEphemeral = () => ({
   sbRequests: [], sbBusy: null, // agents' waiting setting requests (ADR-155): read again after the next unlock
   ...freshForgot(), // ADR-163: the recovery-code unlock's typed secrets and the new code it showed
   atForm: null, atIssued: null, atList: null, atError: null, atRevoking: null, // agent tokens (ADR-164): the dialog and the list die with the session
+  projDlg: null, // a project connected with its own token (30 A-8): the dialog dies with the session
 });
+
+/** True for Command-comma (Control-comma off macOS) with no Shift or Option: the platform's standard Settings chord.  Pure. */
+export const isSettingsChord=(e)=>!!e&&(e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&(e.key===','||e.code==='Comma');
 
 export const sessionMethods = {
   // ───────────────────────────── boot ─────────────────────────────
@@ -162,6 +166,20 @@ export const sessionMethods = {
     if(this.model.status!=='unlocked')return;
     this._lockNote=sessionActions.shellLockNote(reason);
     this.model.clear();
+  },
+  /** Open Settings on the last section it showed (the header's gear, the vault menu and the Settings shortcut all come here). */
+  openSettingsOverlay(){ this.setState({overlay:'settings',vaultMenu:false}); if(this.state.setSection==='audit')this.loadAudit(); if(this.state.setSection==='agents')this.loadAgents(); },
+  /**
+   * The macOS Settings shortcut (Command-comma; Control-comma elsewhere).  Opens Settings only from the signed-in app: on the Lock screen,
+   * the first-run screens and the broker-down screen there is no Settings to open, so the key does nothing (it is still taken, so the
+   * webview never beeps or types a comma).  Behind a dialog or another overlay it does nothing either, as every other shortcut does
+   * (Escape closes the dialog first); with Settings already open it does nothing.  Returns whether it opened Settings.
+   */
+  settingsShortcut(){
+    if(this.model.status!=='unlocked'||this.state.screen!=='app')return false;
+    if(this.state.dialog||this.state.overlay)return false;
+    this.openSettingsOverlay();
+    return true;
   },
   /** The shell's other signal: the window is no longer the one the user is looking at.  Hide what was revealed; the vault stays open. */
   onShellWindowInactive(reason){
@@ -402,6 +420,7 @@ export const sessionMethods = {
     const passOk=fr.pass.length>=PASSPHRASE_MIN&&fr.pass===fr.passRepeat;
     const frNextLabel=fr.busy?'Working…':step===1?'Continue':step===2?'Create vault':step===3?(enrol==='codes'?'Continue':enrol==='qr'?'Confirm code':enrol==='error'?'Try again':'Preparing…'):'Open the vault';
     const frNextDisabled=fr.busy||(step===1&&!passOk)||(step===3&&(enrol==='loading'||enrol==='idle'||(enrol==='qr'&&!/^\d{6}$/.test(fr.totp||''))));
+    const frCreating=step===2&&!!fr.busy; // F41: the vault is being written (key derivation and the Secure Enclave take about 40 s on a real machine): say so instead of leaving a still screen
     const frErrField=step===1?fe.frPass:step===2?fe.frRecovery:step===3?fe.frTotp:fe.frNames;
     const enter=(fn)=>(ev)=>{ if(ev.key==='Enter'){ ev.preventDefault(); fn(); } };
     const onCodeStep=s.lockStep===LOCK_CODE, onRecoverStep=s.lockStep===LOCK_RECOVER, onForgotStep=s.lockStep===LOCK_FORGOT, onForgotDone=s.lockStep===LOCK_FORGOT_DONE;
@@ -545,6 +564,10 @@ export const sessionMethods = {
       frNames:fr.names.map((value,i)=>({value,placeholder:i===0?'e.g. my-website':'another project (optional)',aria:'project name '+(i+1),onChange:(ev)=>{ const v=ev.target.value; this.setState(st=>{ const names=[...st.fr.names]; names[i]=v; return {fr:{...st.fr,names}}; }); }})),
       frErr:frErrField||fe._||'',
       frCanBack:step===2&&!fr.busy,
+      frCreating,
+      frAnnounce:frCreating?'Creating your vault. This can take up to a minute. Keep this window open.':'',
+      frFormBusy:!!fr.busy,
+      frSkipConfirmDisabled:!!fr.busy,
       frBack:()=>this.frBack(),
       frNext:()=>this.frNext(),
       frNextLabel,
@@ -562,7 +585,7 @@ export const sessionMethods = {
         {label:'Help',kbd:'',go:()=>this.setState({dialog:'help',vaultMenu:false})},
         {label:'About CredMgr',kbd:'',go:()=>this.setState({dialog:'about',vaultMenu:false})}
       ],
-      openSettings:()=>{ this.setState({overlay:'settings',vaultMenu:false}); if(this.state.setSection==='audit')this.loadAudit(); if(this.state.setSection==='agents')this.loadAgents(); }, // Settings reopens on the last section; the audit list is dropped on lock, so read it again
+      openSettings:()=>this.openSettingsOverlay(), // Settings reopens on the last section; the audit list is dropped on lock, so read it again
       openHelp:()=>this.setState({dialog:'help',vaultMenu:false}),
       scrimShow:(s.railOpen||s.inspOpen)?'show':'',
       toggleRailOpen:()=>this.setState(st=>({railOpen:!st.railOpen})),

@@ -8,6 +8,11 @@ html,body{height:100%;margin:0}
 input,textarea,select{font:inherit;color:var(--bone);background:var(--steel-2);border:1px solid var(--mute);border-radius:var(--r-sm);padding:6px 8px;outline-offset:2px}
 input::placeholder,textarea::placeholder{color:var(--mute)}
 @keyframes k-skel{0%{opacity:.4}50%{opacity:.7}100%{opacity:.4}}
+/* An indeterminate busy bar (first run's "Create vault", F41): a hairline like the wizard's step dots, pulsing like the existing skeleton. Reduced motion stops the pulse (the rules at the end of this file). */
+/* Visually hidden, still read by assistive technology (a persistent live region that must not move the layout). */
+.cm-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.cm-busy-track{height:2px;background:var(--faint);overflow:hidden}
+.cm-busy-bar{height:100%;background:var(--bone);animation:k-skel 1.6s ease-in-out infinite}
 .cm-modal-panel>*{flex-shrink:0}
 .cm-modal-panel{max-width:calc(100vw - 32px)}
 @media (max-width:700px){

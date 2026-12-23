@@ -5,16 +5,18 @@
 //!
 //! Same shape as `broker_integration.rs`, on purpose: the REAL compiled
 //! `credmgr` binary as a subprocess against a REAL `credmgrd` — a
-//! `BrokerState` served on a real temporary socket by `server::run`. Every
+//! `BrokerState` served on a real temporary socket by `server::bind_and_run`. Every
 //! "it changed" assertion reads the broker's own state (registry, manifest
 //! generation, the sealed note file on disk) or reads back through the binary;
 //! none of them trusts the command's own success message. Every secret-shaped
 //! fixture value below is a generated placeholder.
 
+mod common;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -147,9 +149,10 @@ fn start_fixture_broker() -> Fixture {
     state.unlock(0).expect("fixture keystore unlocks itself");
 
     let handle = Arc::clone(&state);
-    let socket = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     for _ in 0..200 {
         if std::os::unix::net::UnixStream::connect(paths.run_socket()).is_ok() {
@@ -180,7 +183,7 @@ impl Out {
 /// Runs the real binary. `stdin: None` is `/dev/null` (an empty read), not a
 /// terminal.
 fn run(fx: &Fixture, cwd: &Path, args: &[&str], token: Option<&str>, stdin: Option<&[u8]>) -> Out {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut cmd = common::credmgr();
     cmd.args(args)
         .current_dir(cwd)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
@@ -1902,7 +1905,7 @@ fn notes_set_still_repairs_a_damaged_note() {
 
 #[test]
 fn help_documents_every_new_command_and_policy_flag() {
-    let out = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let out = common::credmgr()
         .arg("help")
         .output()
         .expect("launch credmgr");

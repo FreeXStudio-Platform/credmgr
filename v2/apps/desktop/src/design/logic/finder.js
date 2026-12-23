@@ -32,7 +32,37 @@ export function nodeFilterIds(nodes, term){
   return out;
 }
 
+/**
+ * The tags on a node's entries, each with how many entries carry it, most used first then alphabetical.  Reads the tags the entry list
+ * already returns (ADR-167): no call, never a value.  Pure.
+ */
+export function tagCounts(entries){
+  const m = new Map();
+  for(const en of entries || []) for(const t of Array.isArray(en.tags) ? en.tags : []) m.set(t, (m.get(t) || 0) + 1);
+  return [...m.entries()].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || (a.tag < b.tag ? -1 : a.tag > b.tag ? 1 : 0));
+}
+
+/** The entries carrying exactly `tag` (no fuzzy match, ADR-174 item 24); everything for an empty tag.  Pure. */
+export function filterByTag(entries, tag){
+  const list = entries || [];
+  if(!tag) return list;
+  return list.filter((en) => Array.isArray(en.tags) && en.tags.includes(tag));
+}
+
+/**
+ * The tag filter in force for the selected node: the one chosen on THIS node, and only while an entry here still carries it (a tag
+ * removed from the last entry that had it ends the filter instead of leaving an empty list).  '' for none.  Pure.
+ */
+export function activeTagFilter(filter, nodeId, entries){
+  if(!filter || !nodeId || filter.node !== nodeId || !filter.tag) return '';
+  return filterByTag(entries, filter.tag).length ? filter.tag : '';
+}
+
 export const finderMethods = {
+  // ───────────────────────────── the tag filter on the node's entry list (ADR-167) ─────────────────────────────
+  /** Narrow the selected node's entry list to one tag ('' clears it).  The tags come from the list already on screen: no broker call. */
+  onTagFilter(node, val){ this.setState({ tagFilter: val ? { node, tag: String(val) } : null }); },
+
   // ───────────────────────────── the rail's node filter ─────────────────────────────
   onNodeFilter(val){ this.setState({ nodeFilter: String(val).slice(0, 120) }); },
 
@@ -69,7 +99,19 @@ export const finderMethods = {
     const q = f ? f.q : '';
     const rows = f && f.rows ? f.rows : [];
     const entries = nodeId ? ((v.entries || {})[nodeId] || []) : [];
+    const tags = tagCounts(entries);
+    const tag = activeTagFilter(s.tagFilter, nodeId, entries);
+    const shown = filterByTag(entries, tag);
+    const findRows = tag ? rows.filter((r) => { const en = entries.find((x) => x.id === r.id); return !!(en && en.tags && en.tags.includes(tag)); }) : rows;
     return {
+      tagFilterShow: !!(nodeId && !sel.gate.locked && tags.length > 0),
+      tagFilterVal: tag,
+      tagFilterOpts: tags.map((t) => ({ value: t.tag, label: `${t.tag} (${t.count})` })),
+      onTagFilter: (ev) => { if(nodeId) this.onTagFilter(nodeId, ev.target.value); },
+      tagFilterOn: !!tag,
+      clearTagFilter: () => this.onTagFilter(nodeId, ''),
+      tagFilterNote: tag ? `Showing ${shown.length} of ${entries.length} entries tagged ${tag}.` : '',
+
       nodeFilter: s.nodeFilter || '',
       onNodeFilter: (ev) => this.onNodeFilter(ev.target.value),
       clearNodeFilter: () => this.setState({ nodeFilter: '' }),
@@ -79,14 +121,14 @@ export const finderMethods = {
       nodeFindShow: showFind,
       nodeFindQ: q,
       onNodeFind: (ev) => { if(nodeId) this.onNodeFind(nodeId, ev.target.value); },
-      nodeFindRowsShow: !!(f && f.rows && q.trim()),
-      nodeFindRows: rows.map((r) => ({
+      nodeFindRowsShow: !!(f && f.rows && q.trim() && findRows.length > 0),
+      nodeFindRows: findRows.map((r) => ({
         name: r.name,
         why: r.alias ? `also called ${r.alias}` : '',
         whyShow: !!r.alias,
         open: () => { const en = entries.find((x) => x.id === r.id); if(en){ this.setState({ nodeFind: null }); this.openEntryDetail(nodeId, en); } },
       })),
-      nodeFindNone: !!(f && f.rows && q.trim() && rows.length === 0),
+      nodeFindNone: !!(f && f.rows && q.trim() && findRows.length === 0),
       nodeFindErrShow: !!(f && f.err),
       nodeFindErr: f && f.err ? f.err : '',
     };

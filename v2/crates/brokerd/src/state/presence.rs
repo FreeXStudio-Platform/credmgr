@@ -10,7 +10,8 @@
 //! client says about itself is believed: not "I touched the sensor", not "this is the same request".
 //!
 //! **Touch ID unlock.** `keys/root.wrap.se` holds the root key sealed to a Secure Enclave key. Opening it
-//! is `credmgr_keystore::secure_enclave::open_with_helper`, which makes the user authenticate. The result
+//! is `credmgr_keystore::device::open_root` over the [`DeviceKey`] trait (29 §3.2), which makes the user
+//! authenticate. The result
 //! is a root key like any other and goes through the same [`BrokerState::complete_unlock`] as the
 //! passphrase path, so the registry HMAC, the rollback counter and the second-factor gate all still apply.
 
@@ -18,9 +19,13 @@ use secrecy::ExposeSecret;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use std::sync::Arc;
+
 use credmgr_core::presence as core_presence;
-use credmgr_keystore::secure_enclave::{self, Helper, Purpose};
-use credmgr_keystore::KeystoreError;
+use credmgr_keystore::device::{
+    self, BackendId, DeviceKey, DeviceKeyError, KeyHandle, KeyPurpose, PublicKey,
+};
+use credmgr_keystore::secure_enclave::SecureEnclaveDeviceKey;
 use credmgr_store::presence_file::{self, DeviceWrap, PresenceKeyRecord};
 
 use super::durable::UnlockError;
@@ -358,21 +363,41 @@ impl BrokerState {
         Err(PresenceDenied::Invalid)
     }
 
-    /// The Secure Enclave helper: the test seam if set, else the one that ships beside this daemon.
-    pub fn presence_helper(&self) -> Option<Helper> {
-        self.presence_helper
-            .read()
-            .expect("presence helper poisoned")
-            .clone()
-            .or_else(Helper::locate)
+    /// This machine's device key (29 §3.2): the test seam if set, else the Secure Enclave helper that ships
+    /// beside this daemon ([`credmgr_keystore::secure_enclave::Helper::locate`]'s rules, release checks included). A backend the start-up probe found
+    /// failing its self-test is not used (R18 step 2).
+    pub fn device_key(&self) -> Option<Arc<dyn DeviceKey>> {
+        let device = self.device_key_candidate()?;
+        let report = self.probe_report.read().expect("probe report poisoned");
+        match report.as_ref() {
+            Some(r) if !r.device_may_be_used(device.backend().as_str()) => None,
+            _ => Some(device),
+        }
     }
 
-    /// Use this helper instead of searching for one (tests).
-    pub fn set_presence_helper_for_test(&self, helper: Option<Helper>) {
-        *self
-            .presence_helper
-            .write()
-            .expect("presence helper poisoned") = helper;
+    /// The device key before the probe's verdict: what the start-up probe tests.
+    pub(super) fn device_key_candidate(&self) -> Option<Arc<dyn DeviceKey>> {
+        self.device_key
+            .read()
+            .expect("device key poisoned")
+            .clone()
+            .or_else(|| SecureEnclaveDeviceKey::locate().map(|d| Arc::new(d) as Arc<dyn DeviceKey>))
+    }
+
+    /// Use this Secure Enclave helper instead of searching for one (tests; not compiled into a release build).
+    #[cfg(feature = "test-utils")]
+    pub fn set_presence_helper_for_test(
+        &self,
+        helper: Option<credmgr_keystore::secure_enclave::Helper>,
+    ) {
+        *self.device_key.write().expect("device key poisoned") =
+            helper.map(|h| Arc::new(SecureEnclaveDeviceKey::new(h)) as Arc<dyn DeviceKey>);
+    }
+
+    /// Use this device key instead of searching for one (tests: the `test-software` backend).
+    #[cfg(feature = "test-utils")]
+    pub fn set_device_key_for_test(&self, device: Option<Arc<dyn DeviceKey>>) {
+        *self.device_key.write().expect("device key poisoned") = device;
     }
 
     /// Drop every outstanding challenge (the vault locked).
@@ -436,31 +461,38 @@ impl BrokerState {
                 })
                 .and_then(|doc| doc.device_wraps)
         });
-        named.map_or(true, |list| list.contains(&id))
+        named.is_none_or(|list| list.contains(&id))
     }
 
-    /// Set up the Touch ID unlock: create a Secure Enclave wrap key, seal the resident root key to it, and
-    /// write `keys/root.wrap.se`. Needs the vault unlocked (the root key must be resident). `helper`
+    /// Set up the Touch ID unlock: create a wrap key on this machine's device key, seal the resident root key
+    /// to it, and write `keys/root.wrap.se`. Needs the vault unlocked (the root key must be resident). `device`
     /// is injected so tests can use the unattended variant.
-    pub fn device_enrol(&self, helper: &Helper, now: i64) -> Result<(), String> {
+    pub fn device_enrol(&self, device: &dyn DeviceKey, now: i64) -> Result<(), String> {
         if !self.is_durable() {
             return Err("this vault is not backed by disk".into());
         }
-        let key = helper.enroll(Purpose::Wrap).map_err(|e| e.to_string())?;
+        // R8: a release build never enrols a wrap made by a test backend (in a debug build the probe is not even
+        // asked, so the helper sees exactly the requests it always did).
+        if cfg!(not(debug_assertions)) {
+            let probe = device.probe().map_err(|e| e.to_string())?;
+            device::enrolment_allowed(&probe, true).map_err(|e| e.to_string())?;
+        }
+        let key = device.enrol(KeyPurpose::Wrap).map_err(|e| e.to_string())?;
         let wrap = {
             let root = self.session_root.read().expect("session root poisoned");
             let root = root
                 .as_ref()
                 .ok_or_else(|| "the vault is locked".to_string())?;
-            let sealed = secure_enclave::seal_to_public(helper, &key.public, root.expose_secret())
+            let sealed = device::seal_root(device, &key.public, root.expose_secret())
                 .map_err(|e| e.to_string())?;
             // ADR-148 §P1-1: the tag binds the wrap's public point to this vault's root key.
-            DeviceWrap::new(&key.blob, &key.public, &sealed, now).signed(root.expose_secret())
+            DeviceWrap::new(&key.handle.blob, &key.public.0, &sealed, now)
+                .signed(root.expose_secret())
         };
         presence_file::save_device_wrap(&self.paths, &wrap).map_err(|e| e.to_string())?;
         // ADR-148 addendum: the signed registry names the wrap (and only this one). Until that write lands the
         // file on disk is inert, so a failure here leaves Touch ID unlock off, never half on.
-        let named = vec![super::hex_encode(&key.public)];
+        let named = vec![super::hex_encode(&key.public.0)];
         let in_registry = named.clone();
         self.persist_registry_edit(now, &mut |doc| {
             doc.device_wraps = Some(in_registry.clone());
@@ -499,7 +531,7 @@ impl BrokerState {
                 return Err(DEVICE_WRAP_INVALID.to_string());
             }
         }
-        let helper = self.presence_helper().ok_or_else(|| {
+        let device = self.device_key().ok_or_else(|| {
             "Touch ID unlock is on but the Secure Enclave helper is not available here; turn Touch ID off, \
              or rotate on the Mac that holds the key"
                 .to_string()
@@ -507,8 +539,10 @@ impl BrokerState {
         let public = wrap
             .wrap_public_bytes()
             .ok_or_else(|| "the Touch ID unlock wrap is damaged".to_string())?;
-        let sealed = secure_enclave::seal_to_public(&helper, &public, new_root)
-            .map_err(|e| e.to_string())?;
+        let point = PublicKey::from_slice(&public)
+            .ok_or_else(|| "the Touch ID unlock wrap is damaged".to_string())?;
+        let sealed =
+            device::seal_root(device.as_ref(), &point, new_root).map_err(|e| e.to_string())?;
         let new = DeviceWrap::new(
             &wrap.wrap_blob_bytes().unwrap_or_default(),
             &public,
@@ -537,7 +571,7 @@ impl BrokerState {
     /// process that asked in it, so a person can tell their own `credmgr unlock --touch-id` from an agent's.
     pub fn unlock_with_device(
         &self,
-        helper: &Helper,
+        device: &dyn DeviceKey,
         now: i64,
         reason: &str,
     ) -> Result<bool, DeviceUnlockError> {
@@ -552,8 +586,14 @@ impl BrokerState {
             .wrap_blob_bytes()
             .zip(wrap.sealed_bytes())
             .ok_or(DeviceUnlockError::NotSetUp)?;
-        let root = secure_enclave::open_with_helper(helper, &blob, &sealed, reason)
-            .map_err(DeviceUnlockError::from_keystore)?;
+        // The wrap file names its backend (`keystore`, ADR-148); today only the Secure Enclave writes one.
+        let handle = KeyHandle {
+            backend: BackendId::MacosSecureEnclave,
+            blob,
+        };
+        let root = device::open_root(device, &handle, &sealed, reason)
+            .map_err(DeviceUnlockError::from_device)?
+            .ok_or(DeviceUnlockError::WrongKey)?;
         let pending_gate = self
             .unlock_with_root(root, now)
             .map_err(DeviceUnlockError::Unlock)?;
@@ -595,21 +635,15 @@ pub enum DeviceUnlockError {
 }
 
 impl DeviceUnlockError {
-    fn from_keystore(e: KeystoreError) -> Self {
+    /// The device key's refusal, for the unlock. The backend has already mapped the helper's codes (R5); a
+    /// prompt left to the helper's timeout arrives as `Cancelled` — a dismissal for the backoff (ADR-148
+    /// addendum), so a caller gets no free retry by leaving the dialog up until it closes itself.
+    fn from_device(e: DeviceKeyError) -> Self {
         match e {
-            KeystoreError::Helper { code, detail } => match code.as_str() {
-                "cancelled" => DeviceUnlockError::Cancelled,
-                // ADR-148 addendum: a prompt left to the helper's timeout is a dismissal for the backoff — a
-                // caller must not get a free retry by leaving the dialog up until it closes itself.
-                secure_enclave::TIMED_OUT => DeviceUnlockError::Cancelled,
-                "locked_out" => DeviceUnlockError::LockedOut,
-                "unavailable" => DeviceUnlockError::Unavailable(detail),
-                _ => DeviceUnlockError::Unavailable(format!("{code}: {detail}")),
-            },
-            KeystoreError::HelperMissing(why) => DeviceUnlockError::Unavailable(why),
-            KeystoreError::AuthenticationFailed | KeystoreError::Truncated => {
-                DeviceUnlockError::WrongKey
-            }
+            DeviceKeyError::Cancelled => DeviceUnlockError::Cancelled,
+            DeviceKeyError::LockedOut => DeviceUnlockError::LockedOut,
+            DeviceKeyError::Unavailable(why) => DeviceUnlockError::Unavailable(why),
+            DeviceKeyError::WrongDevice => DeviceUnlockError::WrongKey,
             other => DeviceUnlockError::Unavailable(other.to_string()),
         }
     }
@@ -621,7 +655,7 @@ fn wrap_id(wrap: &DeviceWrap) -> Option<String> {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     s.as_bytes()

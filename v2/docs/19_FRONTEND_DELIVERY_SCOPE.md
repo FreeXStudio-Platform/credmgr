@@ -97,7 +97,7 @@ specifies, **`planned`** does not exist in any form.
 | Piece of the delivery | Status | Evidence |
 |---|---|---|
 | Desktop screens — all 22 routes | `built`, verification pending | The design is hosted (`apps/desktop/src/design/`, `src/dc/`; ADR-075; the scaffold's `routes/` and `app.html` are gone), renders every screen, and every read and change goes through the broker (`apps/desktop/src/vault/`) — see the Status block above. Whether each control does what its row in `RELEASE_VERIFICATION.md` says is a human pass that has not been done |
-| Tauri↔broker command bridge | `built` | 53 of 53 ops in `apps/desktop/src-tauri/src/commands.rs` (ADR-062, ADR-078), plus three shell commands; 186 tests listed (156 passing on 2026-10-02), in CI as `security.yml` → `v2-desktop-bridge` (§3, §12) |
+| Tauri↔broker command bridge | `built` | every broker op, in `apps/desktop/src-tauri/src/commands.rs` (ADR-062, ADR-078): 111 of 111 ops plus 18 shell commands, 129 in `generate_handler!` (measured 2026-11-30 from `src-tauri/src/lib.rs`; `tests/drift_guards.rs` holds the table to `ops.rs`); the bridge's test count is not stated here (`v2/BUILD_LOG.md`'s latest entry records it), in CI as `security.yml` → `v2-desktop-bridge` (§3, §12) |
 | Typed TypeScript client for the bridge | `built` | `apps/desktop/src/lib/bridge.ts`, held to the Rust table by `tests/ts_client.rs` (§3.3) |
 | Content Security Policy on the window | `built` | `apps/desktop/src-tauri/tauri.conf.json` `security.csp` (production) and `devCsp`; held by `tests/shell_config.rs` (ADR-062) |
 | Broker operations the screens call | `built` | 53 dispatched in `crates/brokerd/src/ops.rs`; which of them a given screen needs is `18_ENDPOINT_INDEX.md §1`. Five are refused with `presence_required` until a presence transport exists — `totp.seed`, `node.reparent`, `grant.create` and `audit.get` on every call, `maintenance.rotate_root` once its human, `admin` and second-factor checks pass (ADR-076; `10_API_AND_MCP.md §4.2`) — and `node.policy` refuses a widening patch the same way (§3.3) |
@@ -105,11 +105,10 @@ specifies, **`planned`** does not exist in any form.
 | Graph engine, vendored and pinned | `built` | `design/graph-engine/force-graph.min.js` + `VAULT_GRAPH_SPEC.md` |
 | Theming rules | `built` as a specification, `built` in the settings that apply it | `20_THEMING.md`; the Appearance settings are remembered and applied (`apps/desktop/tests/e2e/wp-d-prefs.spec.ts`) |
 | Delivered design artifacts, returned | `planned` | `v2/design/handoff/` does not exist; the design package is staged locally and has never been sent to anyone, so nothing has come back either (`HANDOVER_STATE.md` §1) |
-| Screens that drive the §3.3 commands | `built` | the commands exist (§3.3) and the screens call them: a source search on 2026-10-03 (each bridge function other than the three shell commands, looked up on non-comment lines of `apps/desktop/src/` outside `lib/bridge.ts`) finds a caller in app code for 42 of the 53 broker-op commands. The eleven with none are `entry.remove`, `entry.restore`, `entry.rotate`, `entry.undo`, `entry.update`, `node.list`, `node.reparent`, `node.set_workdirs`, `notes.write`, `vault.approval_decide` and `whoami` — so the app cannot delete an entry, edit a node's note or approve an agent's request. Eight of the eleven have a command-line route (`entry.remove`, `entry.rotate`, `entry.undo`, `entry.update`, `notes.write`, `node.set_workdirs`, `node.list`, `whoami`; `RELEASE_VERIFICATION.md §6`); `entry.restore`, `node.reparent` and `vault.approval_decide` have none (`apps/desktop/src/vault/`; the specs under `tests/e2e/` assert the commands sent) |
+| Screens that drive the §3.3 commands | `built` | the commands exist (§3.3) and the screens call them: a source search on 2026-10-03, **not repeated since** (each bridge function other than the shell commands, looked up on non-comment lines of `apps/desktop/src/` outside `lib/bridge.ts`) found a caller in app code for 42 of the 53 broker-op commands that existed then. The eleven with none are `entry.remove`, `entry.restore`, `entry.rotate`, `entry.undo`, `entry.update`, `node.list`, `node.reparent`, `node.set_workdirs`, `notes.write`, `vault.approval_decide` and `whoami` — so the app cannot delete an entry, edit a node's note or approve an agent's request. Eight of the eleven have a command-line route (`entry.remove`, `entry.rotate`, `entry.undo`, `entry.update`, `notes.write`, `node.set_workdirs`, `node.list`, `whoami`; `RELEASE_VERIFICATION.md §6`); `entry.restore`, `node.reparent` and `vault.approval_decide` have none (`apps/desktop/src/vault/`; the specs under `tests/e2e/` assert the commands sent) |
 
 **One number is worth stating plainly because it sets the shape of the whole hand-over:** of the
-53 operations the broker dispatches, **all 53** are reachable from the desktop shell (ADR-062, ADR-078), and the
-screens call 42 of them. Mocks shaped like §4 remain the way to build and test without a running broker (the fixture
+operations the broker dispatches, **every one** is reachable from the desktop shell (ADR-062, ADR-078; 111 of 111, measured 2026-11-30 as above). How many of them the screens call was last counted on 2026-10-03 (42 of 53) and has not been re-counted. Mocks shaped like §4 remain the way to build and test without a running broker (the fixture
 broker the Playwright specs use). Until 2026-09-24 this read *8 of 40*, with the other 32 to be wired only once screens
 existed to drive them (ADR-057); ADR-062 reversed that sequencing.
 
@@ -583,7 +582,7 @@ the three lock signals, `VAULT_STATE_OPS`), `src/error.rs` (`BROKER_ERROR_CODES`
 discriminants). `apps/desktop/src/lib/bridge.ts` (the typed client). `tauri.conf.json`
 (`security.csp`, `security.devCsp`). `crates/brokerd/src/ops.rs` for every response shape in §4 —
 `graph.snapshot`'s node object, `entry.list`'s `generation`, `whoami`'s reachable-only list,
-`node.list`'s bare ids, `audit.tail`'s 1…500 clamp — and for the 53-op dispatcher.
+`node.list`'s bare ids, `audit.tail`'s 1…500 clamp — and for the op dispatcher (its count is in the register's counts block).
 `apps/desktop/src/vault/` and `apps/desktop/README.md` for which screens are wired to the broker and which are not. `design/tokens/` and
 `design/graph-engine/` for the built design assets.
 

@@ -49,8 +49,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::atomic;
 use crate::error::{Result, StoreError};
-use crate::generation::VAULT_GENERATION;
-use crate::paths::{is_inside_git_working_tree, VaultPaths};
+use crate::paths::{
+    is_inside_git_working_tree, StatePaths, VaultPaths, LEGACY_GENERATION_COUNTER_FILE,
+};
 
 fn io_err(path: &Path, source: std::io::Error) -> StoreError {
     StoreError::Io {
@@ -109,7 +110,7 @@ pub struct BundleEntry {
 }
 
 fn counter_file_name() -> String {
-    format!("{VAULT_GENERATION}.counter")
+    LEGACY_GENERATION_COUNTER_FILE.to_string()
 }
 
 fn walk_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -259,9 +260,7 @@ pub fn unpack(bytes: &[u8]) -> std::result::Result<Vec<BundleEntry>, UnpackError
         }
         let path_len = u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
         i += 4;
-        if i.checked_add(path_len)
-            .map_or(true, |end| end > bytes.len())
-        {
+        if i.checked_add(path_len).is_none_or(|end| end > bytes.len()) {
             return Err(UnpackError::Truncated);
         }
         let relative_path = String::from_utf8_lossy(&bytes[i..i + path_len]).into_owned();
@@ -274,7 +273,7 @@ pub fn unpack(bytes: &[u8]) -> std::result::Result<Vec<BundleEntry>, UnpackError
             .map_err(|_| UnpackError::Truncated)?;
         i += 8;
         if i.checked_add(content_len)
-            .map_or(true, |end| end > bytes.len())
+            .is_none_or(|end| end > bytes.len())
         {
             return Err(UnpackError::Truncated);
         }
@@ -593,7 +592,7 @@ pub fn restore_bundle(plaintext: &[u8], target: &Path, state_dir: &Path) -> Resu
     let archived_counter = state_entries
         .iter()
         .find(|e| e.relative_path.ends_with(&counter_file_name()));
-    let dest = state_dir.join(counter_file_name());
+    let dest = StatePaths::new(state_dir.to_path_buf()).legacy_generation_counter();
     let counter = match (archived_counter, ticket) {
         // An existing counter is kept and decides, whatever the archive carries.
         (Some(_), _) | (None, Some(_)) if dest.exists() => CounterOutcome::KeptExisting,

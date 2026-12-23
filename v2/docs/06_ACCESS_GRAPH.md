@@ -77,8 +77,8 @@ last_reviewed: 2026-08-19
 > machinery around it: grants can be listed, revoked and — since ADR-098, on a Mac with an enrolled presence key —
 > **created** (`grant.create` needs a Touch ID proof and answers `presence_required` without one), node policies
 > can be changed by `node.policy` (ADR-071) in the tightening direction freely and in the widening direction only
-> with a presence proof; `requireTwoFactor` and `privateNames` are enforced since 2026-10-24 (ADR-085, ADR-083; against the vault gate's
-> one scope — a per-node gate secret is still unbuilt) — the native presence origin is **built for exactly one
+> with a presence proof; `requireTwoFactor` and `privateNames` are enforced since 2026-10-24 (ADR-085, ADR-083; against the vault gate, or
+> a node's own gate secret, ADR-135) — the native presence origin is **built for exactly one
 > caller**, `orphan.reveal`, which builds the native subject itself after verifying a proof (§4, §10.3) — and the
 > cross-node-denial counter trips without emitting anything. The desktop app's grant surfaces are
 > **wired**: Settings → Grants lists what `grant.list` returns, revokes with `grant.revoke`, and its
@@ -382,6 +382,16 @@ Resolution order when a client connects (`crates/brokerd/src/scope.rs::resolve_s
    `node.set_workdirs` bind directories, stored canonical, human-only (ADR-066,
    `03_DATA_MODEL.md §1`). Before that nothing could set `workdirs`, so no vault `credmgr init`
    made could scope an agent to a project.
+   **Design 30 (ADR-184, X07, X08).** Step 1 now has two halves. An **agent token** (`cma_…`) is the agent's
+   primary scope: its own node with its own capabilities, refused with `node_access_denied` when presented from a
+   folder registered to another project (A-15), and answered `vault_locked` before the first unlock after a restart
+   (A-4); agent tokens are still memory-only until vault format 3 (X17), so a restart revokes them. A **login**
+   (`cmt_…`) is first checked against its **binding** (`30 §4.2`, B-3…B-6, `crates/brokerd/src/binding.rs`): presented
+   from outside the process tree it was minted for it answers `session_expired`, and through a program other than a
+   shell or `credmgr` it answers `presence_required` until the owner approves that program; ADR-174 item 4's
+   project-login folder rule then applies unchanged (B-7, K-6 stays closed). Step 2 is the **fallback** while
+   `vault.folderScope` is `scope`, which every vault reads until X17 stores the setting (A-10); it is answered with
+   the `folder_scope_deprecated` warning (A-11).
 3. **No token, cwd unknown** → scope `global`, capability `list` only. A stranger sees that the
    vault exists and nothing else. **built**
 4. **Native app with presence attestation** → `origin: 'native'`, the only origin allowed to reach
@@ -551,8 +561,8 @@ under `northwind`'s hot node key and returned. Audit: one allow record.
 *Built since 2026-10-24 (ADR-085):* the node's `requireTwoFactor` policy **is consulted on reveal**. With a
 confirmed vault gate, a reader that is not the owner's own login gets `two_factor_required` unless a
 fresh gate verification (the owner's login, or a step-up with `vault.gate_verify` mid-session) is inside the
-five-minute elevation window. The factor is still the vault gate's — a per-node gate secret is `planned`
-(§10.4) — and `crates/brokerd/tests/phase5_gate.rs`'s own scope note about the earlier state is history.
+five-minute elevation window. The factor is the vault gate's unless the node has a gate secret of its own (ADR-135,
+§10.4) — and `crates/brokerd/tests/phase5_gate.rs`'s own scope note about the earlier state is history.
 
 **(b) The same agent requests a credential belonging to a different project.** — **built**
 Target node = `acme`. Subject is not orphan · R0 no · R1 no · R2 no · R3 no · R4 no (not an
@@ -770,14 +780,14 @@ native origin on its own was replaced by per-operation proofs. Windows Hello, TP
 backend, so off macOS the gated operations stay refused. Without an enrolled presence key on a Mac, the lock icons
 that imply presence are doing less than a reader would assume: the app says so and offers to set Touch ID up.
 
-### 10.4 Per-node two-factor on reveal — `built` against the vault gate (ADR-085); a per-node gate `planned`
+### 10.4 Per-node two-factor on reveal — `built` against the vault gate (ADR-085) and against a node's own gate (ADR-135)
 
 `requireTwoFactor` is consulted at `entry.reveal` and `totp.code` time (level `reveal`, the default) and at
 every read of the node (`entry.list`, `entry.get`, `notes.read`, `vault.pending_list`; level `always`), not only at
 unlock — but only when the vault gate is confirmed. A reader that is not the owner's own login gets
 `two_factor_required` (`challenge: "totp"`) until a person proves the second factor with `vault.gate_verify`
 (mid-session this is a step-up that mints no token and opens a five-minute elevation). Built: `part4_two_factor.rs`.
-Still `planned`: a *per-node* gate secret and a per-node elevation (the factor and the window are the vault's), and a
+A node's own gate secret and its own elevation window are built (ADR-135, `node.gate_*`); still `planned`: a
 screen for the step-up.
 
 ### 10.5 Anomalies will be emitted, not only counted — `planned`
@@ -852,10 +862,9 @@ graphs); `crates/core/tests/properties.rs` (P-9 default-deny, P-10 monotone in g
 `crates/brokerd/tests/isolation.rs` I-1…I-9, I-11, I-12, I-14, I-16, I-21, I-21b, I-22, I-23, I-24 and — ADR-078 — I-27 (`entry.get` and the field ops obey the graph exactly as `entry.update` does), I-28, I-29;
 `crates/brokerd/tests/grant_ops.rs`, `node_ops.rs`, `graph_snapshot.rs`, `session_login.rs`,
 `durable_vault.rs` (the owner session's reach; a bound workdir scoping an agent).
-`cargo test --workspace -- --list`: 813 tests in 50 test binaries (2026-10-03); the last full run recorded: 571 passing, 0 failing, 41 test binaries, exit 0 (2026-10-02; earlier: 448 passing, 37 test binaries on 2026-09-24, re-measured 2026-10-01; 406 passing, 35 test binaries on 2026-09-13 — run
-`34743281942`; 397 passing, verified 2026-08-18).
-**I-10 is implemented nowhere** — accepted risk K-1 in `PHASE8_AUDIT_REPORT.md`; no test in this
-corpus should be cited as covering it.
+Test counts are not stated here: `v2/scripts/gates.sh` runs the suites, and the latest entry of `v2/BUILD_LOG.md` records the last full run (the desktop bridge is a separate workspace with its own count).
+I-10 was implemented nowhere — accepted risk K-1 in `PHASE8_AUDIT_REPORT.md` — until ADR-156 closed it
+(`isolation.rs`, `i10_…`).
 
 **Verification.** `python3 -m tools.corpus_check crossrefs` for every `NN_NAME.md §S` reference
 above; `python3 -m tools.corpus_check endpoints` for every operation name this document asserts is

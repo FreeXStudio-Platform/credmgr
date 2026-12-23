@@ -358,21 +358,13 @@ impl Scratch {
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!("credmgr-edit-{}-{nanos}", std::process::id()));
         let mut b = std::fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            b.mode(0o700);
-        }
+        owner_only_dir(&mut b)?;
         b.create(&dir)
             .map_err(|e| format!("could not create a private temp dir: {e}"))?;
         let file = dir.join("entry.txt");
         let mut o = std::fs::OpenOptions::new();
         o.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            o.mode(0o600);
-        }
+        owner_only_file(&mut o)?;
         let s = Scratch {
             dir,
             file,
@@ -383,6 +375,50 @@ impl Scratch {
             .map_err(|e| format!("could not write the temp file: {e}"))?;
         Ok(s)
     }
+}
+
+/// What the two helpers below answer on Windows before 2.1 (`docs/32_PLATFORM_SEAMS_AND_CI_MATRIX.md §3.1`): no
+/// owner-only folder or file can be made there yet (register row X12), so the decrypted text is never written.
+#[cfg(windows)]
+const WINDOWS_REFUSAL: &str =
+    "a private temp folder is not available on Windows before CredMgr 2.1 (register row X12)";
+
+/// Mode 0700 for the scratch folder.
+fn owner_only_dir(b: &mut std::fs::DirBuilder) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let _ = b;
+        Err(WINDOWS_REFUSAL.to_string())
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!(
+        "owner-only directory permissions are not implemented for this platform (register row X12)"
+    );
+}
+
+/// Mode 0600 for the scratch file.
+fn owner_only_file(o: &mut std::fs::OpenOptions) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        let _ = o;
+        Err(WINDOWS_REFUSAL.to_string())
+    }
+    #[cfg(not(any(unix, windows)))]
+    compile_error!(
+        "owner-only file permissions are not implemented for this platform (register row X12)"
+    );
 }
 
 impl Drop for Scratch {

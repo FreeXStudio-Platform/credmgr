@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # crates/ workspace — MSRV-pinned (docs/16_CROSS_PLATFORM.md §7), no Tauri dependency.
+  # crates/ workspace — pinned at 1.94.1, minimum Rust 1.89 (ADR-178; docs/16_CROSS_PLATFORM.md §7), no Tauri dependency.
   core-workspace:
     name: crates workspace (${{ matrix.os }}, rust ${{ matrix.rust }})
     # The whole workspace suite (Argon2id in debug builds, crash-point loops) takes about 20-25 minutes on a hosted runner; 20 cancelled it on 2026-11-01.
@@ -30,7 +30,7 @@ jobs:
         # transport exists (docs/16_CROSS_PLATFORM.md §5.3, `planned`). Restore it with that
         # transport. The desktop-app job below still builds on Windows.
         os: [macos-15, ubuntu-22.04]
-        rust: ['1.78.0', stable]
+        rust: ['1.94.1', stable]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

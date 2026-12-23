@@ -4,10 +4,12 @@
 //! REAL `credmgrd` served on a temporary socket. Every secret-shaped value is a generated
 //! placeholder, and every test also asserts that none of them was printed.
 
+mod common;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -125,9 +127,10 @@ fn start_fixture_broker() -> Fixture {
     state.unlock(0).expect("fixture keystore unlocks itself");
 
     let handle = Arc::clone(&state);
-    let socket = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     for _ in 0..200 {
         if std::os::unix::net::UnixStream::connect(paths.run_socket()).is_ok() {
@@ -156,7 +159,7 @@ impl Out {
 }
 
 fn run(fx: &Fixture, args: &[&str], token: Option<&str>, stdin: Option<&[u8]>) -> Out {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut cmd = common::credmgr();
     cmd.args(args)
         .current_dir(&fx.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)

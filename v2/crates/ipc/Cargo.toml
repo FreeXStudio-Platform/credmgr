@@ -1,0 +1,33 @@
+[package]
+name = "credmgr-ipc"
+description = "The broker's local transport: endpoint, framing, listener, client probe and peer identity behind opaque types (docs/36_IPC_CRATE.md, ADR-182). std, libc and zeroize only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license-file.workspace = true
+publish.workspace = true
+
+[lib]
+name = "credmgr_ipc"
+
+[lints.rust]
+# The workspace default is `forbid`, which a module cannot relax. Peer credentials and the process table need raw
+# platform calls that no safe std API covers, so this crate is `deny` and only `src/sys/` carries a scoped
+# `#![allow(unsafe_code)]` (docs/36_IPC_CRATE.md §3.3, R-C2) - the same mechanism `credmgr-brokerd` uses.
+unsafe_code = "deny"
+
+[features]
+# `OwnerId::for_test` and `PeerIdentity::for_test`, for the broker's tests (docs/36_IPC_CRATE.md §3.2). Enabled only
+# through a dev-dependency or another crate's own `test-utils` feature; resolver 2 keeps it out of a release build.
+test-utils = []
+
+[dependencies]
+zeroize = "1.7"
+
+[target.'cfg(unix)'.dependencies]
+# Peer credentials and process lookups (LOCAL_PEERCRED/LOCAL_PEERPID/proc_pidinfo on macOS, SO_PEERCRED on Linux).
+libc = "0.2"
+
+[dev-dependencies]
+credmgr-ipc = { path = ".", features = ["test-utils"] }
+tempfile = "=3.15.0"

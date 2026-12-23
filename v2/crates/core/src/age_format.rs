@@ -193,7 +193,7 @@ fn write_stanza(out: &mut Vec<u8>, stanza: &Stanza) {
         out.extend_from_slice(line);
         out.push(b'\n');
     }
-    if bytes.len() % 64 == 0 {
+    if bytes.len().is_multiple_of(64) {
         out.push(b'\n'); // a body that is empty or an exact multiple of 64 columns ends in an empty line.
     }
 }

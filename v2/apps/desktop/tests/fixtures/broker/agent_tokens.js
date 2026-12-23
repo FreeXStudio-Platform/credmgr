@@ -3,7 +3,7 @@
    It answers the way the real broker does (crates/brokerd/src/ops/agent_tokens.rs) for what the Agents screen has to show:
      - agent_token_issue checks the label (1-64 characters, no control characters), the node (it exists, it is not the Orphaned node), the
        capabilities (a non-empty subset of list, read, reveal, create, update and of what the node's agentAccess gives agents), the expiry
-       (60..604800 seconds, 86400 when absent) and the 32-token cap, then the second factor (`two_factor_required` when a gate is enrolled
+       (60..15552000 seconds, 2592000 (30 days) when absent; 30 TOKENS_AND_AGENT_SCOPE A-3) and the 256-token cap, then the second factor (`two_factor_required` when a gate is enrolled
        and the login is not elevated) and then Touch ID: with `touchId` set it answers the token, otherwise `presence_required`, exactly
        as totp_seed does.  The broker's answer carries the token (`cma_` + 64 hex) once, but this fixture answers what the SHELL hands
        the page (src-tauri `agent_token_issue_at`): the token taken off and put on the concealed clipboard, `copied: true` and
@@ -16,7 +16,7 @@
   "use strict";
   var H = B.handlers;
   var CAPS = ["list", "read", "reveal", "create", "update"];
-  var TTL_DEFAULT = 86400, TTL_MIN = 60, TTL_MAX = 604800, MAX = 32;
+  var TTL_DEFAULT = 2592000, TTL_MIN = 60, TTL_MAX = 15552000, MAX = 256;
 
   function store() {
     if (!B.S.agentTokens) B.S.agentTokens = { live: [], seq: 0 };
@@ -41,6 +41,8 @@
       id: t.id, label: t.label, node: t.node, capabilities: t.capabilities.slice(),
       effectiveCapabilities: t.capabilities.filter(function (c) { return cap.indexOf(c) >= 0; }),
       createdAt: t.createdAt, expiresAt: t.expiresAt, lastUsedAt: t.lastUsedAt, rotatedAt: t.rotatedAt,
+      // 30 §3.3: memory-only until vault format 3 (X17), so a broker restart ends it.
+      durable: false,
     };
   }
   function hex(n, width) {
@@ -51,7 +53,7 @@
   function ttlOf(raw) {
     if (raw === undefined || raw === null) return TTL_DEFAULT;
     if (typeof raw !== "number" || Math.floor(raw) !== raw || raw < TTL_MIN || raw > TTL_MAX) {
-      throw B.error("malformed_request", "params.expiresIn must be whole seconds from 60 to 604800 (seven days); an agent token always expires");
+      throw B.error("malformed_request", "params.expiresIn must be whole seconds from 60 to 15552000 (180 days); an agent token always expires");
     }
     return raw;
   }
@@ -90,7 +92,7 @@
     });
     out.sort(function (x, y) { return CAPS.indexOf(x) - CAPS.indexOf(y); });
     var ttl = ttlOf(a.expiresIn);
-    if (live().length >= MAX) throw B.error("malformed_request", "at most 32 agent tokens can be live at once; revoke one first");
+    if (live().length >= MAX) throw B.error("malformed_request", "at most 256 agent tokens can be live at once; revoke one first");
     secretGate("agent.token_issue");
     var s = store(), made = secret(s), now = B.now();
     var t = { id: made.id, label: label, node: a.node, capabilities: out, createdAt: now, expiresAt: now + ttl, lastUsedAt: null, rotatedAt: null };
@@ -133,6 +135,45 @@
     return { revoked: true, id: t.id, label: t.label, node: t.node };
   };
 
+  // 30 A-8 (X07): the per-project entry (src-tauri agents.rs project_plan / commands.rs agent_project_connect_at). The plan is local and
+  // drawn with a placeholder id; the connect issues a token behind the same gate as agent_token_issue, "writes" it to its token file and
+  // the entry (recorded in S.projectConnects), and answers what the shell answers the page: no token, the public id and where it went.
+  var PROJECT = { cursor: "file", vscode: "file", "claude-code": "command", "claude-desktop": "user", windsurf: "user" };
+  var PROJECT_FILE = { cursor: ".cursor/mcp.json", vscode: ".vscode/mcp.json" };
+  function projectPath(a) {
+    var kind = PROJECT[a.client];
+    if (!kind) throw B.error("agent_refused", "unknown client '" + a.client + "' or it has no per-project form", undefined, "bridge");
+    if (kind === "command") return null;
+    if (kind === "user") return a.client === "windsurf" ? "~/.codeium/windsurf/mcp_config.json" : "~/Library/Application Support/Claude/claude_desktop_config.json";
+    if (typeof a.folder !== "string" || a.folder.charAt(0) !== "/") throw B.error("agent_refused", "choose the project's folder first", undefined, "bridge");
+    return a.folder.replace(/\/$/, "") + "/" + PROJECT_FILE[a.client];
+  }
+  function projectName(a) { return PROJECT[a.client] === "user" ? "credmgr-" + a.node : "credmgr"; }
+  H.agent_project_plan = function (a) {
+    var path = projectPath(a);
+    if (path === null) return { client: a.client, label: a.client, path: null, diff: [], token: "", command: "claude mcp add --scope local credmgr -- /opt/homebrew/bin/credmgr mcp --agent a_<new id>", binaryFound: true };
+    var key = a.client === "vscode" ? "servers" : "mcpServers";
+    return {
+      client: a.client, label: a.client, path: path, entryName: projectName(a), exists: false,
+      diff: [{ kind: "+", text: "  \"" + key + "\": {" }, { kind: "+", text: "    \"" + projectName(a) + "\": {" }, { kind: "+", text: "      \"command\": \"/opt/homebrew/bin/credmgr\"," }, { kind: "+", text: "      \"args\": [\"mcp\", \"--agent\", \"a_0000000000000000\"]" }],
+      token: "ptok-" + a.client + "-" + a.node, command: null, binaryFound: true,
+    };
+  };
+  H.agent_project_connect = function (a) {
+    var plan = H.agent_project_plan(a);
+    if (plan.path !== null && plan.token !== a.token) throw B.error("agent_changed", "the file changed since the diff was shown; nothing was written. Review it again.", undefined, "bridge");
+    var before = B.pasteboard;
+    var issued = H.agent_token_issue({ node: a.node, label: a.client + " " + a.node, capabilities: a.capabilities, expiresIn: a.expires });
+    B.pasteboard = before; // the shell writes the token to its file, never to the clipboard or the page
+    B.S.projectConnects = (B.S.projectConnects || []).concat([{ client: a.client, node: a.node, id: issued.id }]);
+    return {
+      id: issued.id, tokenFile: "/fixture/state/agents/" + issued.id + ".token", written: plan.path !== null, path: plan.path,
+      backup: null, restart: plan.path !== null ? a.client : undefined,
+      command: plan.path === null ? "claude mcp add --scope local credmgr -- /opt/homebrew/bin/credmgr mcp --agent " + issued.id : null,
+      durable: false,
+    };
+  };
+
   // Examples for tests/unit/fixture-shape.test.ts (see core.js).
   var E = B.examples;
   var OPEN = { locked: false };
@@ -144,7 +185,7 @@
     { reset: TOUCH, args: { node: "atlas", label: "fixture agent", capabilities: ["list", "read"], expiresIn: 3600 } },
     { reset: OPEN, args: { node: "atlas", label: "fixture agent", capabilities: ["list"] }, error: "presence_required" },
     { reset: TOUCH, args: { node: "atlas", label: "fixture agent", capabilities: ["admin"] }, error: "malformed_request" },
-    { reset: TOUCH, args: { node: "atlas", label: "fixture agent", capabilities: ["list"], expiresIn: 604801 }, error: "malformed_request" },
+    { reset: TOUCH, args: { node: "atlas", label: "fixture agent", capabilities: ["list"], expiresIn: 15552001 }, error: "malformed_request" },
     { reset: TOUCH, args: { node: "orphaned", label: "fixture agent", capabilities: ["list"] }, error: "malformed_request" },
   ];
   E.agent_token_status = [
@@ -155,6 +196,16 @@
   E.agent_token_rotate = [
     { reset: TOUCH, setup: function () { lastId = oneToken(); }, args: function () { return { id: lastId, expiresIn: 7200 }; } },
     { reset: TOUCH, args: { id: "a_0000000000000000" }, error: "not_found" },
+  ];
+  E.agent_project_plan = [
+    { reset: OPEN, args: { client: "cursor", node: "atlas", folder: "/work/atlas" } },
+    { reset: OPEN, args: { client: "claude-code", node: "atlas" } },
+    { reset: OPEN, args: { client: "cursor", node: "atlas" }, error: "agent_refused" },
+  ];
+  E.agent_project_connect = [
+    { reset: TOUCH, args: { client: "cursor", node: "atlas", folder: "/work/atlas", capabilities: ["list", "read"], token: "ptok-cursor-atlas" } },
+    { reset: TOUCH, args: { client: "cursor", node: "atlas", folder: "/work/atlas", capabilities: ["list"], token: "stale" }, error: "agent_changed" },
+    { reset: OPEN, args: { client: "claude-desktop", node: "atlas", capabilities: ["list"], token: "ptok-claude-desktop-atlas" }, error: "presence_required" },
   ];
   E.agent_token_revoke = [
     { reset: TOUCH, setup: function () { lastId = oneToken(); }, args: function () { return { id: lastId }; } },

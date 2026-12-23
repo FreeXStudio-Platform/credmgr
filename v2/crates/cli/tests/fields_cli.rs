@@ -6,7 +6,7 @@
 //!
 //! Same shape as `cli_parity.rs` on purpose: the REAL compiled `credmgr` binary
 //! as a subprocess against a REAL broker (`BrokerState` served on a real
-//! temporary socket by `server::run`). Every "it changed" assertion reads back
+//! temporary socket by `server::bind_and_run`). Every "it changed" assertion reads back
 //! through the binary; none trusts a command's own success message. Every
 //! secret-shaped fixture value below is a generated placeholder.
 //!
@@ -18,10 +18,12 @@
 //!   an unaddressed `get`, and `set --bulk` never put a value on the terminal;
 //! - **an alpha.6 entry reads unchanged and the first field edit upgrades it**.
 
+mod common;
+
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use secrecy::SecretBox;
@@ -150,9 +152,10 @@ fn start_fixture_broker() -> Fixture {
     state.unlock(0).expect("fixture keystore unlocks itself");
 
     let handle = Arc::clone(&state);
-    let socket = paths.run_socket();
+    let endpoint =
+        credmgr_ipc::Endpoint::for_vault_dir(paths.root()).expect("the vault's endpoint");
     std::thread::spawn(move || {
-        credmgr_brokerd::server::run(state, &socket).expect("fixture broker crashed");
+        credmgr_brokerd::server::bind_and_run(state, &endpoint).expect("fixture broker crashed");
     });
     for _ in 0..200 {
         if std::os::unix::net::UnixStream::connect(paths.run_socket()).is_ok() {
@@ -189,7 +192,7 @@ impl Out {
 
 /// Runs the real binary. `stdin: None` is `/dev/null` (an empty read).
 fn run(fx: &Fixture, token: &str, args: &[&str], stdin: Option<&str>) -> Out {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+    let mut cmd = common::credmgr();
     cmd.args(args)
         .current_dir(&fx.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
@@ -1056,7 +1059,7 @@ fn a_locked_bulk_write_lands_in_the_tray_with_its_field_count_and_accepting_keep
 /// directory, like an agent), sends one `tools/call`, and returns `(isError,
 /// the tool's JSON answer or its error text)`.
 fn mcp(fx: &Fixture, tool: &str, arguments: Value) -> (bool, Value) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_credmgr"))
+    let mut child = common::credmgr()
         .arg("mcp")
         .current_dir(&fx.acme_workdir)
         .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
@@ -1479,7 +1482,8 @@ fn generate_hex_prints_lower_case_hex_and_refuses_contradictions() {
 }
 
 /// A fake `pbcopy` / `pbpaste` pair over a plain file, first on `PATH`, so `--copy` is exercised without
-/// touching the real clipboard.
+/// touching the real clipboard. The fake `pbcopy` appends its arguments to `<file>.argv`, so a test can show the
+/// value never reached argv, and that off macOS it was never started at all (X14).
 struct FakeClipboard {
     dir: tempfile::TempDir,
 }
@@ -1492,13 +1496,20 @@ impl FakeClipboard {
             std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         };
-        script("pbcopy", "cat > \"$FAKE_CLIP\"");
+        script(
+            "pbcopy",
+            "printf '%s\\n' \"$@\" >> \"$FAKE_CLIP.argv\"\ncat > \"$FAKE_CLIP\"",
+        );
         script("pbpaste", "cat \"$FAKE_CLIP\"");
         std::fs::write(dir.path().join("clip"), "").unwrap();
         FakeClipboard { dir }
     }
     fn file(&self) -> PathBuf {
         self.dir.path().join("clip")
+    }
+    /// Every argument the fake `pbcopy` was started with, one per line; empty if it never ran.
+    fn argv_log(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("clip.argv")).unwrap_or_default()
     }
     fn holds(&self) -> String {
         std::fs::read_to_string(self.file()).unwrap()
@@ -1509,7 +1520,7 @@ impl FakeClipboard {
     /// Runs the real binary with the fake clipboard first on PATH.
     fn run(&self, fx: &Fixture, token: &str, args: &[&str], stdin: Option<&str>) -> Out {
         let path = format!("{}:/usr/bin:/bin", self.dir.path().display());
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_credmgr"));
+        let mut cmd = common::credmgr();
         cmd.args(args)
             .current_dir(&fx.acme_workdir)
             .env("CREDMGR_VAULT_DIR", &fx.vault_dir)
@@ -1538,6 +1549,8 @@ impl FakeClipboard {
     }
 }
 
+/// macOS only since X14: off macOS `--copy` refuses (see the next test).
+#[cfg(target_os = "macos")]
 #[test]
 fn copy_puts_the_value_on_the_clipboard_and_never_echoes_it() {
     let fx = start_fixture_broker();
@@ -1642,8 +1655,64 @@ fn copy_puts_the_value_on_the_clipboard_and_never_echoes_it() {
         "{}",
         code.all()
     );
+
+    // X14: every value went to `pbcopy` on its stdin; none of them is in any argv it was started with.
+    let argv = clip.argv_log();
+    for value in [made.as_str(), LEGACY_VALUE, V_PASS, digits.as_str()] {
+        assert!(!argv.contains(value), "a value reached argv: {argv:?}");
+    }
 }
 
+/// X14 (doc 32 §6 order 4): off macOS there is no concealed clipboard, so `--copy` refuses with
+/// `platform_unsupported` before anything runs. The fake `pbcopy` first on `PATH` is never started, nothing is
+/// printed and nothing is written; the hidden clearer never touches the clipboard either.
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn copy_off_macos_is_refused_and_writes_nothing() {
+    let fx = start_fixture_broker();
+    let t = fx.owner();
+    let clip = FakeClipboard::new();
+    for args in [
+        &["generate", "--hex", "--length", "40", "--copy"][..],
+        &["get", "OLD_PASS", "--node", "acme", "--copy"][..],
+    ] {
+        let out = clip.run(&fx, &t, args, None);
+        assert!(!out.ok, "{args:?}: {}", out.all());
+        assert!(out.stdout.is_empty(), "{args:?}: {:?}", out.stdout);
+        assert!(
+            out.stderr.contains("platform_unsupported")
+                && out.stderr.contains("the value was not copied"),
+            "{}",
+            out.stderr
+        );
+        assert!(!out.leaks(&[LEGACY_VALUE]), "{}", out.all());
+        assert!(
+            !out.stderr
+                .split(|c: char| !c.is_ascii_hexdigit())
+                .any(|w| w.len() >= 40),
+            "the generated value was echoed: {}",
+            out.stderr
+        );
+    }
+    assert_eq!(clip.holds(), "", "nothing was written");
+    assert_eq!(clip.argv_log(), "", "no clipboard tool was started");
+
+    // The clearer finds no clipboard to read or clear, and leaves whatever is there alone.
+    clip.set(V_PASS);
+    let want = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(V_PASS.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let done = clip.run(&fx, &t, &["__clipboard-clear", "0"], Some(&want));
+    assert!(done.ok, "{}", done.stderr);
+    assert_eq!(clip.holds(), V_PASS);
+}
+
+/// macOS only since X14: off macOS there is no clipboard for the clearer to read (see the test above).
+#[cfg(target_os = "macos")]
 #[test]
 fn the_clearer_empties_the_clipboard_only_while_it_still_holds_the_value() {
     use sha2::{Digest, Sha256};

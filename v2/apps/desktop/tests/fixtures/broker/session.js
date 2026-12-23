@@ -17,6 +17,9 @@
     if (B.S.authenticated && !B.S.locked && B.S.anomaliesUnseen > 0) out.anomaliesUnseen = B.S.anomaliesUnseen;
     // ADR-163: the vault can be opened with its recovery code (its recovery wrap exists), left out when not.
     if (B.S.initialized && B.S.recoveryUnlock) out.recoveryUnlock = true;
+    // X09 (docs/32 §4.5-4.6, crates/brokerd/src/session_watch.rs): always present on the broker's answer, token-less too.
+    out.sessionLock = B.S.sessionLock;
+    out.lastLock = B.S.lastLock;
     return out;
   };
 
@@ -89,6 +92,8 @@
   // The bridge drops its login whatever the broker says.
   H.vault_lock = function () {
     var S = B.S;
+    // X09: lastLock records `owner` only when this call locked an unlocked vault (a second lock keeps the first reason).
+    if (!S.locked) S.lastLock = { reason: "owner", at: Math.floor(Date.now() / 1000) };
     S.locked = true;
     S.authenticated = false;
     S.pendingLogin = false;
@@ -269,7 +274,9 @@
   var E = B.examples;
   var WAITING_ONE = function () { B.S.approvals = { rq_fixture0009: { node: "atlas", entry: "e-a1" } }; };
   var PASS = function () { return { passphrase: B.S.passphrase }; };
-  E.vault_status = [{ args: {} }, { reset: { locked: false }, setup: function () { B.S.anomaliesUnseen = 2; }, args: {} }, { reset: { initialized: false }, args: {} }, { reset: { locked: true }, setup: WAITING_ONE, args: {} }];
+  E.vault_status = [{ args: {} }, { reset: { locked: false }, setup: function () { B.S.anomaliesUnseen = 2; }, args: {} }, { reset: { initialized: false }, args: {} }, { reset: { locked: true }, setup: WAITING_ONE, args: {} },
+    // X09: a broker started outside a desktop session, after the vault locked on sleep.
+    { reset: { locked: true, sessionLock: { state: "degraded", mechanism: "credmgr-session-watch", missing: ["screen_lock", "console"], reason: "no_gui_session", restarts: 0 }, lastLock: { reason: "sleep", at: 1760000000 } }, args: {} }];
   // ADR-090.  The list, one request, an unknown one, and the owner-only refusal on an unlocked vault is the bridge's `vault_locked`-style login check.
   E.vault_approval_get = [
     { reset: { locked: true }, setup: WAITING_ONE, args: {} },
@@ -343,7 +350,7 @@
 
   // The shell's own commands.
   H["plugin:app|version"] = function () {
-    return "2.0.0-rc.2";
+    return "2.9.1";
   };
 
   // Events: @tauri-apps/api/event's listen() registers a callback with the shell and gets an event id back.  B.emit(event, payload)

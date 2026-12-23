@@ -2,6 +2,8 @@
 //! ("Look-alike table"), pair for pair — so the broker, the CLI and the window
 //! (which folds from the same text) cannot drift apart.
 
+mod common;
+
 use credmgr_core::names::{canonical_name, LOOKALIKES};
 
 fn doc_pairs() -> Option<Vec<(char, char)>> {
@@ -36,7 +38,9 @@ fn doc_pairs() -> Option<Vec<(char, char)>> {
 #[test]
 fn the_table_in_code_is_the_table_in_the_threat_model() {
     let Some(mut doc) = doc_pairs() else {
-        eprintln!("FRONTEND_THREAT_MODEL.md not present — pin test skipped");
+        common::skip_or_panic(
+            "FRONTEND_THREAT_MODEL.md (the pin test compares it with the table in code)",
+        );
         return;
     };
     let mut code: Vec<(char, char)> = LOOKALIKES.to_vec();
