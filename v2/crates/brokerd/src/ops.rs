@@ -225,6 +225,120 @@ fn approval_view(state: &BrokerState, a: &PendingApproval, owner: bool, now: i64
     view
 }
 
+/// What reading every project's files found (ADR-054, ADR-192).
+struct IntegrityScan {
+    nodes_checked: u64,
+    errors: Vec<Value>,
+    warnings: Vec<Value>,
+}
+
+/// The per-project integrity scan `maintenance.verify` and `maintenance.doctor` share: each manifest against its own
+/// HMAC and the registry's binding, and every envelope and note against the digest the manifest records. Opens no
+/// value; reads only projects the caller may list.
+fn integrity_scan(
+    state: &BrokerState,
+    scope: &BrokerScope,
+    root_key: &[u8; 32],
+    disk_registry: &credmgr_store::registry_file::RegistryDocument,
+    now: i64,
+) -> IntegrityScan {
+    let node_ids: Vec<String> = {
+        let registry = state.registry.read().expect("registry poisoned");
+        registry.nodes.keys().cloned().collect()
+    };
+    let mut nodes_checked = 0u64;
+    let mut errors: Vec<Value> = Vec::new();
+    let mut warnings: Vec<Value> = Vec::new();
+    for node_id in node_ids {
+        if !resolve_capability(state, scope, &node_id, Capability::List, now).is_allow() {
+            continue;
+        }
+        nodes_checked += 1;
+        let manifest_doc = match credmgr_store::manifest::load(&state.paths, root_key, &node_id) {
+            Ok(m) => m,
+            Err(e) => {
+                errors.push(json!({ "node": node_id, "detail": e.to_string() }));
+                continue;
+            }
+        };
+        if let Err(e) =
+            credmgr_store::manifest::verify_cross_binding(disk_registry, &node_id, &manifest_doc)
+        {
+            errors.push(json!({ "node": node_id, "detail": e.to_string() }));
+        }
+        match credmgr_store::verify::find_dangling(&state.paths, &node_id, &manifest_doc.body) {
+            Ok(report) => {
+                for id in report.dangling_envelopes {
+                    warnings.push(json!({
+                        "node": node_id,
+                        "detail": format!("dangling envelope: entry {id} has a file on disk but no manifest record"),
+                    }));
+                }
+                for id in report.missing_envelopes {
+                    errors.push(json!({
+                        "node": node_id,
+                        "detail": format!("missing envelope: manifest names entry {id} but its file is absent"),
+                    }));
+                }
+            }
+            Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
+        }
+        // ADR-072: the note file, the same way.
+        match credmgr_store::verify::find_note_mismatch(&state.paths, &node_id, &manifest_doc.body)
+        {
+            Ok(Some(problem)) => {
+                errors.push(json!({ "node": node_id, "detail": format!("note: {problem}") }));
+            }
+            Ok(None) => {}
+            Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
+        }
+        // ADR-168: the dismissal memory. A warning: it holds no credential, and losing it only brings suggestions back.
+        match credmgr_store::verify::find_merge_mismatch(&state.paths, &node_id, &manifest_doc.body)
+        {
+            Ok(Some(problem)) => {
+                warnings.push(json!({
+                    "node": node_id,
+                    "detail": format!("dismissed suggestions: {problem}; they may be suggested again"),
+                }));
+            }
+            Ok(None) => {}
+            Err(e) => warnings.push(json!({ "node": node_id, "detail": e.to_string() })),
+        }
+        // ADR-067: each envelope's bytes against the digest the
+        // HMAC-verified manifest recorded for it.
+        match credmgr_store::verify::find_digest_mismatches(
+            &state.paths,
+            &node_id,
+            &manifest_doc.body,
+        ) {
+            Ok(ids) => {
+                for id in ids {
+                    errors.push(json!({
+                        "node": node_id,
+                        "detail": format!("envelope digest mismatch: entry {id}'s file is not the one its manifest recorded (tampered, corrupted, or an interrupted update)"),
+                    }));
+                }
+            }
+            Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
+        }
+    }
+    IntegrityScan {
+        nodes_checked,
+        errors,
+        warnings,
+    }
+}
+
+/// ADR-192: this broker's own version and commit (`null` in a build with no stamp), as `credmgrd --version` says.
+fn build_info() -> Value {
+    let commit = env!("CREDMGR_BUILD_STAMP")
+        .strip_prefix("credmgr-build-stamp:v1:commit=")
+        .and_then(|rest| rest.split_once(":dirty="))
+        .map(|(commit, _)| commit)
+        .filter(|c| !c.is_empty() && *c != "none");
+    json!({ "version": env!("CARGO_PKG_VERSION"), "commit": commit })
+}
+
 /// ADR-083: the count a name-blind reader may see — `None` below the floor.
 fn visible_count(n: u64) -> Option<u64> {
     (n >= PRIVATE_COUNT_FLOOR).then_some(n)
@@ -2928,7 +3042,7 @@ pub const PERSISTED_OPS: &[&str] = &[
     // survive a restart, or a spent code is good again.
     "node.gate_verify",
     // ADR-148 §P2-4: the enrolled presence keys live in the signed registry. (`presence.unenrol`,
-    // `device.enrol` and `device.remove` write the registry themselves, before memory and files change —
+    // `presence.recover`, `device.enrol` and `device.remove` write the registry themselves, before memory and files change —
     // ADR-148 addendum — so they are not listed: a second write would prove nothing.)
     "presence.enrol",
     "node.create",
@@ -3013,6 +3127,8 @@ fn dispatch_op(
                 // ADR-163: the recovery code can open this vault (the wrap file exists). Also a public fact; it
                 // is what tells the Lock screen and `credmgr recover` whether to offer the way in.
                 "recoveryUnlock": state.recovery_unlock_available(),
+                // ADR-192: which build is answering, so the app can tell a broker left running by an update.
+                "broker": build_info(),
             });
             // X09 (`32 §4.5-4.6`, ADR-188): what the broker can observe of sleep, screen lock and user switch, and
             // why the vault last locked. Neither carries vault data; both are answered on the passive path.
@@ -3380,6 +3496,38 @@ fn dispatch_op(
             }
             let removed = state.presence_unenrol(id, now).map_err(OpError::Internal)?;
             Ok(json!({ "removed": removed }))
+        }
+
+        // ADR-192: the last door, for a presence key whose Mac or state folder is gone. The owner's login, the
+        // vault passphrase and the printed root recovery code. No presence proof (that is what was lost) and no
+        // second factor (the same two secrets already reset it, ADR-064).
+        "presence.recover" => {
+            human_admin_on(state, scope, GLOBAL_ID, now)?;
+            owner_session(state, scope)?;
+            let passphrase = params["passphrase"]
+                .as_str()
+                .ok_or_else(|| OpError::Malformed("params.passphrase is required".into()))?;
+            let code = params["recoveryCode"]
+                .as_str()
+                .ok_or_else(|| OpError::Malformed("params.recoveryCode is required".into()))?;
+            if state.presence_keys().is_empty() && !state.touch_id_unlock_on() {
+                return Err(OpError::Malformed(
+                    "Touch ID is not set up on this vault: there is nothing to remove".into(),
+                ));
+            }
+            let removed = state
+                .presence_recover(SecretBox::new(Box::new(passphrase.to_string())), code, now)
+                .map_err(|e| match e {
+                    GateRecoverError::Agent => OpError::CapabilityNotHeld {
+                        capability: Capability::Admin,
+                    },
+                    GateRecoverError::WrongFactors => OpError::WrongPassphrase,
+                    GateRecoverError::MachineLock(m) => machine_lock_refused(&m),
+                    GateRecoverError::Store(e) => {
+                        OpError::Internal(format!("Touch ID could not be removed: {e}"))
+                    }
+                })?;
+            Ok(json!({ "removed": removed, "touchIdUnlock": false }))
         }
 
         // Set up (or remove) unlocking this vault with Touch ID. Needs the vault open, an admin session
@@ -4532,7 +4680,23 @@ fn dispatch_op(
                 "expiringDays",
                 doctor_ops::EXPIRING_DAYS_DEFAULT,
             )?;
-            doctor_ops::doctor_scan(state, scope, stale_days, expiring_days, now)
+            let include_dismissed = match params.get("includeDismissed") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => {
+                    return Err(OpError::Malformed(
+                        "params.includeDismissed must be a boolean".into(),
+                    ))
+                }
+            };
+            doctor_ops::doctor_scan(
+                state,
+                scope,
+                stale_days,
+                expiring_days,
+                include_dismissed,
+                now,
+            )
         }
 
         // ADR-168 — merge suggestions and merges inside one node, and the node's decision memory
@@ -7702,85 +7866,11 @@ fn dispatch_op(
                 }
             };
 
-            let node_ids: Vec<String> = {
-                let registry = state.registry.read().expect("registry poisoned");
-                registry.nodes.keys().cloned().collect()
-            };
-            let mut nodes_checked = 0u64;
-            let mut errors: Vec<Value> = Vec::new();
-            let mut warnings: Vec<Value> = Vec::new();
-            for node_id in node_ids {
-                if !resolve_capability(state, scope, &node_id, Capability::List, now).is_allow() {
-                    continue;
-                }
-                nodes_checked += 1;
-                let manifest_doc =
-                    match credmgr_store::manifest::load(&state.paths, root_key, &node_id) {
-                        Ok(m) => m,
-                        Err(e) => {
-                            errors.push(json!({ "node": node_id, "detail": e.to_string() }));
-                            continue;
-                        }
-                    };
-                if let Err(e) = credmgr_store::manifest::verify_cross_binding(
-                    &disk_registry,
-                    &node_id,
-                    &manifest_doc,
-                ) {
-                    errors.push(json!({ "node": node_id, "detail": e.to_string() }));
-                }
-                match credmgr_store::verify::find_dangling(
-                    &state.paths,
-                    &node_id,
-                    &manifest_doc.body,
-                ) {
-                    Ok(report) => {
-                        for id in report.dangling_envelopes {
-                            warnings.push(json!({
-                                "node": node_id,
-                                "detail": format!("dangling envelope: entry {id} has a file on disk but no manifest record"),
-                            }));
-                        }
-                        for id in report.missing_envelopes {
-                            errors.push(json!({
-                                "node": node_id,
-                                "detail": format!("missing envelope: manifest names entry {id} but its file is absent"),
-                            }));
-                        }
-                    }
-                    Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
-                }
-                // ADR-072: the note file, the same way.
-                match credmgr_store::verify::find_note_mismatch(
-                    &state.paths,
-                    &node_id,
-                    &manifest_doc.body,
-                ) {
-                    Ok(Some(problem)) => {
-                        errors
-                            .push(json!({ "node": node_id, "detail": format!("note: {problem}") }));
-                    }
-                    Ok(None) => {}
-                    Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
-                }
-                // ADR-067: each envelope's bytes against the digest the
-                // HMAC-verified manifest recorded for it.
-                match credmgr_store::verify::find_digest_mismatches(
-                    &state.paths,
-                    &node_id,
-                    &manifest_doc.body,
-                ) {
-                    Ok(ids) => {
-                        for id in ids {
-                            errors.push(json!({
-                                "node": node_id,
-                                "detail": format!("envelope digest mismatch: entry {id}'s file is not the one its manifest recorded (tampered, corrupted, or an interrupted update)"),
-                            }));
-                        }
-                    }
-                    Err(e) => errors.push(json!({ "node": node_id, "detail": e.to_string() })),
-                }
-            }
+            let IntegrityScan {
+                nodes_checked,
+                mut errors,
+                mut warnings,
+            } = integrity_scan(state, scope, root_key, &disk_registry, now);
             // ADR-079: the orphan node's cold key and the seal records — the
             // owner's business, not an agent's: a sealed node's id and label are
             // not something a scoped caller is shown.
@@ -7924,7 +8014,8 @@ fn dispatch_op(
                 Ok(r) => r,
                 Err(e) => {
                     return Ok(json!({
-                        "applied": false, "fixCount": 0, "fixes": [],
+                        "applied": false, "healthy": false, "nodesChecked": 0, "warnings": [],
+                        "fixCount": 0, "fixes": [],
                         "unfixable": [{ "node": Value::Null, "detail": format!("{e} — restore the vault and state directories from a copy, or rebuild the registry from a backup with rebuildRegistry (needs Touch ID)") }],
                     }))
                 }
@@ -7960,15 +8051,14 @@ fn dispatch_op(
                         "node": node_id, "type": "cross-binding-resync",
                         "generation": manifest_doc.body.generation,
                     }));
-                    if apply {
-                        disk_registry.manifests.insert(
-                            node_id.clone(),
-                            credmgr_store::registry_file::ManifestBinding {
-                                generation: manifest_doc.body.generation,
-                                manifest_hmac: manifest_doc.hmac.clone(),
-                            },
-                        );
-                    }
+                    // Written below only when `apply`; the integrity scan reads it as repaired either way.
+                    disk_registry.manifests.insert(
+                        node_id.clone(),
+                        credmgr_store::registry_file::ManifestBinding {
+                            generation: manifest_doc.body.generation,
+                            manifest_hmac: manifest_doc.hmac.clone(),
+                        },
+                    );
                 }
             }
             if apply && !fixes.is_empty() {
@@ -8033,11 +8123,43 @@ fn dispatch_op(
             // X09 (`32 §4.6`): a broker that cannot observe sleep or screen lock says so, in the sentence the person
             // reads. Additive; nothing to fix, so neither a fix nor unfixable.
             let findings: Vec<Value> = state.session_lock_finding().into_iter().collect();
+            // ADR-192: what `maintenance.verify` reads. A missing or altered file cannot be repaired from inside the
+            // vault, so it is `unfixable`; a manifest already reported above is not said twice.
+            // The repairs above write the registry themselves, so an applied run reads the one they left.
+            if apply {
+                if let Ok(fresh) = credmgr_store::registry_file::load(&state.paths, root_key) {
+                    disk_registry = fresh;
+                }
+            }
+            let mut scan = integrity_scan(state, scope, root_key, &disk_registry, now);
+            if state.is_durable() && state.is_owner_session(scope) {
+                for finding in state.orphan_findings(root_key, &disk_registry) {
+                    // The orphan node's own key is `doctor_orphan`'s: repaired, or already named above.
+                    if finding.is_error && finding.node == ORPHAN_ID {
+                        continue;
+                    }
+                    let entry = json!({ "node": finding.node, "detail": finding.detail });
+                    if finding.is_error {
+                        scan.errors.push(entry);
+                    } else {
+                        scan.warnings.push(entry);
+                    }
+                }
+            }
+            for e in scan.errors {
+                if !unfixable.contains(&e) {
+                    unfixable.push(e);
+                }
+            }
+            let healthy = unfixable.is_empty() && (apply || fixes.is_empty());
             Ok(json!({
                 "applied": apply,
+                "healthy": healthy,
+                "nodesChecked": scan.nodes_checked,
                 "fixCount": fixes.len(),
                 "fixes": fixes,
                 "unfixable": unfixable,
+                "warnings": scan.warnings,
                 "findings": findings,
             }))
         }

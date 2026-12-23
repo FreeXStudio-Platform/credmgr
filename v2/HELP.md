@@ -2,7 +2,7 @@
 
 # CredMgr help
 
-What CredMgr 2.10.0 can do, and where to find each thing: which screen, button, menu, shortcut or command.
+What CredMgr 2.11.0 can do, and where to find each thing: which screen, button, menu, shortcut or command.
 
 This file is generated from `docs/help/features.json` by `tools/gen_help.py`; edit that file, never this one. The desktop app's Help (the **?** button in the header) holds the same list with a search box. An AI agent should read `docs/llm/credmgr-capabilities.json` instead.
 
@@ -27,7 +27,7 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [Audit](#audit) | 5 |
 | [Backup, checks and maintenance](#backup-checks-and-maintenance) | 10 |
 | [Importing](#importing) | 2 |
-| [Settings](#settings) | 18 |
+| [Settings](#settings) | 19 |
 | [Cosmetics, games and donations](#cosmetics-games-and-donations) | 4 |
 | [AI agents and the MCP server](#ai-agents-and-the-mcp-server) | 27 |
 | [Command line and broker](#command-line-and-broker) | 8 |
@@ -35,7 +35,7 @@ Topics marked **Partly working** work in some places and not others; **Planned**
 | [About, privacy and licence](#about-privacy-and-licence) | 4 |
 | [Planned, not in this build](#planned-not-in-this-build) | 7 |
 
-202 topics in 22 sections.
+203 topics in 22 sections.
 
 ## First run and recovery
 
@@ -679,14 +679,14 @@ Names are compared in one canonical form, so a look-alike of an existing name (d
 
 ### Tidy up (the doctor's scan of your entries)
 
-Scans the vault for entries that share a value, near-identical names, entries in Global named for one project, weak passwords, values stored as the wrong kind (a whole otpauth:// link as a password, a live key in a test project), and entries that are expired, about to expire or not rotated for a year. It never shows a value: shared values are found inside the broker with a key made for that one scan and thrown away after it. It changes nothing. Where moving an entry fixes a finding, Move to <project> opens the entry's Move dialog with that project chosen, and the move asks for Touch ID as always. Nodes it could not read (locked, or waiting for their own second factor) are listed. Your login only; no agent can run it.
+Scans the vault for entries that share a value, near-identical names, entries in Global named for one project, weak passwords, values stored as the wrong kind (a whole otpauth:// link as a password, a live key in a test project), and entries that are expired, about to expire or not rotated for a year. It never shows a value: shared values are found inside the broker with a key made for that one scan and thrown away after it. It changes nothing. Suggestions you dismissed stay out; Show dismissed brings them back into view. Where moving an entry fixes a finding, Move to <project> opens the entry's Move dialog with that project chosen, and the move asks for Touch ID as always. Nodes it could not read (locked, or waiting for their own second factor) are listed. Your login only; no agent can run it.
 
 - **Where:** App: Settings > Backup > More options > Tidy up…, or Operations (Cmd+Shift+O) > Tidy up. CLI: credmgr doctor --scan
 - **How:**
   1. In the app, open Tidy up and read the findings by kind; each says what to do.
   2. Choose Move to <project> on a finding to move that entry; after the move the scan runs again.
-  3. On the command line, run credmgr doctor --scan; add --stale-days 180 or --expiring-days 14 to change the windows, or --json for the report.
-- **Command line:** `credmgr doctor --scan [--stale-days N] [--expiring-days N] [--json]`
+  3. On the command line, run credmgr doctor --scan; add --stale-days 180 or --expiring-days 14 to change the windows, --dismissed to list dismissed groups too, or --json for the report.
+- **Command line:** `credmgr doctor --scan [--stale-days N] [--expiring-days N] [--dismissed] [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** tidy, tidy up, duplicates, shared value, reused password, weak password, stale, expired, misfiled, clean up, doctor scan
 
@@ -814,10 +814,11 @@ Tells CredMgr that a suggested group is not a duplicate. The project remembers i
 
 Forgets one dismissed merge suggestion, so it is suggested again.
 
-- **Where:** CLI: credmgr merge undismiss --node <id> --group <key>
+- **Where:** App: Tidy up > Show dismissed > Put back. CLI: credmgr merge undismiss --node <id> --group <key>
 - **How:**
-  1. Run credmgr merge dismissed --node acme to find the key.
-  2. Run credmgr merge undismiss --node acme --group <key>.
+  1. In Tidy up, choose Show dismissed, then Put back on the suggestion.
+  2. Or run credmgr merge dismissed --node acme to find the key.
+  3. Run credmgr merge undismiss --node acme --group <key>.
 - **Command line:** `credmgr merge undismiss --node <id> --group <key> [--json]`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** undismiss, suggest again
@@ -1378,7 +1379,7 @@ Checks every envelope against its manifest digest and the registry. Run it after
 
 ### Doctor
 
-Diagnoses registry and manifest problems; a dry run shows what it would fix. It never purges anything on its own. Rebuilding the registry needs a Touch ID proof (and the passphrase of the backup it uses); with no Touch ID set up the broker refuses.
+Checks the registry and every project, including that each secret is present and unaltered, and repairs what it can; a dry run shows what it would fix. What it cannot repair it names, with where to go next. It never purges anything on its own. Rebuilding the registry needs a Touch ID proof (and the passphrase of the backup it uses); with no Touch ID set up the broker refuses.
 
 - **Where:** App: Operations (Cmd+Shift+O) > Doctor. CLI: credmgr doctor [--dry-run]
 - **How:** Run with --dry-run first.
@@ -1625,6 +1626,19 @@ Shows what this Mac can do for Touch ID and whether it is set up.
 - **Command line:** `credmgr presence status`
 - **AI agents:** Only you can do this. An AI agent cannot.
 - **Also searched as:** touch id, status, secure enclave
+
+### Lost your Touch ID key
+
+A vault restored on another Mac, or a lost state folder, still asks for the old Mac's Touch ID key. The passphrase and the root recovery code together remove it, and Touch ID can be set up again here.
+
+- **Where:** App: Settings > Security > Touch ID > Lost the key? CLI: credmgr presence recover
+- **How:**
+  1. Open Settings > Security and choose 'Lost the key?' beside Touch ID.
+  2. Enter the passphrase and the root recovery code.
+  3. Set up Touch ID again on this Mac.
+- **Command line:** `credmgr presence recover`
+- **AI agents:** Only you can do this. An AI agent cannot.
+- **Also searched as:** touch id, new mac, restored, lost key, presence key
 
 ### Remove a presence key
 

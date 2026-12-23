@@ -111,7 +111,7 @@ test("the vault prompt is built from the selected node's names and level, never 
   app.assertClean();
 });
 
-test("a node's security level: the inspector says it in consequences, raising is one click, lowering needs Touch ID", async ({ app }) => {
+test("a node's security level: the inspector says it in consequences, raising says what the way back costs, lowering needs Touch ID", async ({ app }) => {
   const broker = await open(app);
   await selectNode(app, "atlas");
   const panel = app.screen("S4a Security level");
@@ -124,6 +124,9 @@ test("a node's security level: the inspector says it in consequences, raising is
   await expect(panel.getByRole("button", { name: /sealed/i })).toHaveCount(0);
   await expect(panel).not.toContainText(/sealed/i);
   await panel.getByRole("button", { name: "Strict" }).click();
+  await expect(panel.locator("[data-lvl-ask]")).toContainText("Undoing it later"); // ADR-192: said before, not after
+  expect(await broker.calls("node_policy")).toHaveLength(0);
+  await panel.getByRole("button", { name: "Set it" }).click();
   await expect(notice(app)).toContainText("Security level is now strict");
   expect((await broker.calls("node_policy")).map((c) => (c.args as any).policy)).toEqual([{ securityLevel: "sealed" }]);
   await expect(panel.getByRole("button", { name: "Strict" })).toHaveAttribute("aria-pressed", "true");

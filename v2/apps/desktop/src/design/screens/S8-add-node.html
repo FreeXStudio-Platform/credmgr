@@ -40,3 +40,28 @@
   </div>
 </div>
 </sc-if>
+
+<!-- ADR-192: the choices of the dialog above, after the project was made. -->
+<sc-if value="{{dlgNodeOpts}}" hint-placeholder-val="{{false}}">
+<div style="position:fixed;inset:0;z-index:80;background:var(--scrim);display:flex;align-items:center;justify-content:center" onClick="{{noClose}}">
+  <div class="cm-modal-panel" data-screen-label="S8a Project options" onClick="{{stop}}" role="dialog" aria-modal="true" aria-labelledby="dlg-nodeopts-title" style="width:480px;max-width:94vw;max-height:90vh;overflow-y:auto;background:var(--steel);border:1px solid var(--hair-strong);border-radius:var(--r-md);box-shadow:0 24px 64px var(--scrim);padding:24px;display:flex;flex-direction:column;gap:14px">
+    <div style="display:flex;flex-direction:column;gap:4px"><span class="t-eyebrow">project options</span><span id="dlg-nodeopts-title" class="t-h3" style="font-family:var(--f-mono);overflow-wrap:anywhere">{{noTitle}}</span></div>
+    <sc-if value="{{noLoading}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status">Reading…</div></sc-if>
+    <sc-if value="{{noReady}}" hint-placeholder-val="{{true}}">
+      <label style="display:flex;justify-content:space-between;align-items:center;gap:16px"><span><span style="display:block">Agent access</span><span class="t-caption">what agents scoped to this project may do</span></span><select aria-label="agent access" value="{{noAccess}}" onChange="{{onNoAccess}}" style="font-family:var(--f-mono)"><option value="read-write">read and write</option><option value="read-only">read only</option><option value="none">none</option></select></label>
+      <label style="display:flex;justify-content:space-between;align-items:center;gap:16px"><span><span style="display:block">Ask agents for a second factor</span><span class="t-caption">when two-factor login is on · your own window is not asked</span></span><select aria-label="ask agents for a second factor" value="{{noFactor}}" onChange="{{onNoFactor}}" style="font-family:var(--f-mono)"><option value="never">never</option><option value="reveal">to show a value</option><option value="always">for every read</option></select></label>
+      <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{noPrivate}}" onChange="{{onNoPrivate}}" style="width:auto"><span>Hide this project’s name from others <span class="t-caption">(the project id stays visible)</span></span></label>
+      <sc-if value="{{noTop}}" hint-placeholder-val="{{true}}">
+        <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{noShare}}" onChange="{{onNoShare}}" style="width:auto">Sub-projects see each other</label>
+        <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{noChildren}}" onChange="{{onNoChildren}}" style="width:auto">This project can read its sub-projects</label>
+      </sc-if>
+    </sc-if>
+    <sc-if value="{{noWarnShow}}" hint-placeholder-val="{{false}}"><div class="t-body-sm" role="status" data-node-opts-warn="1" style="color:var(--warn)">{{noWarn}}</div></sc-if>
+    <sc-if value="{{noErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{noErr}}</div></sc-if>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="k-btn" onClick="{{noClose}}">Cancel</button>
+      <button class="k-btn" data-variant="primary" data-node-opts-save="1" onClick="{{noSave}}" disabled="{{noSaveDisabled}}">{{noSaveLabel}}</button>
+    </div>
+  </div>
+</div>
+</sc-if>

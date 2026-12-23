@@ -29,12 +29,15 @@ export const noticeMethods = {
       lock: (code) => this.endSession(code),
       // Package B renders the per-node locked panel; until then the user is told, not left with a blank inspector.
       nodeLocked: () => this.notify("warn", "That node is locked. Unlock it to read it."),
-      // At the login the second factor is the next step.  Anywhere else the broker wants a FRESH second factor, and the only door
-      // to one is a login: vault.gate_verify answers only the challenge a passphrase unlock opens (07 section 5), so a code typed
-      // into a prompt here would be refused.  Say what works instead of showing a prompt that cannot.
+      // At the login the second factor is the next step.  Anywhere else the step-up asks for a code in place (ADR-085), whose scope says
+      // whose: the vault's, or a project's own (ADR-192).  Nothing was changed, so the person repeats what they were doing.
       promptTwoFactor: (ctx) => {
-        if (ctx && ctx.op === "vault.unlock") this.setState({ screen: "lock", lockStep: 2, twofa: "", fieldErrors: {} });
-        else this.notify("warn", "This needs a fresh second factor. Lock the vault and unlock it again with your code, then repeat this within 5 minutes.");
+        if (ctx && ctx.op === "vault.unlock") { this.setState({ screen: "lock", lockStep: 2, twofa: "", fieldErrors: {} }); return; }
+        // Dialogs that ask for the code themselves, on their own screen.
+        if (this.state.gateFlow || this.state.dialog === "gateOff" || this.state.machineLockAsk) return;
+        const prompt = this.state.admin && this.state.admin.prompt;
+        const back = ["grant", "move", "agentToken", "agentProject"].includes(this.state.dialog) ? this.state.dialog : this.state.dialog === "adminPass" && prompt ? prompt.kind : null;
+        this.askSecondFactor({ node: ctx && ctx.node, scope: ctx && ctx.scope, again: true, back });
       },
       // A restarted broker has forgotten every login, so nothing the session held may stay on screen or in memory.
       brokerDown: () => { this.model.clear("broker-down"); this.showBrokerDown(); },

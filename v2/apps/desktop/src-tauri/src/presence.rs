@@ -191,10 +191,11 @@ pub fn ready() -> bool {
 pub fn probe() -> Result<Value, BridgeError> {
     let helper = locate_helper().ok_or_else(unsupported)?;
     let r = run_helper(&helper, json!({ "cmd": "probe" }))?;
-    let state = state_dir();
+    let key = state_dir().as_deref().and_then(load_key);
     Ok(json!({
         "secureEnclave": r["secureEnclave"], "biometry": r["biometry"], "passcode": r["passcode"],
-        "keyOnThisMac": state.as_deref().and_then(load_key).is_some(),
+        "keyOnThisMac": key.is_some(),
+        "publicKey": key.map(|k| B64.encode(k.public)),
     }))
 }
 

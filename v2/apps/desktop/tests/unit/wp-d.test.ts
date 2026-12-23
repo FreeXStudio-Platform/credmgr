@@ -297,8 +297,8 @@ describe("admin actions (src/vault/actions/admin.ts)", () => {
 
   it("appVersion asks the shell, and is null with no shell or an unusable answer", async () => {
     expect(await admin.appVersion()).toBeNull(); // no window at all
-    const calls = fakeShell({ "plugin:app|version": "2.10.0" });
-    expect(await admin.appVersion()).toBe("2.10.0");
+    const calls = fakeShell({ "plugin:app|version": "2.11.0" });
+    expect(await admin.appVersion()).toBe("2.11.0");
     expect(calls.map((c) => c.cmd)).toEqual(["plugin:app|version"]);
     fakeShell({ "plugin:app|version": 42 });
     expect(await admin.appVersion()).toBeNull();

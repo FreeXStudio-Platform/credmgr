@@ -272,6 +272,7 @@ export class Shim {
     if (Number.isSafeInteger(value?.anomaliesUnseen) && value.anomaliesUnseen > 0) state.anomaliesUnseen = value.anomaliesUnseen;
     // ADR-163: the vault can be opened with its recovery code (`commands::auth_state`), left out when not.
     if (value?.recoveryUnlock === true) state.recoveryUnlock = true;
+    if (typeof value?.broker?.version === "string") state.brokerVersion = value.broker.version; // ADR-192
     return state;
   }
 
@@ -360,6 +361,7 @@ export class Shim {
 
       case "login_agent_status":
       case "login_agent_install":
+      case "login_agent_restart":
       case "login_agent_uninstall":
         // ADR-156: start at login is a macOS launchd agent; off a Mac the shell answers this, and so does the shim.
         throw bridgeError("platform_unsupported", "Start at login is not supported on this platform: it uses a macOS launchd user agent");

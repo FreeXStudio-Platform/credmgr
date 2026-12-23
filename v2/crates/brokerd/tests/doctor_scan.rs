@@ -644,3 +644,74 @@ fn two_scans_agree_on_the_findings() {
     let b = scan(&state, &owner);
     assert_eq!(a["findings"], b["findings"]);
 }
+
+/// ADR-192: "Dismiss" used to come straight back on the next scan.
+#[test]
+fn a_dismissed_group_stays_out_until_it_is_put_back() {
+    let (v, state, owner) = planted();
+    let one_node = |r: &Value| -> Vec<Value> {
+        of_kind(r, "duplicate_value")
+            .into_iter()
+            .filter(|f| {
+                let es = f["entries"].as_array().unwrap();
+                es.iter().all(|e| e["node"] == es[0]["node"])
+            })
+            .cloned()
+            .collect()
+    };
+    let before = scan(&state, &owner);
+    let group = one_node(&before).first().cloned().expect("DUP_SAME");
+    let node = group["entries"][0]["node"].clone();
+    let mut ids: Vec<&str> = group["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["entry"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    let params = json!({ "node": node, "key": ids.join("+") });
+    call(&state, &owner, NOW, "merge.dismiss", params.clone()).expect("dismiss");
+
+    let after = scan(&state, &owner);
+    assert_eq!(after["dismissed"], 1);
+    assert_eq!(one_node(&after).len(), one_node(&before).len() - 1);
+    assert_eq!(
+        after["counts"]["duplicate_value"].as_u64().unwrap() + 1,
+        before["counts"]["duplicate_value"].as_u64().unwrap()
+    );
+
+    let all = call(
+        &state,
+        &owner,
+        NOW,
+        "vault.doctor_scan",
+        json!({ "includeDismissed": true }),
+    )
+    .unwrap();
+    assert_eq!(
+        one_node(&all)
+            .iter()
+            .filter(|f| f["dismissed"] == true)
+            .count(),
+        1
+    );
+
+    // A damaged memory is said by verify, as a warning: no credential is in it.
+    let file = v.paths().merge_env(node.as_str().unwrap());
+    let kept = std::fs::read(&file).unwrap();
+    std::fs::write(&file, b"altered").unwrap();
+    let verify = call(&state, &owner, NOW, "maintenance.verify", json!({})).unwrap();
+    assert_eq!(verify["ok"], true, "{verify}");
+    assert!(
+        verify["warnings"]
+            .to_string()
+            .contains("dismissed suggestions"),
+        "{verify}"
+    );
+    std::fs::write(&file, kept).unwrap();
+
+    call(&state, &owner, NOW, "merge.undismiss", params).expect("put back");
+    let back = scan(&state, &owner);
+    assert_eq!(back["dismissed"], 0);
+    assert_eq!(one_node(&back).len(), one_node(&before).len());
+}

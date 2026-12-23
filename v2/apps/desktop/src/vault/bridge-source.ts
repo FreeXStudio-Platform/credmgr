@@ -134,7 +134,7 @@ export function mapPending(node: string, p: live.PendingItem): DPending {
   };
 }
 
-const auth = (a: live.AuthState): AuthLite => ({ locked: a.locked, authenticated: a.authenticated, initialized: a.initialized !== false, pendingApprovals: a.pendingApprovals ?? 0, touchIdUnlock: a.touchIdUnlock === true, anomaliesUnseen: a.anomaliesUnseen ?? 0, recoveryUnlock: a.recoveryUnlock === true });
+const auth = (a: live.AuthState): AuthLite => ({ locked: a.locked, authenticated: a.authenticated, initialized: a.initialized !== false, pendingApprovals: a.pendingApprovals ?? 0, touchIdUnlock: a.touchIdUnlock === true, anomaliesUnseen: a.anomaliesUnseen ?? 0, recoveryUnlock: a.recoveryUnlock === true, brokerVersion: a.brokerVersion ?? null });
 
 export class BridgeSource implements ModelSource {
   readonly kind = "bridge" as const;

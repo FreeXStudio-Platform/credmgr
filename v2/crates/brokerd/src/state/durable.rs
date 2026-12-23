@@ -998,28 +998,8 @@ impl BrokerState {
         now: i64,
     ) -> Result<bool, GateRecoverError> {
         let _auth = self.auth_lock.lock().expect("auth lock poisoned");
-        // ADR-076: the recovery wrap this reads may be mid-rotation.
-        self.recover_interrupted_rotation()
-            .map_err(GateRecoverError::Store)?;
-        let from_passphrase = self.root_from_passphrase(passphrase, "gate recovery");
-        let from_code = parse_recovery_code(root_recovery_code.trim())
-            .ok()
-            .and_then(|code| {
-                let bytes = atomic::read(&self.paths.root_wrap_recovery()).ok()?;
-                let wrap = RootRecoveryWrap::from_bytes(&bytes).ok()?;
-                unwrap_root_with_recovery_code(&code, &wrap).ok()
-            })
-            .map(|root| SecretBox::new(Box::new(root)));
-        if let Err(PassRootError::MachineLock(m)) = from_passphrase {
-            return Err(GateRecoverError::MachineLock(m));
-        }
-        let (Ok(from_passphrase), Some(from_code)) = (from_passphrase, from_code) else {
-            return Err(GateRecoverError::WrongFactors);
-        };
-        if !ct_eq_32(from_code.expose_secret(), from_passphrase.expose_secret()) {
-            return Err(GateRecoverError::WrongFactors);
-        }
-        let root = from_passphrase.expose_secret();
+        let root = self.root_from_both_factors(passphrase, root_recovery_code, "gate recovery")?;
+        let root = root.expose_secret();
 
         if !self.is_durable() && self.paths.registry().exists() {
             self.load_from_disk(root).map_err(GateRecoverError::Store)?;
@@ -1053,6 +1033,39 @@ impl BrokerState {
                 .map_err(GateRecoverError::Store)?;
         }
         Ok(had_gate)
+    }
+
+    /// ADR-064's two factors: the vault passphrase and the printed root recovery code, which must each open the
+    /// *same* root key. The passphrase is checked first, so a wrong recovery code costs the same Argon2id
+    /// derivation a wrong passphrase does (review L7). The caller holds `auth_lock`.
+    pub(super) fn root_from_both_factors(
+        &self,
+        passphrase: SecretBox<String>,
+        root_recovery_code: &str,
+        purpose: &str,
+    ) -> Result<SecretBox<[u8; 32]>, GateRecoverError> {
+        // ADR-076: the recovery wrap this reads may be mid-rotation.
+        self.recover_interrupted_rotation()
+            .map_err(GateRecoverError::Store)?;
+        let from_passphrase = self.root_from_passphrase(passphrase, purpose);
+        let from_code = parse_recovery_code(root_recovery_code.trim())
+            .ok()
+            .and_then(|code| {
+                let bytes = atomic::read(&self.paths.root_wrap_recovery()).ok()?;
+                let wrap = RootRecoveryWrap::from_bytes(&bytes).ok()?;
+                unwrap_root_with_recovery_code(&code, &wrap).ok()
+            })
+            .map(|root| SecretBox::new(Box::new(root)));
+        if let Err(PassRootError::MachineLock(m)) = from_passphrase {
+            return Err(GateRecoverError::MachineLock(m));
+        }
+        let (Ok(from_passphrase), Some(from_code)) = (from_passphrase, from_code) else {
+            return Err(GateRecoverError::WrongFactors);
+        };
+        if !ct_eq_32(from_code.expose_secret(), from_passphrase.expose_secret()) {
+            return Err(GateRecoverError::WrongFactors);
+        }
+        Ok(from_passphrase)
     }
 }
 

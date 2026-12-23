@@ -281,6 +281,8 @@ export interface AuthState {
    * `vaultStatus` and left out when not. Absent on a vault made before recovery wraps existed: the next passphrase change writes one.
    */
   recoveryUnlock?: boolean;
+  /** ADR-192: the version of the broker that answered (`vaultStatus` only). Absent from a broker older than 2.11.0. */
+  brokerVersion?: string;
   /**
    * X09 (`docs/32 §4.6`): what the broker observes of sleep, screen lock and user switch. The broker sends it on every `vault.status`;
    * the shell's `auth_state` does not forward it yet (register X09, remaining), so it is absent from the real app today.
@@ -1292,6 +1294,10 @@ export const maintenanceDoctor = (
     fixCount: number;
     fixes: Array<Record<string, unknown>>;
     unfixable: NodeProblem[];
+    /** ADR-192: nothing is left to fix. Absent from a broker older than 2.11.0, whose doctor did not read the secret files. */
+    healthy?: boolean;
+    nodesChecked?: number;
+    warnings?: NodeProblem[];
   }>("maintenance_doctor", { apply, rebuildRegistry, passphrase, purgeExpiredSeals });
 
 /**
@@ -1611,6 +1617,8 @@ export interface DoctorFinding {
   lastChanged?: number;
   basis?: "rotated" | "modified";
   proposal?: DoctorProposal;
+  /** ADR-192: the person dismissed this group; present only when the scan was asked to include those. */
+  dismissed?: true;
 }
 
 /** What {@link vaultDoctorScan} answers. */
@@ -1626,6 +1634,8 @@ export interface DoctorReport {
   /** The scan stopped at its entry, time or findings limit. */
   truncated: boolean;
   counts: Record<DoctorKind, number>;
+  /** ADR-192: how many dismissed groups the scan met (left out of `findings` unless asked for). Absent from an older broker. */
+  dismissed?: number;
   findings: DoctorFinding[];
 }
 
@@ -1634,8 +1644,8 @@ export interface DoctorReport {
  * none carries a value, a digest or a part of one. A move proposal carries the exact `entry.move` params, applied one by one through the
  * entry inspector's Move dialog (which asks for its own second factor and Touch ID).
  */
-export const vaultDoctorScan = (staleDays?: number, expiringDays?: number) =>
-  invoke<DoctorReport>("vault_doctor_scan", { staleDays, expiringDays });
+export const vaultDoctorScan = (staleDays?: number, expiringDays?: number, includeDismissed?: boolean) =>
+  invoke<DoctorReport>("vault_doctor_scan", { staleDays, expiringDays, includeDismissed });
 
 /** One move of a doctor plan, exactly as the scan's proposal carried it (`DoctorProposal.move`). */
 export type DoctorMove = { node: string; entry: string; to: string; generation: number };
@@ -1765,10 +1775,7 @@ export const mergeAutoAll = (node: string, apply?: boolean, generation?: number)
 export const mergeDismiss = (node: string, key: string) =>
   invoke<{ node: string; key: string; dismissed: true; generation: number; audit?: string }>("merge_dismiss", { node, key });
 
-/**
- * Forget one dismissal (ADR-168).
- * @no-ui-caller no screen yet (ADR-168): the app offers Merge and Dismiss in Tidy up; this one is the command line's `credmgr merge undismiss`.
- */
+/** Forget one dismissal (ADR-168): Tidy up's "Put back". */
 export const mergeUndismiss = (node: string, key: string) =>
   invoke<{ node: string; key: string; restored: boolean; generation: number; audit?: string }>("merge_undismiss", { node, key });
 
@@ -2104,6 +2111,8 @@ export interface PresenceProbe {
   passcode: boolean;
   /** This Mac already holds a presence key. */
   keyOnThisMac: boolean;
+  /** Its public half (base64), to tell whether it is one the vault knows (ADR-192). Absent without a key. */
+  publicKey?: string | null;
 }
 export const presenceProbe = () => invoke<PresenceProbe>("presence_probe");
 
@@ -2146,6 +2155,13 @@ export const presenceEnrol = (publicKey: string, label?: string) =>
   invoke<{ id: string; label: string; createdAt: number }>("presence_enrol", { publicKey, label });
 
 export const presenceUnenrol = (id: string) => invoke<{ removed: boolean }>("presence_unenrol", { id });
+
+/**
+ * The last door for a lost presence key (ADR-192): the vault passphrase and the root recovery code together remove every key and the
+ * Touch ID unlock. A wrong pair is `wrong_passphrase`, without saying which one was wrong.
+ */
+export const presenceRecover = (passphrase: string, recoveryCode: string) =>
+  invoke<{ removed: number; touchIdUnlock: false }>("presence_recover", { passphrase, recoveryCode });
 
 /** Turn on unlocking with Touch ID (the vault must be open). */
 export const deviceEnrol = () => invoke<{ touchIdUnlock: true }>("device_enrol");
@@ -2337,6 +2353,9 @@ export const loginAgentStatus = () => invoke<LoginAgentStatus>("login_agent_stat
  * Rejects with `login_agent_failed` when no `credmgrd` was found or launchd said no.
  */
 export const loginAgentInstall = () => invoke<LoginAgentStatus>("login_agent_install");
+
+/** ADR-192: load the agent again, so the broker of this app's build runs. Locks the vault. */
+export const loginAgentRestart = () => invoke<LoginAgentStatus>("login_agent_restart");
 
 /** Unload the launch agent (which stops the broker it started, and so locks the vault) and remove its file. Idempotent. */
 export const loginAgentUninstall = () => invoke<LoginAgentStatus>("login_agent_uninstall");
@@ -2548,10 +2567,7 @@ export const nodeGateEnrollBegin = (node: string) =>
 export const nodeGateEnrollConfirm = (node: string, code: string) =>
   invoke<{ node: string; recoveryCodes: string[] }>("node_gate_enroll_confirm", { node, code });
 
-/**
- * Step up for one project: its own code opens that project (and no other) for five minutes.
- * @no-ui-caller no screen yet (register row F35): stepping up with a project's own second factor (ADR-135) is `credmgr node gate verify`.
- */
+/** Step up for one project with a second factor of its own (ADR-135): its code opens that project, and no other, for five minutes. */
 export const nodeGateVerify = (node: string, code: string) =>
   invoke<{ node: string; elevated: true; expiresIn: number }>("node_gate_verify", { node, code });
 

@@ -18,6 +18,8 @@ export type NoticeKind = "info" | "success" | "warn" | "error" | "presence";
 
 /** What the caller knows about the operation that failed.  None of it is required. */
 export interface ErrorContext {
+  /** ADR-192: the project whose own code is wanted (a `two_factor_required` that named one). */
+  scope?: string;
   /** The broker operation, e.g. `entry.reveal`; shown in the presence notice. */
   op?: string;
   node?: string;
@@ -39,7 +41,7 @@ export type ErrorRoute =
   /** The vault is open but this node is locked: show the per-node locked panel. */
   | { route: "node-locked"; node: string | null }
   /** A second factor is needed: ask for the 6-digit code, verify it, retry the original call once. */
-  | { route: "two-factor" }
+  | { route: "two-factor"; scope?: string }
   /** The operation needs Touch ID, which is not set up (or the prompt was not answered).  Nothing was changed. */
   | { route: "presence"; op: string | null; message: string }
   /** The broker cannot be reached. */
@@ -161,6 +163,16 @@ function malformedFieldRoute(ctx: ErrorContext): ErrorRoute | null {
   }
 }
 
+/**
+ * Whose code a `two_factor_required` wants (ADR-135, ADR-192): the project's id when the project has a second factor of its own, else
+ * `null` (the vault's; an older broker says `vault` for it).
+ */
+export function factorScope(e: unknown): string | null {
+  if (!isBridgeError(e) || e.code !== "two_factor_required") return null;
+  const scope = str(e.detail?.scope);
+  return scope && scope !== "global" && scope !== "vault" ? scope : null;
+}
+
 export function classifyError(e: unknown, ctx: ErrorContext = {}): ErrorRoute {
   if (e instanceof NotWiredError) {
     return { route: "notice", kind: "info", message: "This is not available in this build yet." };
@@ -178,7 +190,7 @@ export function classifyError(e: unknown, ctx: ErrorContext = {}): ErrorRoute {
     case "node_locked":
       return { route: "node-locked", node: str(detail?.node) ?? ctx.node ?? null };
     case "two_factor_required":
-      return { route: "two-factor" };
+      return { route: "two-factor", ...(factorScope(e) ? { scope: factorScope(e)! } : {}) };
     case "presence_required":
     case "presence_not_enrolled":
       return { route: "presence", op: ctx.op ?? null, message: PRESENCE_TEXT };
@@ -221,6 +233,7 @@ export function classifyError(e: unknown, ctx: ErrorContext = {}): ErrorRoute {
       // ADR-165: the machine-lock dialog has closed by the time the broker answers, so the words go in a notice.
       if (ctx.op === "keystore.bind" || ctx.op === "keystore.unbind") return { route: "notice", kind: "warn", message: "Wrong passphrase. Nothing was changed." };
       // The last-door op (vault.gate_recover) never says which of its two factors failed, so neither does the message.
+      if (ctx.op === "presence.recover") return { route: "inline", field: ctx.field ?? "touchRecover", message: "The passphrase or the recovery code is wrong." };
       if (ctx.op === "vault.gate_recover") return { route: "inline", field: ctx.field ?? "recovery", message: "The passphrase or the recovery code is wrong." };
       return { route: "inline", field: ctx.field ?? "passphrase", message: "Wrong passphrase." };
     case "gate_verification_failed":
@@ -342,7 +355,7 @@ export function routeError(e: unknown, ctx: ErrorContext, host: RouteHost): Erro
       host.nodeLocked(r.node);
       break;
     case "two-factor":
-      host.promptTwoFactor(ctx);
+      host.promptTwoFactor(r.scope ? { ...ctx, scope: r.scope } : ctx);
       break;
     case "presence":
       host.notify("presence", r.op ? `${r.message} (${r.op})` : r.message);

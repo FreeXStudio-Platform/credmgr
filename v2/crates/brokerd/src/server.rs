@@ -844,6 +844,8 @@ pub fn handle_request_at(
     let is_auth_path = request.op == "vault.unlock"
         || request.op == "vault.gate_verify"
         || request.op == "vault.gate_recover"
+        // ADR-192: the same two factors, removing a presence key nobody can use any more.
+        || request.op == "presence.recover"
         // ADR-163: the recovery-code unlock guesses at a code and a second factor; same counter, so an attacker
         // cannot spend five guesses on each door in turn.
         || request.op == "vault.recover"
@@ -907,6 +909,8 @@ pub fn handle_request_at(
         || request.op == "keystore.unbind"
         // ADR-191: no request may see, or write through, a second factor that is half removed.
         || request.op == "vault.gate_remove"
+        // ADR-192: nor a vault whose presence keys are half removed.
+        || request.op == "presence.recover"
         // ADR-169: a doctor plan is a run of `entry.move`s; it runs alone for the whole plan.
         || request.op == "vault.doctor_apply")
         && locked_out.is_none()

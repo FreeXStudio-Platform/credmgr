@@ -358,23 +358,26 @@ test.describe("second factor in Settings → Security", () => {
     expect(await page.evaluate(() => (window as any).__cm.state.gateFlow)).toBeNull();
   });
 
-  test("a vault whose second factor is in force: Replace… needs a fresh code, says how to get one, and works after it", async ({ app }) => {
+  test("a vault whose second factor is in force: Replace… asks for a fresh code in the dialog, and works after it", async ({ app }) => {
     const { page } = app;
     const broker = (await app.open({ broker: { locked: true, gate: true } }))!;
     await unlockWithGate(app);
     await openSettings(app, "Security");
     await expect(app.screen("S12j Two-factor login").locator(".k-chip")).toHaveText("on");
 
-    // the login's code opened a five-minute window; once it is over the broker wants a fresh code first (two_factor_required),
-    // and the dialog says exactly how to get one
+    // the login's code opened a five-minute window; once it is over the dialog asks for a code from the factor in force, here (ADR-192)
     await broker.set({ elevated: false });
     await page.getByRole("button", { name: "Replace…" }).click();
     const dlg = gateDialog(app);
     await expect(dlg).toContainText("replace the second factor");
-    await expect(dlg.locator("[data-gate-error]")).toContainText("needs a fresh code from the one you have now. Lock the vault, unlock it again with your current code, then come back here within 5 minutes.");
     await expect(dlg.getByRole("img", { name: "QR code for your authenticator app" })).toHaveCount(0);
-    await expect(dlg.getByRole("button", { name: "Try again" })).toHaveCount(0); // a retry here cannot work
+    await dlg.locator("[data-gate-factor]").fill("000000");
+    await dlg.getByRole("button", { name: "Continue" }).click();
+    await expect(dlg.getByRole("alert")).toContainText("That code was not accepted.");
     expect((await broker.calls("vault_gate_enroll_begin")).length).toBe(1);
+    await dlg.locator("[data-gate-factor]").fill(FIXTURE_GATE_CODE);
+    await dlg.getByRole("button", { name: "Continue" }).click();
+    await expect(dlg.getByRole("img", { name: "QR code for your authenticator app" })).toBeVisible();
     await dlg.getByRole("button", { name: "Cancel" }).click();
     await expect(dlg).toBeHidden();
 

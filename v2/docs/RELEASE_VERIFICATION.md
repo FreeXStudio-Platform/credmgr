@@ -52,7 +52,7 @@ handler sends, in order, after which the screen **re-reads what the change touch
 write): `—` means the control sends nothing. A command whose op is in parentheses is the shell's own and never
 reaches the broker. *Expected result* is what must be seen.
 
-**Size.** 451 control rows in 33 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
+**Size.** 477 control rows in 33 screen templates plus the page scaffolding, §3 adds 31 menu-item rows,
 §4 and §5 the gestures and system behaviours.
 
 ## 2. Screens and controls
@@ -224,6 +224,9 @@ The selected node (entries, note), an entry's detail with its fields, and the Or
 | button “✕” (dismiss)<br><sub>when `removedBarShow`</sub> | click → `removedDismiss` | — | Hides the Undo bar. The entry stays removed and can still be restored for seven days from Settings › Audit. Nothing is sent. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | button “Rotate…”<br><sub>when `rotateBtnShow`</sub> | click → `rotateOpen` | — | Opens the Rotate a value dialog for this entry. Nothing is sent until Rotate is pressed in it. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
 | button “Remove…”<br><sub>when `removeBtnShow`</sub> | click → `removeOpen` | — | Opens the Remove entry dialog for this entry. Nothing is sent until Remove entry is pressed in it. | **not pressed** — new in rc.2 §1; not yet pressed in a built app |
+| button “Set it” (security level)<br><sub>when `lvlAskShow`</sub> | click → `lvlAskGo` | `node_policy` → `node.policy` | Sets the level the question named. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Cancel” (security level)<br><sub>when `lvlAskShow`</sub> | click → `lvlAskNo` | — | The level stays. Nothing is sent. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/agents.spec.ts`; not yet pressed in a built app |
+| button “Project options…”<br><sub>when `nodeOptsShow`</sub> | click → `openNodeOpts` | `settings_list` → `settings.list` | Opens the Project options dialog with the options in force. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
 
 ### Add entry — `S6-add-entry`
 
@@ -420,6 +423,15 @@ Name, parent, work folders and the advanced choices.
 | select “read-write read-only none”<br><sub>when `isPro`</sub> | change → `onAdvAgentAccess` | — | Chooses the agent access (read-write · read-only · none). Nothing is sent. | **pass** — agent access select works (read-write/read-only) |
 | button “Cancel”<br><sub>when `dlgAddNode`</sub> | click → `closeDialog` | — | The dialog closes. Nothing is sent; anything typed in it is discarded. | **n/a** — Cancel not pressed |
 | button “Create node”<br><sub>when `dlgAddNode`</sub> | click → `confirmAddNode` | `node_create` → `node.create`<br>`node_policy` → `node.policy` | Creates the node with its work folders, then applies the tightening policy choices; a widening choice is refused with presence_required and reported. "Node “x” created." | **pass** — Create node with "this node can read its children" and agent access read-only: node created, notice says the widening was not applied (needs presence) and that agent access was; node "widetest" listed |
+| dialog backdrop (Project options) | click → `noClose` | — | Closes the dialog. Nothing is sent. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| dialog panel (Project options) | click → `stop` | — | A click inside does not close it. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| select “agent access” (Project options) | change → `onNoAccess` | — | Held in the window until Save. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| select “second factor for agents” (Project options) | change → `onNoFactor` | — | Held in the window until Save. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| checkbox “Hide this project’s name from others” | change → `onNoPrivate` | — | Held in the window until Save. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| checkbox “Sub-projects see each other” | change → `onNoShare` | — | Held until Save; says when the way back needs Touch ID. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| checkbox “This project can read its sub-projects” | change → `onNoChildren` | — | Held until Save; says when saving needs Touch ID. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| button “Cancel” (Project options) | click → `noClose` | — | Closes the dialog. Nothing is sent. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| button “Save” (Project options) | click → `noSave` | `node_policy` → `node.policy` | Sends only what changed. Refused, the dialog stays and says so. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
 
 ### Confirm it is you — `dlg-confirm`
 
@@ -469,6 +481,12 @@ Three small dialogs: the presence explanation, the passphrase prompt that Back u
 | recovery code panel<br><sub>when `dlgRecovery`</sub> | click → `stop` | — | A click inside the panel does not reach the backdrop, so the panel stays open. Nothing is sent. | **n/a** — not pressed on this dialog; the same handler passed on About and Add entry |
 | checkbox “I have saved the recovery code”<br><sub>when `dlgRecovery`</sub> | change → `onRecoverySaved` | — | Enables Done once checked. Nothing is sent. | **n/a** — not pressed in this pass |
 | button “Done”<br><sub>when `dlgRecovery`</sub> | click → `dismissRecovery` | — | Closes the new-recovery-code panel (it ignores Esc until the box is checked — the old code is already dead). Nothing is sent. | **n/a** — not pressed in this pass |
+| dialog backdrop (Lost Touch ID key) | click → `touchRecoverCancel` | — | Closes the dialog and forgets what was typed. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| dialog panel (Lost Touch ID key) | click → `stop` | — | A click inside does not close it. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| field “vault passphrase” (Lost Touch ID key) | change → `onTouchRecoverPass`<br>key → `touchRecoverKey` | `presence_recover` → `presence.recover` (on Enter) | Never kept in the app's state. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| field “recovery code” (Lost Touch ID key) | change → `onTouchRecoverCode`<br>key → `touchRecoverKey` | `presence_recover` → `presence.recover` (on Enter) | Never kept in the app's state. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| button “Cancel” (Lost Touch ID key) | click → `touchRecoverCancel` | — | Closes the dialog. Nothing is sent. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| button “Remove the key” | click → `touchRecoverGo` | `presence_recover` → `presence.recover` | Both right: every Touch ID key of this vault is removed. Either wrong: refused, and the fields are emptied. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
 
 ### Second-factor setup — `dlg-gate`
 
@@ -490,6 +508,8 @@ Settings → Security: set up, replace or turn off the second factor.
 | field “current authenticator code” (Turn off) | change → `onGateOffCode`<br>key → `onGateOffKey` | `vault_gate_verify` → `vault.gate_verify`, then `vault_gate_remove` → `vault.gate_remove` (on Enter) | **change:** held in the window only. **key:** Enter turns it off. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
 | button “Cancel” (Turn off) | click → `gateOffCancel` | — | Closes the dialog; two-factor login stays on. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
 | button “Turn off” | click → `gateOffConfirm` | `vault_gate_verify` → `vault.gate_verify`, then `vault_gate_remove` → `vault.gate_remove` | A wrong code is refused and nothing changes. A right one turns two-factor login off: the chip reads off and the next unlock asks for the passphrase only. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/e2e/ui-fix.spec.ts`, `tests/real/second-factor.spec.ts`; not yet pressed in a built app |
+| field “current authenticator code or a backup code”<br><sub>when `gateStepFactor`</sub> | change → `onGateFactor`<br>key → `onGateFactorKey` | `vault_gate_verify` → `vault.gate_verify` (on Enter) | Held in the window only. **key:** Enter continues. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/ui-fix.spec.ts`; not yet pressed in a built app |
+| button “Continue”<br><sub>when `gateStepFactor`</sub> | click → `gateFactorGo` | `vault_gate_verify` → `vault.gate_verify`, then `vault_gate_enroll_begin` → `vault.gate_enroll_begin` | A right code shows the new QR code; a wrong one is refused in the dialog. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/ui-fix.spec.ts`; not yet pressed in a built app |
 
 ### Help — `help`
 
@@ -635,6 +655,10 @@ Six sections (ADR-191): Security, Agents (`S21-agents`), Projects, Appearance, B
 | button “More options” / “Fewer options” (Activity)<br><sub>when `setActivity`</sub> | click → `toggleSetMore` | — | Shows or hides the rarely used controls of Activity. Nothing is sent. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
 | button “on / off” (screen capture, shown outside More options while capture is allowed)<br><sub>when `setSecurity`</sub> | click → `toggleCaptureProtection` | — (shell: `capture_protection_set`) | Same as the row above: turns the protection back on at once. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
 | button “Bind…” / “Unbind…” (machine lock, shown outside More options while the lock needs repair)<br><sub>when `setSecurity` · `machineLockShow`</sub> | click → `toggleMachineLock` | — (opens the dialog) | Same as the row above. | **not pressed** — new in 2.10.0 (ADR-191); automated: `tests/unit/settings-191.test.ts`; not yet pressed in a built app |
+| button “Update” (Start at login)<br><sub>when `loginAgentUpdateShow`</sub> | click → `loginAgentUpdate` | — (shell: `login_agent_install`) | Points the login agent at this app's broker. The off button stays beside it. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/unit/quick-wins.test.ts`; not yet pressed in a built app |
+| button “Unbind…” (machine lock, main list)<br><sub>when `machineLockShow` · `machineLockOffShow`</sub> | click → `machineLockOff` | — (opens the dialog) | Opens the Unbind dialog even while the lock needs repair. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/unit/machine-lock.test.ts`; not yet pressed in a built app |
+| button “Unbind…” (machine lock, under More options)<br><sub>when `machineLockShow` · `machineLockOffShow`</sub> | click → `machineLockOff` | — (opens the dialog) | Same as the row above. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/unit/machine-lock.test.ts`; not yet pressed in a built app |
+| button “Lost the key?” (Touch ID)<br><sub>when `touchShow` and the vault has a key this Mac does not hold</sub> | click → `touchRecover` | — | Opens the Lost Touch ID key dialog (`dlg-touch`). Nothing is sent. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
 
 ### Agents — `S21-agents`
 
@@ -725,6 +749,8 @@ The doctor's tidy-up scan, phase 1 (ADR-161, `vault.doctor_scan`): shared values
 | button “Apply N moves” / “Moving…”<br><sub>when `ovTidy` · `tidyApplyOpen`</sub> | click → `tidyApplyGo` | `vault_doctor_apply` → `vault.doctor_apply` | Sends exactly the listed moves (entry, from, to, the generation the scan read). One authenticator code (when a second factor is on) and one Touch ID check for the whole list. All applied: a notice says how many moved and the scan runs again. The vault changed since the scan, or a name clash: said in the list, nothing moved, the list stays open. Stopped part-way: a warning names where it stopped and how many were not made; the scan runs again. No value is shown. | **not pressed** — new in ADR-169 (2026-11-20); automated: `tests/unit/doctor-apply.test.ts` against the fixture broker, `crates/brokerd/tests/doctor_apply.rs` against the real broker; not yet pressed in a built app |
 | button “Cancel”<br><sub>when `ovTidy` · `tidyApplyOpen`</sub> | click → `tidyApplyCancel` | — | The confirm list closes. Nothing is sent. | **not pressed** — new in ADR-169 (2026-11-20); automated: `tests/unit/doctor-apply.test.ts` against the fixture broker, `crates/brokerd/tests/doctor_apply.rs` against the real broker; not yet pressed in a built app |
 | button “Close”<br><sub>when `ovTidy`</sub> | click → `closeOverlay` | — | Tidy up closes. Nothing is sent. | **not pressed** — new in ADR-161 (2026-11-14); automated: `tests/unit/doctor-scan.test.ts` against the fixture broker; not yet pressed in a built app |
+| button “Show dismissed (n)” / “Hide dismissed”<br><sub>when `tidyDismissedShow`</sub> | click → `toggleTidyDismissed` | `vault_doctor_scan` → `vault.doctor_scan` | Scans again with or without the dismissed groups. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
+| button “Put back”<br><sub>when `r.restoreShow`</sub><br><sub>each row of `g.rows`</sub> | click → `r.restore` | `merge_undismiss` → `merge.undismiss` | The group is suggested again. | **not pressed** — new in 2.11.0 (ADR-192); automated: `tests/e2e/adr192.spec.ts`; not yet pressed in a built app |
 
 ### Notice bar — `notice`
 

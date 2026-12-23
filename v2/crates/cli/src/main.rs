@@ -807,7 +807,8 @@ fn call_audited(op: &str, params: Value) -> Result<(Value, Option<String>), Stri
                 .is_none()
             {
                 return Err(format!(
-                    "{e}\nthis Mac has no presence key yet - run `credmgr presence enrol` (unlocked, as the owner)"
+                    "{e}\nthis Mac has no presence key - run `credmgr presence enrol` (unlocked, as the owner). If this vault was \
+                     set up on another Mac, or this Mac's key was lost, run `credmgr presence recover` first"
                 ));
             }
             let challenge = send("presence.challenge", json!({ "op": op, "params": params }))?.0;
@@ -1084,10 +1085,10 @@ fn cmd_unlock(mut args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// `credmgr presence status | enrol [--label <text>] | unenrol <id>` (ADR-098).
+/// `credmgr presence status | enrol [--label <text>] | unenrol <id> | recover` (ADR-098, ADR-192).
 fn cmd_presence(mut args: Vec<String>) -> Result<(), String> {
     const USAGE: &str =
-        "usage: credmgr presence status [--json] | enrol [--label <text>] | unenrol <id>";
+        "usage: credmgr presence status [--json] | enrol [--label <text>] | unenrol <id> | recover";
     if args.is_empty() {
         return Err(USAGE.to_string());
     }
@@ -1166,6 +1167,27 @@ fn cmd_presence(mut args: Vec<String>) -> Result<(), String> {
             };
             call("presence.unenrol", json!({ "id": id }))?;
             println!("removed presence key {id}");
+            Ok(())
+        }
+        // ADR-192, the last door: the Mac or the state folder that held the key is gone. Both secrets from stdin.
+        "recover" => {
+            if !args.is_empty() {
+                return Err(USAGE.to_string());
+            }
+            println!("Vault passphrase (from stdin, one line):");
+            std::io::Write::flush(&mut std::io::stdout()).ok();
+            let passphrase = read_stdin_line()?;
+            println!("Root recovery code (from stdin, one line):");
+            std::io::Write::flush(&mut std::io::stdout()).ok();
+            let code = read_stdin_line()?;
+            let value = call(
+                "presence.recover",
+                json!({ "passphrase": passphrase, "recoveryCode": code }),
+            )?;
+            println!(
+                "Touch ID is off for this vault ({} key(s) removed). Set it up on this Mac with: credmgr presence enrol",
+                value["removed"].as_u64().unwrap_or(0)
+            );
             Ok(())
         }
         _ => Err(USAGE.to_string()),
@@ -2366,6 +2388,9 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
         println!("{value}");
         return Ok(());
     }
+    if let Some(healthy) = value["healthy"].as_bool() {
+        println!("healthy: {healthy}");
+    }
     println!(
         "applied: {}\nfixes: {}",
         value["applied"].as_bool().unwrap_or(false),
@@ -2386,6 +2411,15 @@ fn cmd_doctor(mut args: Vec<String>) -> Result<(), String> {
                 "STUCK  {}: {}",
                 u["node"],
                 u["detail"].as_str().unwrap_or("?")
+            );
+        }
+    }
+    if let Some(warnings) = value["warnings"].as_array() {
+        for w in warnings {
+            println!(
+                "warn   {}: {}",
+                w["node"],
+                w["detail"].as_str().unwrap_or("?")
             );
         }
     }

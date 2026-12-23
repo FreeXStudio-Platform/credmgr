@@ -14,11 +14,11 @@ name = "credmgr_mcp"
 workspace = true
 
 [dependencies]
-credmgr-core = { path = "../core", version = "2.10.0" }
-credmgr-ipc = { path = "../ipc", version = "2.10.0" }
+credmgr-core = { path = "../core", version = "2.11.0" }
+credmgr-ipc = { path = "../ipc", version = "2.11.0" }
 # A-6: the token file's path (`StatePaths::agent_token`), the one implementation of the state-folder rules.
-credmgr-paths = { path = "../paths", version = "2.10.0" }
-credmgr-store = { path = "../store", version = "2.10.0" }
+credmgr-paths = { path = "../paths", version = "2.11.0" }
+credmgr-store = { path = "../store", version = "2.11.0" }
 serde_json = "1"
 # The request line is built in, and the reply read into, buffers that are wiped when dropped (F-5). Already in the
 # lock through credmgr-ipc.
@@ -29,8 +29,8 @@ zeroize = "1.7"
 libc = "0.2"
 
 [dev-dependencies]
-credmgr-brokerd = { path = "../brokerd", version = "2.10.0" }
+credmgr-brokerd = { path = "../brokerd", version = "2.11.0" }
 # Test-strength Argon2id for this crate's own test runs (crates/keystore/src/kdf.rs).
-credmgr-keystore = { path = "../keystore", version = "2.10.0", features = ["test-fast-kdf"] }
+credmgr-keystore = { path = "../keystore", version = "2.11.0", features = ["test-fast-kdf"] }
 secrecy = "0.10.3"
 tempfile = "=3.15.0"

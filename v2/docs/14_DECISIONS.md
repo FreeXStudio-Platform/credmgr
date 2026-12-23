@@ -6686,3 +6686,45 @@ guards it. Asking for the passphrase instead of a code: the passphrase is the fa
 safety controls to shorten Settings: they moved, none was removed.
 
 **Consequence.** `2.10.0`. No format change: an absent gate is what every 2.x build already reads as "no gate".
+
+## ADR-192 · Everything that can be turned on can be turned off or put back; the doctor checks integrity; an update restarts the broker (2026-12-23)
+
+**Status:** Accepted (2026-12-23, the owner's instruction in the live session: "Check whether there are any features that may be
+set to turn off but can't (like 2fa)", then "Start Batch 1"). Amends ADR-148 (the last door for presence keys), ADR-054 (what a
+plain doctor run reads), ADR-161 and ADR-168 (a dismissed group in the scan).
+
+**Context.** An audit of every switch found one that could trap its owner: with a presence key enrolled, enrolling, removing or
+replacing one needs a proof from a key already enrolled. The key lives in one Mac's Secure Enclave; the list of keys lives in the
+signed registry, which a backup carries. A vault restored on another Mac, or whose state folder was lost, asks for a key nobody
+has. Grants, moves, export, root rotation and the Touch ID switches were then refused for good. The same audit found smaller cases
+in the app, a doctor that reported health without reading the envelopes, and a broker that stayed on the old build after an update.
+
+**Decision.**
+
+1. **A last door for presence keys: `presence.recover {passphrase, recoveryCode}`** (112 → 113 ops). The owner's login, plus the vault
+   passphrase **and** the printed root recovery code, both of which must open the same root key (ADR-064's rule). It removes every
+   presence key and the Touch ID unlock, and answers `{removed, touchIdUnlock: false}`; `malformed_request` when neither is set up.
+   It asks for no second factor: those two secrets already reset the second factor (`vault.gate_recover`). It shares the passphrase
+   backoff, runs alone, and is on the MCP forbidden list. The signed registry is written first; a failure before it changes nothing.
+   The CLI has it as `credmgr presence recover`, the app in Settings › Security. The machine lock is a different wrap and is not touched.
+2. **`presence.status` decides the Touch ID switch in the app**, not only the unlock setting: with a key enrolled, Touch ID is on.
+3. **Every project option set at creation can be changed in the app**: agent access, private name, two-factor requirement, sharing. The
+   broker op is the existing `node.policy`. Where putting a choice back needs Touch ID, the app says so **before** the choice is made.
+4. **The app asks for the code the broker named.** `two_factor_required` carries `scope`: `global` is answered with
+   `vault.gate_verify`, a project's id with `node.gate_verify`.
+5. **A dismissed group stays out of the tidy-up scan.** `vault.doctor_scan` reads each project's dismissal memory, leaves those groups
+   out and counts them in `dismissed`; `includeDismissed: true` returns them marked, so the app can put one back (`merge.undismiss`).
+6. **A plain doctor run reads what `maintenance.verify` reads.** The per-project integrity scan is one function both ops call. What
+   the doctor cannot repair is in `unfixable`, what is only odd in `warnings`, and `healthy` is true only when nothing is left to fix.
+   The doctor still never re-signs content that fails its own check.
+7. **`vault.status` names the build that answers** (`broker: {version, commit}`). When the app finds the login agent running a
+   broker of another version than its own, it reloads the agent (`bootout`, then `bootstrap`). A reload rather than a
+   `kickstart`: launchd keeps the code signature of the program it was given, and refuses a replaced one with a launch-constraint
+   violation (seen on macOS 27.3, 2026-12-23). The vault locks, as after any restart, so the app does it by itself only on a locked vault that
+   nobody else has open; otherwise Settings offers it.
+
+**Rejected.** Removing a presence key with the owner's login alone, or with a second factor: a process holding the login could remove
+the finger that guards it. Leaving presence keys out of a backup: a restored vault would silently ask for less than the one backed up.
+Putting a version in the wire protocol: a field in the status is enough, and an older broker simply has none.
+
+**Consequence.** `2.11.0`. No format change: an empty presence-key list is what every 2.x build already reads as "none enrolled".

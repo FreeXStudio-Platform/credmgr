@@ -143,6 +143,9 @@ export async function runDoctor(m: VaultModel, opts: { apply: boolean; rebuildRe
     fixCount: typeof r.fixCount === "number" ? r.fixCount : 0,
     fixes: (Array.isArray(r.fixes) ? r.fixes : []).map((f) => ({ node: text(f?.node) ?? null, type: text(f?.type) ?? "fix", ...(typeof f?.sealedAt === "number" && Number.isFinite(f.sealedAt) ? { sealedAt: f.sealedAt } : {}) })),
     unfixable: (r.unfixable ?? []).map(scrubProblem),
+    ...(typeof r.healthy === "boolean" ? { healthy: r.healthy } : {}),
+    ...(typeof r.nodesChecked === "number" ? { nodesChecked: r.nodesChecked } : {}),
+    warnings: (r.warnings ?? []).map(scrubProblem),
   };
   return done.applied && done.fixCount > 0 ? thenReread(m, done, { graph: true }) : done;
 }
@@ -302,7 +305,23 @@ export async function windowPutAway(): Promise<boolean | null> {
 export async function touchIdState(): Promise<{ probe: live.PresenceProbe; status: live.PresenceStatus } | null> {
   if (!inShell()) return null;
   const [probe, status] = await Promise.all([live.presenceProbe(), live.presenceStatus()]);
+  // A key made here that the vault does not know (an enrolment that was refused) answers nothing: this Mac does not hold the vault's key.
+  if (probe.keyOnThisMac && probe.publicKey && status.enrolled.length > 0) {
+    const id = await presenceKeyId(probe.publicKey);
+    if (id !== null && !status.enrolled.some((k) => k.id === id)) return { probe: { ...probe, keyOnThisMac: false }, status };
+  }
   return { probe, status };
+}
+
+/** The id the broker gives a presence key: the first 8 bytes of SHA-256 over its public half, in hex.  `null` where the page cannot hash. */
+async function presenceKeyId(publicKey: string): Promise<string | null> {
+  try {
+    const raw = Uint8Array.from(atob(publicKey), (c) => c.charCodeAt(0));
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+    return [...hash.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -328,6 +347,14 @@ export async function touchIdTurnOff(): Promise<void> {
   for (const key of state.status.enrolled) await live.presenceUnenrol(key.id);
 }
 
+/**
+ * The key is lost (another Mac's, or this Mac's state folder went): the passphrase and the root recovery code remove every presence key
+ * and the Touch ID unlock (ADR-192).  Both are used for this one call and not kept.
+ */
+export async function touchIdRecover(passphrase: string, recoveryCode: string): Promise<void> {
+  await live.presenceRecover(passphrase, recoveryCode.trim());
+}
+
 // ─────────────────────────────── start at login (ADR-156) ──────────────
 
 export type LoginAgentStatus = live.LoginAgentStatus;
@@ -349,6 +376,11 @@ export async function loginAgentState(): Promise<LoginAgentStatus | null> {
 /** Write and load the launch agent (starts the broker now and at every login).  Idempotent. */
 export async function loginAgentTurnOn(): Promise<LoginAgentStatus> {
   return live.loginAgentInstall();
+}
+
+/** ADR-192: load the agent again so the broker this app ships runs.  Locks the vault. */
+export async function loginAgentRestart(): Promise<LoginAgentStatus> {
+  return live.loginAgentRestart();
 }
 
 /** Unload the launch agent (stops the broker it started, which locks the vault) and remove it.  Idempotent. */
@@ -465,8 +497,8 @@ export type DoctorFinding = live.DoctorFinding;
  * Runs the tidy-up scan (`vault.doctor_scan`).  A read: nothing in the vault changes, so nothing is re-read.  Names and labels the
  * broker returns are shown to a person, so each passes through {@link redactTokens} like an audit record's strings.
  */
-export async function doctorScan(opts: { staleDays?: number; expiringDays?: number } = {}): Promise<DoctorReport> {
-  const r = await live.vaultDoctorScan(opts.staleDays, opts.expiringDays);
+export async function doctorScan(opts: { staleDays?: number; expiringDays?: number; includeDismissed?: boolean } = {}): Promise<DoctorReport> {
+  const r = await live.vaultDoctorScan(opts.staleDays, opts.expiringDays, opts.includeDismissed);
   const clean = (v: unknown) => (typeof v === "string" ? redactTokens(v, 200) : v);
   return {
     ...r,

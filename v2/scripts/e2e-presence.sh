@@ -11,6 +11,9 @@
 set -u
 V2="$(cd "$(dirname "$0")/.." && pwd)"
 [ "$(uname)" = Darwin ] || { echo "skipped: macOS only"; exit 0; }
+# shellcheck source=lib/owner-shell.sh
+. "$V2/scripts/lib/owner-shell.sh"
+own_session "$0" "$@"
 BIN=${BIN:-$V2/target/debug}
 case "$BIN" in /*) ;; *) BIN="$V2/$BIN" ;; esac
 "$V2/native/macos/presence/build.sh" --test-noauth "$V2/target/native" >/dev/null || { echo "could not build the test helper"; exit 1; }
@@ -24,7 +27,7 @@ FAIL=0
 ok()   { echo "  PASS  $*"; }
 bad()  { echo "  FAIL  $*"; FAIL=1; }
 expect() { local what=$1; shift; if eval "$@"; then ok "$what"; else bad "$what"; fi; }
-start() { "$BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; sleep 2; }
+start() { "$BIN/credmgrd" >"$E/$1.log" 2>&1 & DPID=$!; wait_for_broker "$BIN/credmgr"; }
 stop()  { kill "$DPID" 2>/dev/null; wait "$DPID" 2>/dev/null; }
 # Doc 30 §4.4 (2.0.0): `credmgr unlock` prints no login; `--export` prints one bound to this terminal.
 login() { local out; out=$(echo "$PW" | "$BIN/credmgr" unlock --export 2>&1); TOKEN=$(echo "$out" | sed -n 's/^export CREDMGR_TOKEN=//p'); }
@@ -34,13 +37,7 @@ cm() { CREDMGR_TOKEN=$TOKEN "$BIN/credmgr" "$@"; }
 
 echo "== 1. init, unlock, two projects"
 start d1
-coproc INIT { "$BIN/credmgr" init 2>&1; }
-exec {INIT_OUT}<&"${INIT[0]}" {INIT_IN}>&"${INIT[1]}"
-echo "$PW" >&"$INIT_IN"
-while IFS= read -r line <&"$INIT_OUT"; do
-  case "$line" in RECOVERY_CODE=*) echo "${line#RECOVERY_CODE=}" >&"$INIT_IN";; esac
-done
-exec {INIT_OUT}<&- {INIT_IN}>&-
+answer_init "$BIN/credmgr"
 login; expect "unlock with the passphrase" '[ -n "$TOKEN" ]'
 cm node create acme --parent global --label Acme >/dev/null 2>&1
 cm node create globex --parent global --label Globex >/dev/null 2>&1

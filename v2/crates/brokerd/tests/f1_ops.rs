@@ -1101,3 +1101,31 @@ fn the_report_is_the_owners_bounded_and_notices_a_broken_chain() {
 
 #[allow(dead_code)]
 fn _unused(_: PeerIdentity) {}
+
+/// ADR-192: the doctor reads the retained originals of sealed projects too, as `maintenance.verify` does.
+#[test]
+fn the_doctor_names_a_sealed_projects_missing_original() {
+    let (v, state) = created_vault(None);
+    let owner = login(&state);
+    two_sealed_nodes(&state, &owner);
+    let doctor = |apply: bool| {
+        call(
+            &state,
+            &owner,
+            NOW,
+            "maintenance.doctor",
+            json!({ "apply": apply }),
+        )
+        .expect("doctor")
+    };
+    assert_eq!(doctor(false)["healthy"], true);
+
+    std::fs::remove_file(v.paths().archive_dir("g1").join("node.key")).unwrap();
+    let verify = call(&state, &owner, NOW, "maintenance.verify", json!({})).unwrap();
+    assert_eq!(verify["ok"], false);
+    for apply in [false, true] {
+        let r = doctor(apply);
+        assert_eq!(r["healthy"], false, "{r}");
+        assert_eq!(r["unfixable"], verify["errors"], "{r}");
+    }
+}

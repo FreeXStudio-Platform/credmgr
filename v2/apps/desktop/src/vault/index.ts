@@ -60,7 +60,7 @@ export { fieldKeyOf, VaultModel } from "./model";
 export type { FieldKey, ModelOptions } from "./model";
 export type { LockResult } from "./source";
 export { BridgeSource } from "./bridge-source";
-export { classifyError, errorCode, isSessionEnded, lockUnconfirmedText, NotWiredError, routeError } from "./errors";
+export { classifyError, errorCode, factorScope, isSessionEnded, lockUnconfirmedText, NotWiredError, routeError } from "./errors";
 export type { ErrorContext, ErrorRoute, NoticeKind, RouteHost } from "./errors";
 export { copyEntry, loadEntryDetail, loadNotes, lockNode, readTotp, readTotpSeed, renameNode, seedSlot, revealUnmasked, searchEntries, unlockNode } from "./actions/read";
 export type { CopyOutcome, TotpShown } from "./actions/read";

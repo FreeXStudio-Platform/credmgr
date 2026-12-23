@@ -68,7 +68,7 @@
       });
       if (applied) B.S.expiredSeals = [];
     }
-    return { applied: applied, fixCount: fixes.length, fixes: fixes, unfixable: [] };
+    return { applied: applied, fixCount: fixes.length, fixes: fixes, unfixable: B.clone(B.S.doctorProblems || []), warnings: [], nodesChecked: B.S.nodes.length, healthy: !(B.S.doctorProblems || []).length && (applied || !fixes.length) };
   };
 
   H.maintenance_backup = function (a) {
@@ -311,6 +311,13 @@
     if (B.S.unreachable) B.S.unreachable = false; // loading the agent starts the broker
     return B.clone(B.S.loginAgent);
   };
+  // ADR-192: loads the agent again; the broker that answers next is the app's own version.
+  H.login_agent_restart = function () {
+    var a = loginAgent();
+    if (!(a.installed && a.current && a.loaded)) throw B.error("login_agent_failed", "the broker was not started by this app's login agent", undefined, "bridge");
+    B.S.brokerVersion = H["plugin:app|version"]();
+    return B.clone(a);
+  };
   H.login_agent_uninstall = function () {
     var st = loginAgent();
     B.S.loginAgentCalls = (B.S.loginAgentCalls || []).concat(["uninstall"]);
@@ -458,6 +465,10 @@
     { reset: OPEN, setup: function () { B.S.loginAgent = MAC; }, args: {} },
     { reset: OPEN, setup: function () { B.S.loginAgent = { installed: false, current: false, loaded: false, daemon: null }; }, args: {}, error: "login_agent_failed" },
     { reset: OPEN, args: {}, error: "platform_unsupported" },
+  ];
+  E.login_agent_restart = [
+    { reset: OPEN, setup: function () { B.S.loginAgent = { installed: true, current: true, loaded: true, daemon: MAC.daemon }; }, args: {} },
+    { reset: OPEN, setup: function () { B.S.loginAgent = MAC; }, args: {}, error: "login_agent_failed" },
   ];
   E.login_agent_uninstall = [{ reset: OPEN, setup: function () { B.S.loginAgent = { installed: true, current: true, loaded: true, daemon: MAC.daemon }; }, args: {} }];
   var BIND = function () { return { phase: "prepare", passphrase: B.S.passphrase, recoveryCode: B.S.rootRecoveryCode }; };

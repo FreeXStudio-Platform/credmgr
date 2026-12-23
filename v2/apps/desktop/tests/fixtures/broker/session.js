@@ -20,6 +20,8 @@
     // X09 (docs/32 §4.5-4.6, crates/brokerd/src/session_watch.rs): always present on the broker's answer, token-less too.
     out.sessionLock = B.S.sessionLock;
     out.lastLock = B.S.lastLock;
+    // ADR-192: which build answers; broker.set({ brokerVersion: "2.9.1" }) is one an update left running.
+    out.brokerVersion = B.S.brokerVersion || H["plugin:app|version"]();
     return out;
   };
 
@@ -87,6 +89,16 @@
     S.authenticated = true;
     B.audit("unlock");
     return auth();
+  };
+
+  // ADR-135: one project's own second factor; it opens that project only.
+  H.node_gate_verify = function (a) {
+    B.requireLogin();
+    B.requireNode(a.node);
+    if (!(B.S.nodeGates || {})[a.node] || String(a.code) !== B.S.nodeGates[a.node]) throw B.error("gate_verification_failed", "that code was not accepted");
+    B.S.nodeElevated = Object.assign({}, B.S.nodeElevated, { [a.node]: true });
+    B.audit("gate_verify", a.node);
+    return { node: a.node, elevated: true, expiresIn: 300 };
   };
 
   // The bridge drops its login whatever the broker says.
@@ -177,6 +189,21 @@
     B.audit("gate_recover");
     return { gateReset: had };
   };
+  // The last door for a lost presence key (ADR-192).  broker.set({ presenceKeys: 1 }) is a vault with a key enrolled.
+  H.presence_recover = function (a) {
+    B.requireLogin();
+    var S = B.S;
+    if (a.passphrase !== S.passphrase || a.recoveryCode !== S.rootRecoveryCode) {
+      B.audit("presence_recover", null, null, "deny");
+      throw B.error("wrong_passphrase", "wrong passphrase");
+    }
+    if (!S.presenceKeys && !S.touchId) throw B.error("malformed_request", "no presence key is enrolled");
+    var had = S.presenceKeys || 1;
+    S.presenceKeys = 0;
+    S.touchId = false;
+    B.audit("presence_recover");
+    return { removed: had, touchIdUnlock: false };
+  };
   // A recovery code satisfies the login's second factor once, then is burned.
   var verify = H.vault_gate_verify;
   H.vault_gate_verify = function (a) {
@@ -193,7 +220,9 @@
     }
     // The step-up (ADR-085): from a logged-in session the owner's code opens a five-minute elevation and changes nothing else (no token, no new login).
     if (!S.locked && S.authenticated && !S.pendingLogin) {
-      if (!S.gateEnrolled || String(a.code) !== String(S.gateCode)) {
+      var backup = codes.indexOf(String(a.code).toUpperCase()); // a backup code steps up too, and is used up
+      if (backup >= 0) codes.splice(backup, 1);
+      else if (!S.gateEnrolled || String(a.code) !== String(S.gateCode)) {
         B.audit("gate_verify", null, null, "deny");
         throw B.error("gate_verification_failed", "that code was not accepted");
       }
@@ -299,6 +328,10 @@
     { reset: { locked: true }, args: { passphrase: "not-the-passphrase" }, error: "wrong_passphrase" },
     { reset: { locked: true, gate: true }, args: PASS, error: "two_factor_required" },
   ];
+  E.node_gate_verify = [
+    { reset: { locked: false }, setup: function () { B.S.nodeGates = { beacon: "654321" }; }, args: { node: "beacon", code: "654321" } },
+    { reset: { locked: false }, args: { node: "beacon", code: "000000" }, error: "gate_verification_failed" },
+  ];
   E.vault_gate_verify = [
     { reset: { locked: true, gate: true }, setup: function () { B.S.pendingLogin = true; }, args: function () { return { code: B.S.gateCode }; } },
     { reset: { locked: true, gate: true }, args: { code: "000000" }, error: "gate_verification_failed" },
@@ -359,6 +392,10 @@
     { reset: { locked: true, gate: true }, args: function () { return { passphrase: B.S.passphrase, recoveryCode: B.S.rootRecoveryCode }; } },
     { reset: { locked: true, gate: true }, args: function () { return { passphrase: B.S.passphrase, recoveryCode: "not-the-recovery-code" }; }, error: "wrong_passphrase" },
   ];
+  E.presence_recover = [
+    { reset: OPEN, setup: function () { B.S.presenceKeys = 1; }, args: function () { return { passphrase: B.S.passphrase, recoveryCode: B.S.rootRecoveryCode }; } },
+    { reset: OPEN, args: function () { return { passphrase: B.S.passphrase, recoveryCode: "not-the-recovery-code" }; }, error: "wrong_passphrase" },
+  ];
   E.node_create = [
     { reset: OPEN, args: { id: "newproj", label: "New project", parentId: "global" } },
     { reset: OPEN, args: { id: "atlas", label: "Again", parentId: "global" }, error: "malformed_request" },
@@ -366,7 +403,7 @@
 
   // The shell's own commands.
   H["plugin:app|version"] = function () {
-    return "2.10.0";
+    return "2.11.0";
   };
 
   // Events: @tauri-apps/api/event's listen() registers a callback with the shell and gets an event id back.  B.emit(event, payload)
