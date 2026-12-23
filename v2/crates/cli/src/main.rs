@@ -299,6 +299,7 @@ fn print_usage() {
          \x20                                      proves the second factor for five minutes, for\n\
          \x20                                      nodes whose policy asks for it)\n\
          \x20 credmgr gate enroll                   (turns on two-factor; needs an unlocked login)\n\
+         \x20 credmgr gate remove                   (turns two-factor off; asks for one last code)\n\
          \x20 credmgr gate enroll|verify|remove [--last-door] --node <id>\n\
          \x20                                      (verify asks for the code or reads stdin; --code-on-argv <n>)\n\
          \x20                                      (a project's OWN second factor: its code is asked even of you, opens\n\
@@ -1490,7 +1491,7 @@ fn cmd_lock() -> Result<(), String> {
 /// read from stdin (issue #39). `--code-on-argv <n>` keeps the old argv form for
 /// the places that cannot prompt, and says what it costs.
 fn cmd_gate(mut args: Vec<String>) -> Result<(), String> {
-    const USAGE: &str = "usage: credmgr gate verify | gate enroll | gate recover";
+    const USAGE: &str = "usage: credmgr gate verify | gate enroll | gate remove | gate recover";
     if args.is_empty() {
         return Err(USAGE.to_string());
     }
@@ -1557,6 +1558,36 @@ fn cmd_gate(mut args: Vec<String>) -> Result<(), String> {
                     println!("GATE_RECOVERY_CODE={c}");
                 }
             }
+            Ok(())
+        }
+        // ADR-191: turn the vault's two-factor off, with a fresh code (and Touch ID where it is set up).
+        "remove" => {
+            reject_flags(
+                &args,
+                "usage: credmgr gate remove  (the code is read from a prompt or stdin)",
+            )?;
+            if !args.is_empty() {
+                return Err(USAGE.to_string());
+            }
+            let off = match call("vault.gate_remove", json!({})) {
+                Err(e) if e.starts_with("two_factor_required") => {
+                    let code = read_authenticator_code()?;
+                    call("vault.gate_verify", json!({ "code": code }))?;
+                    call("vault.gate_remove", json!({}))
+                }
+                other => other,
+            };
+            off.map_err(|e| {
+                if e.contains("no second factor is enrolled") {
+                    "two-factor is already off".to_string()
+                } else {
+                    e
+                }
+            })?;
+            println!(
+                "Two-factor is off. The vault opens with your passphrase (or Touch ID) alone."
+            );
+            println!("Your old authenticator entry and its recovery codes no longer do anything.");
             Ok(())
         }
         // ADR-064, the last door: authenticator lost and every gate recovery

@@ -40,8 +40,7 @@
             </div>
           </sc-for>
           <sc-if value="{{folderScopeShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="note" data-folder-scope-notice="1">{{folderScopeNotice}}</div></sc-if>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Any other assistant</div><div class="t-caption">the common JSON for an MCP server entry</div></div><button class="k-btn" onClick="{{agentCopyGeneric}}">{{agentGenericLabel}}</button></div>
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">The vault prompt</div><div class="t-caption">rules for an assistant that has no MCP: your node names and the level of the selected node, never a value. Paste it into its instructions, or save it as CREDMGR.md with credmgr agent init.</div></div><div style="display:flex;gap:8px;flex:none"><button class="k-btn" onClick="{{agentCopyPrompt}}">{{agentPromptLabel}}</button><button class="k-btn" onClick="{{agentCopyMd}}">{{agentMdLabel}}</button></div></div>
+          <sc-if value="{{atAttention}}" hint-placeholder-val="{{false}}">
           <div data-screen-label="S21c Agent tokens" role="group" aria-labelledby="at-title" style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--hair);padding-top:16px">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
               <div><div id="at-title" style="font-size:var(--fs-md)">Agent tokens</div><div class="t-caption">A token gives one agent one node, only what you tick, for a limited time (30 days unless you choose otherwise, 180 at most). It is shown once. Restarting the broker ends every token. An agent can never make, widen or renew one.</div></div>
@@ -64,5 +63,35 @@
             </sc-for>
             <sc-if value="{{atCount}}" hint-placeholder-val="{{false}}"><div class="t-caption">{{atCount}}</div></sc-if>
           </div>
+          </sc-if>
+          <button class="k-btn" data-set-more="1" onClick="{{toggleSetMore}}" aria-expanded="{{setMoreOpen}}" style="align-self:flex-start">{{setMoreLabel}}</button>
+          <sc-if value="{{setMoreOpen}}" hint-placeholder-val="{{false}}"><div data-set-more-body="1" style="display:flex;flex-direction:column;gap:16px">
+          <sc-if value="{{atQuiet}}" hint-placeholder-val="{{false}}">
+          <div data-screen-label="S21c Agent tokens" role="group" aria-labelledby="at-title" style="display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--hair);padding-top:16px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
+              <div><div id="at-title" style="font-size:var(--fs-md)">Agent tokens</div><div class="t-caption">A token gives one agent one node, only what you tick, for a limited time (30 days unless you choose otherwise, 180 at most). It is shown once. Restarting the broker ends every token. An agent can never make, widen or renew one.</div></div>
+              <button class="k-btn" data-variant="primary" data-at-open="1" onClick="{{openAgentToken}}" style="flex:none">Issue token…</button>
+            </div>
+            <sc-if value="{{atNotDurableShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="note" data-at-not-durable="1">{{atNotDurable}}</div></sc-if>
+            <sc-if value="{{atLoading}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status">Reading agent tokens…</div></sc-if>
+            <sc-if value="{{atErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status" data-at-error="1">{{atErr}}</div></sc-if>
+            <sc-if value="{{atEmpty}}" hint-placeholder-val="{{false}}"><div class="t-caption" role="status">No agent token is live.</div></sc-if>
+            <sc-for list="{{atRows}}" as="t" hint-placeholder-count="2">
+              <div data-at-row="{{t.id}}" style="display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--hair);padding-bottom:10px">
+                <div style="min-width:0">
+                  <div style="font-size:var(--fs-base);overflow-wrap:anywhere">{{t.label}} <span class="t-caption" style="font-family:var(--f-mono)">{{t.id}}</span></div>
+                  <div class="t-caption" style="overflow-wrap:anywhere">node {{t.node}} · {{t.caps}}</div>
+                  <sc-if value="{{t.narrowed}}" hint-placeholder-val="{{false}}"><div class="t-caption" style="overflow-wrap:anywhere">{{t.narrowedText}}</div></sc-if>
+                  <div class="t-caption" style="overflow-wrap:anywhere">{{t.expires}} · {{t.used}}</div>
+                </div>
+                <button class="k-btn" onClick="{{t.revoke}}" disabled="{{t.revokeDisabled}}" aria-label="{{t.revokeAria}}" style="flex:none">{{t.revokeLabel}}</button>
+              </div>
+            </sc-for>
+            <sc-if value="{{atCount}}" hint-placeholder-val="{{false}}"><div class="t-caption">{{atCount}}</div></sc-if>
+          </div>
+          </sc-if>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--hair);padding-bottom:12px"><div><div style="font-size:var(--fs-md)">Any other assistant</div><div class="t-caption">the common JSON for an MCP server entry</div></div><button class="k-btn" onClick="{{agentCopyGeneric}}">{{agentGenericLabel}}</button></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:16px"><div><div style="font-size:var(--fs-md)">The vault prompt</div><div class="t-caption">rules for an assistant that has no MCP: your node names and the level of the selected node, never a value. Paste it into its instructions, or save it as CREDMGR.md with credmgr agent init.</div></div><div style="display:flex;gap:8px;flex:none"><button class="k-btn" onClick="{{agentCopyPrompt}}">{{agentPromptLabel}}</button><button class="k-btn" onClick="{{agentCopyMd}}">{{agentMdLabel}}</button></div></div>
+          </div></sc-if>
         </div>
       </sc-if>

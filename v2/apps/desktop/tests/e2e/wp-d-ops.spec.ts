@@ -43,19 +43,21 @@ test("Verify integrity sends maintenance.verify and renders the broker's answer,
 test("Verify, in Settings -> Backup, shows the same answer as a chip", async ({ app }) => {
   const { page } = app;
   const broker = await open(app);
-  await openSettings(app, "Backup");
-  await expect(page.locator(".k-chip", { hasText: "not checked yet" })).toBeVisible(); // nothing is claimed before it is run
-  await page.getByRole("button", { name: "Verify now" }).click();
+  await openSettings(app, "Backup"); // the first visit runs the check by itself (ADR-191)
   await expect(page.locator(".k-chip", { hasText: "ok · 6 nodes checked" })).toBeVisible();
   expect(await broker.calls("maintenance_verify")).toHaveLength(1);
+  await openSettings(app, "Security");
+  await openSettings(app, "Backup"); // and only the first
+  expect(await broker.calls("maintenance_verify")).toHaveLength(1);
+  await page.getByRole("button", { name: "Verify now" }).click();
+  await expect.poll(async () => (await broker.calls("maintenance_verify")).length).toBe(2);
 });
 
 test("a verify the broker refuses is shown and leaves the chip as it was", async ({ app }) => {
   const { page } = app;
   const broker = await open(app);
-  await openSettings(app, "Backup");
   await broker.script("maintenance_verify", { error: { code: "capability_not_held", detail: { rule: "list is not held" } } });
-  await page.getByRole("button", { name: "Verify now" }).click();
+  await openSettings(app, "Backup");
   await expect(page.getByRole("alert").filter({ hasText: "Not permitted (list is not held)." })).toBeVisible();
   await expect(page.locator(".k-chip", { hasText: "not checked yet" })).toBeVisible();
 });

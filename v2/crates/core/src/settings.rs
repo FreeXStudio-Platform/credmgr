@@ -403,8 +403,8 @@ pub static SETTINGS: &[SettingDef] = &[
         store: Store::AppPref("mode"),
         group: "Appearance and behaviour",
         title: "Interface mode",
-        purpose: "Lite shows the essentials; Pro shows every control.",
-        ui: "Settings › Mode",
+        purpose: "No effect since 2.10.0: the app has one layout. Kept so a script that sets it does not fail.",
+        ui: "Not shown in the app",
         risk: Risk::Cosmetic,
     },
     SettingDef {

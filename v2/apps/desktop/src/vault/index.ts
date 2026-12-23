@@ -75,5 +75,6 @@ export * as switchboard from "./actions/switchboard";
 export * as write from "./actions/write";
 export { AUTO_LOCK_CHOICES, defaultPrefs, loadPrefs, PREF_KEYS, PREFS_KEY, RETAIN_CHOICES, REVEAL_CHOICES, savePrefs, storedPrefs } from "./prefs";
 export type { PrefKey, Prefs } from "./prefs";
+export { freeNodeId, isShortened, RESERVED_NODE_IDS, slugify } from "./node-id";
 export { decodeQrImageFile, QR_IMPORT_TEXT, QrImportError } from "./qr-import";
 export type { ImageApi, QrImportCode } from "./qr-import";

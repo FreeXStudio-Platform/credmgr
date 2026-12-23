@@ -5,7 +5,7 @@
 **Pre-release** · macOS (Apple Silicon) · command line + broker + desktop app · **unsigned** (read [Known limitations](#known-limitations) first)
 
 The version is whatever `credmgr --version` prints; the tarball is named
-`credmgr-<version>-<target>.tar.gz`. This guide describes the 2.9.x releases (2.9.0, and the 2.9.1 patch; see `CHANGELOG.md`). `2.0.0-beta.1`, published on 2026-11-01, lacks Touch ID, restore and the agent wiring, among other things; an
+`credmgr-<version>-<target>.tar.gz`. This guide describes 2.10.0 (see `CHANGELOG.md`). `2.0.0-beta.1`, published on 2026-11-01, lacks Touch ID, restore and the agent wiring, among other things; an
 alpha tarball lacks much of what it describes (multi-field entries, `credmgr import`, `notes`, `generate`,
 `approve` and most of the app's current screens, among others).
 

@@ -1,6 +1,7 @@
 /**
  * Shared steps for the settings-and-administration specs (work package D).  Not a spec itself (Playwright only runs *.spec.ts).
  */
+import { goToSection } from "../settings-sections";
 import { expect, type App } from "./harness";
 
 export const SETTINGS_NAV = ".cm-settings > div:first-child > button";
@@ -11,7 +12,7 @@ export async function openSettings(app: App, section: string) {
     await app.page.getByRole("button", { name: "settings", exact: true }).click();
     await expect(app.screen("S12 Settings")).toBeVisible();
   }
-  await app.page.locator(SETTINGS_NAV, { hasText: section }).first().click();
+  await goToSection(app.page, section);
 }
 
 /** Open the Operations overlay from the vault menu. */

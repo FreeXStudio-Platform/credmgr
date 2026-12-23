@@ -38,8 +38,8 @@ function fakeShell(answers: Record<string, Answer>) {
 const fail = (code: string, source = "broker") => ({ __error: { source, code, message: code } });
 
 /** A logic instance with a host that merges state synchronously (what DCHost does). */
-function logicWith(mode: "pro" | "lite" = "pro") {
-  const logic: any = new (Component as any)({ mode });
+function logicWith() {
+  const logic: any = new (Component as any)({});
   logic.__host = {
     setLogicState(update: any, cb?: () => void) {
       const patch = typeof update === "function" ? update(logic.state) : update;
@@ -166,15 +166,13 @@ describe("Settings › Security › Change passphrase (vault.set_passphrase)", (
     expect(logic.adm().recovery).toBeNull();
   });
 
-  it("the Security row is in both modes and opens the passphrase prompt", () => {
+  it("the Security row opens the passphrase prompt", () => {
     fakeShell({});
-    for (const mode of ["pro", "lite"] as const) {
-      const logic = logicWith(mode);
-      const v = logic.renderVals();
-      expect(v.passphraseCaption).toMatch(/recovery code/);
-      v.openChangePassphrase();
-      expect(logic.adm().prompt).toEqual({ kind: "passphrase" });
-    }
+    const logic = logicWith();
+    const v = logic.renderVals();
+    expect(v.passphraseCaption).toMatch(/recovery code/);
+    v.openChangePassphrase();
+    expect(logic.adm().prompt).toEqual({ kind: "passphrase" });
     const tpl = read("src/design/screens/S12-settings.html");
     expect(tpl).toContain('data-change-passphrase="1" onClick="{{openChangePassphrase}}"');
     expect(read("src/design/screens/dlg-touch.html")).toContain('onChange="{{onAdminNewRepeat}}"');
@@ -374,9 +372,9 @@ describe("the Touch ID row and the protection line (presence.status secureEnclav
 describe("the cross-node anomaly bar (vault.status anomaliesUnseen, vault.anomalies_ack)", () => {
   const OPEN = { locked: false, authenticated: true, initialized: true };
 
-  async function openWith(answers: Record<string, Answer>, mode: "pro" | "lite" = "pro") {
+  async function openWith(answers: Record<string, Answer>) {
     const calls = fakeShell(answers);
-    const logic = logicWith(mode);
+    const logic = logicWith();
     logic.model.status = "unlocked"; // the liveness check asks only while the model believes it is open
     logic.setState({ screen: "app" });
     await logic.model.checkSession();
@@ -406,17 +404,9 @@ describe("the cross-node anomaly bar (vault.status anomaliesUnseen, vault.anomal
     expect(v.anomalyBannerText).toMatch(/^An agent was blocked/);
     await v.anomalyOpenAudit();
     expect(logic.state.overlay).toBe("settings");
-    expect(logic.state.setSection).toBe("audit");
+    expect(logic.state.setSection).toBe("activity");
     expect(calls.map((c) => c.cmd)).toContain("vault_anomalies_ack");
     expect(logic.model.anomaliesUnseen).toBe(0);
-  });
-
-  it("in Lite mode there is no audit button, and the words say where the audit view is", async () => {
-    const { logic } = await openWith({ vault_status: { ...OPEN, anomaliesUnseen: 1 } }, "lite");
-    const v = logic.renderVals();
-    expect(v.anomalyBannerShow).toBe(true);
-    expect(v.anomalyAuditShow).toBe(false);
-    expect(v.anomalyBannerText).toMatch(/Pro mode/);
   });
 
   it("no count (absent, 0, or not a number) shows no bar; a lock drops the count with the login", async () => {

@@ -20,9 +20,8 @@
         <div style="display:flex;justify-content:space-between;align-items:center"><span class="t-caption">agents launched in an existing folder here scope to this node automatically</span><button class="k-btn" onClick="{{addNodeFolder}}" style="padding:2px 8px;font-size:var(--fs-xs)">+ add another</button></div>
       </div>
     </div>
-    <sc-if value="{{isPro}}" hint-placeholder-val="{{false}}">
       <div style="border-top:1px solid var(--hair);padding-top:12px">
-        <span class="t-mono-label" style="display:block;margin-bottom:10px">advanced · pro</span>
+        <span class="t-mono-label" style="display:block;margin-bottom:10px">more options</span>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-family:var(--f-mono);font-size:var(--fs-sm)">
           <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{advSubShare}}" onChange="{{onAdvSubShare}}" style="width:auto">Sub-nodes see each other</label>
           <label style="display:flex;min-height:24px;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" checked="{{advTwofa}}" onChange="{{onAdvTwofa}}" style="width:auto">Require second factor on reveal <span class="t-caption">(requireTwoFactor, level reveal; asked of agents and other callers, not of you)</span></label>
@@ -33,7 +32,6 @@
         <div class="t-caption" style="margin-top:8px">Letting a node read its children widens who can read what, so it asks for Touch ID. Without it set up (Settings → Security) the node is still created, without that choice.</div>
         <div class="t-caption" style="margin-top:8px">With a second factor set up, a reveal in this node by anything other than your own login needs the code you gave in the last five minutes. Your own window is not asked.</div>
       </div>
-    </sc-if>
     <sc-if value="{{addNodeErrShow}}" hint-placeholder-val="{{false}}"><div class="t-caption is-danger" role="alert">{{addNodeErr}}</div></sc-if>
     <div style="display:flex;gap:8px;justify-content:flex-end">
       <button class="k-btn" onClick="{{closeDialog}}">Cancel</button>

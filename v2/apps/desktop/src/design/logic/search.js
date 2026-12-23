@@ -35,7 +35,7 @@ export const searchMethods = {
     this.setState({searchHits:{q:term,rows,ref}});
   },
   rvSearch(c){
-    const {isPro, s, v} = c;
+    const {s, v} = c;
     // search
     const q=s.searchQ.trim().toLowerCase();
     const label=(id)=>{ const n=this.node(id); return n?n.label:id; };
@@ -44,7 +44,7 @@ export const searchMethods = {
     let searchRows=[];
     if(s.searchOpen){
       if(!q){ searchRows=[{glyph:'+',label:'Add new',meta:'',go:()=>{const n=this.node(s.selected); this.openAddDlg(n?n.id:'global');}}];
-        if(isPro){ searchRows.push(...(s.recentNodes||[]).map(nid=>{const n=this.node(nid);return n?{glyph:'○',label:n.label,meta:'recent',go:()=>{this.select(nid);this.setState({searchOpen:false});}}:null;}).filter(Boolean)); }
+        searchRows.push(...(s.recentNodes||[]).map(nid=>{const n=this.node(nid);return n?{glyph:'○',label:n.label,meta:'recent',go:()=>{this.select(nid);this.setState({searchOpen:false});}}:null;}).filter(Boolean));
       } else {
         const ref=hits&&s.searchHits.ref;
         if(ref) searchRows.push({glyph:'#',label:ref.name,meta:`#${ref.ref} · ${label(ref.node)}`,go:()=>{this.select(ref.node);this.setState({openEntry:ref.entry,searchOpen:false});}});

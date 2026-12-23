@@ -153,6 +153,17 @@
     B.audit("gate_enroll_confirm");
     return { recoveryCodes: S.gateRecoveryCodes.slice() };
   };
+  // ADR-191: the owner turns the second factor off, inside a fresh step-up.
+  H.vault_gate_remove = function () {
+    var S = B.S;
+    B.requireLogin();
+    if (!S.gateEnrolled) throw B.error("malformed_request", "no second factor is enrolled");
+    if (!S.elevated) throw B.error("two_factor_required", "a fresh second factor is required", { challenge: "totp", scope: "global", expiresIn: 0 });
+    S.gateEnrolled = false;
+    S.elevated = false;
+    B.audit("gate_remove");
+    return { removed: true };
+  };
   // The last door (ADR-064): passphrase + the root recovery code reset the gate.  Does not log in.  Never says which factor was wrong.
   H.vault_gate_recover = function (a) {
     var S = B.S;
@@ -324,6 +335,11 @@
   var OPEN = { locked: false };
   var BEGUN = function () { H.vault_gate_enroll_begin({}); };
   E.vault_gate_enroll_begin = [{ reset: OPEN, args: {} }, { reset: { locked: true }, args: {}, error: "vault_locked" }];
+  E.vault_gate_remove = [
+    { reset: { locked: false, gate: true }, setup: function () { B.S.elevated = true; }, args: {} },
+    { reset: { locked: false, gate: true }, args: {}, error: "two_factor_required" },
+    { reset: { locked: false }, args: {}, error: "malformed_request" },
+  ];
   E.vault_gate_enroll_confirm = [
     { reset: OPEN, setup: BEGUN, args: function () { return { code: B.S.enrollCode }; } },
     { reset: OPEN, setup: BEGUN, args: { code: "000000" }, error: "gate_verification_failed" },
@@ -350,7 +366,7 @@
 
   // The shell's own commands.
   H["plugin:app|version"] = function () {
-    return "2.9.1";
+    return "2.10.0";
   };
 
   // Events: @tauri-apps/api/event's listen() registers a callback with the shell and gets an event id back.  B.emit(event, payload)

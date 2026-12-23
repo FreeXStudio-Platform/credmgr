@@ -116,7 +116,7 @@ export const confirmMethods = {
   },
 
   rvConfirm(c){
-    const {s, isPro} = c;
+    const {s} = c;
     const cf=s.dialog==='confirm'?s.confirm:null;
     const ask=(cf&&cf.ask)||{};
     const every=ask.mode==='everyTime';
@@ -153,8 +153,6 @@ export const confirmMethods = {
       rcWindowVal:String(rc.windowSeconds),
       rcWindowOpts:CONFIRM_WINDOW_MINUTES.map((m)=>({value:String(m*MIN),label:m+' min'})),
       onRcWindow:(ev)=>this.changeRevealConfirm({windowSeconds:+ev.target.value}),
-      rcEveryNote:rcOn&&rc.mode==='everyTime'&&!isPro,
-      rcProShow:isPro&&rcOn,
       rcModeVal:rc.mode==='everyTime'?'everyTime':'window',
       onRcMode:(ev)=>this.changeRevealConfirm({mode:ev.target.value==='everyTime'?'everyTime':'window'}),
       rcScopeVal:rc.scope==='high'?'high':'all',

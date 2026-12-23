@@ -2,7 +2,7 @@
  * ADR-150, "Confirm before showing secrets", against the fixture broker (tests/fixtures/broker/confirm.js): the broker refuses a reveal
  * with confirmation_required, the bridge asks the confirm dialog, the person confirms with the passphrase or Touch ID, and the SAME
  * reveal is sent again once.  The trust window, every-time, only-high-and-critical, a cancel, loosening the setting, the Settings rows
- * (Lite and Pro), a lock, and About's build line.
+ * (More options), a lock, and About's build line.
  */
 import { FIXTURE_PASSPHRASE } from "../fixtures/broker/index";
 import type { BrokerOptions } from "../fixtures/broker/index";
@@ -179,14 +179,16 @@ test.describe("the setting", () => {
     await expect(toggle).toHaveText("off");
     await toggle.click();
     await expect(toggle).toHaveText("on");
-    await expect(row.getByLabel("trust window")).toHaveValue("300");
+    await app.page.locator("[data-set-more]").click();
+    const options = app.screen("S12f Confirm options");
+    await expect(options.getByLabel("trust window")).toHaveValue("300");
     const policy = await broker.calls("node_policy");
     expect(policy.length).toBe(1);
     expect(policy[0].args).toMatchObject({ node: "global", policy: { revealConfirm: { mode: "window", windowSeconds: 300, scope: "all" } } });
     expect(await broker.calls("session_confirm")).toEqual([]);
     // a shorter window is stricter: no confirmation either
-    await row.getByLabel("trust window").selectOption("60");
-    await expect(row.getByLabel("trust window")).toHaveValue("60");
+    await options.getByLabel("trust window").selectOption("60");
+    await expect(options.getByLabel("trust window")).toHaveValue("60");
     expect(await broker.calls("session_confirm")).toEqual([]);
   });
 
@@ -209,24 +211,21 @@ test.describe("the setting", () => {
     expect((await broker.state() as any).revealConfirm.mode).toBe("off");
   });
 
-  test("Pro: when to ask and which secrets; Lite hides those two", async ({ app }) => {
+  test("More options: when to ask and which secrets", async ({ app }) => {
     const broker = await openOn(app, ON);
-    await app.page.evaluate(() => (window as any).__cm.setState({ mode: "pro" }));
-    const row = await security(app);
-    const pro = app.screen("S12f Confirm options (Pro)");
-    await expect(pro).toBeVisible();
-    await pro.getByLabel("when to ask").selectOption("everyTime");
-    await expect(pro.getByLabel("when to ask")).toHaveValue("everyTime");
-    await expect(row.getByLabel("trust window")).toHaveCount(0);
+    await security(app);
+    const more = app.screen("S12f Confirm options");
+    await expect(more).toHaveCount(0);
+    await app.page.locator("[data-set-more]").click();
+    await more.getByLabel("when to ask").selectOption("everyTime");
+    await expect(more.getByLabel("when to ask")).toHaveValue("everyTime");
+    await expect(more.getByLabel("trust window")).toHaveCount(0);
     expect((await broker.state() as any).revealConfirm).toMatchObject({ mode: "everyTime" });
     // only high and critical is a loosening: it asks
-    await pro.getByLabel("which secrets").selectOption("high");
+    await more.getByLabel("which secrets").selectOption("high");
     await confirmWithPassphrase(app);
-    await expect(pro.getByLabel("which secrets")).toHaveValue("high");
+    await expect(more.getByLabel("which secrets")).toHaveValue("high");
     expect((await broker.state() as any).revealConfirm).toMatchObject({ mode: "everyTime", scope: "high" });
-    await app.page.evaluate(() => (window as any).__cm.setState({ mode: "lite" }));
-    await expect(app.screen("S12f Confirm options (Pro)")).toHaveCount(0);
-    await expect(row).toContainText("set to ask every time");
   });
 });
 

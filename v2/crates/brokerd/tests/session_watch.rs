@@ -318,7 +318,8 @@ fn two_missed_heartbeats_count_as_an_exit_and_lock_with_session_watch_lost() {
     let (f, _token) = unlocked();
     // Ready, then silence without closing the pipe: what a SIGSTOPped helper looks like.
     let (dir, _) = helper_dir(&format!("echo '{READY_ALL}'\nread x"));
-    install_helper(&f, dir.path(), quick(150, 30_000));
+    // One second, not less: macOS checks a new script at its first start, and that alone can outlast a short silence limit.
+    install_helper(&f, dir.path(), quick(1_000, 30_000));
     wait_until("active", Duration::from_secs(10), || {
         status(&f)["sessionLock"]["state"] == "active"
     });

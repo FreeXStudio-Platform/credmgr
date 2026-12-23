@@ -1,4 +1,4 @@
-<!-- artifact-hardened: NOT HARDENED — build design for register row X03, first draft 2026-11-30 on lane/w2-x03-design from 11f4b13; not yet adversarially reviewed; ADR-182 accepted 2026-11-30 (Q-1 to Q-9 as recommended); PR-1 to PR-7 built; macOS LOCAL_PEERPID (Q-6) not yet measured. -->
+<!-- artifact-hardened: NOT HARDENED — build design for register row X03, first draft 2026-11-30 on lane/w2-x03-design from 11f4b13; not yet adversarially reviewed; ADR-182 accepted 2026-11-30 (Q-1 to Q-9 as recommended); PR-1 to PR-7 built; macOS LOCAL_PEERPID (Q-6) measured 2026-12-16 and 2026-12-23: it reports the listener. -->
 
 # The `credmgr-ipc` crate — build design (X03)
 
@@ -26,8 +26,8 @@ design statement ("the listener does X") is a decision, not a claim, and carries
 
 Register rows: **X03** (this crate), **M01** (doc 28), **X05** (the Windows compile leg), **S28** (the client checks
 the server). ADR: **ADR-182**, accepted 2026-11-30 with the recommended answers to Q-1 to Q-9 (§9). **PR-1 to
-PR-7 are built** (§7.2 to §7.8); what is left is §9 Q-6's macOS measurement and the 2.1 pipe (§6.4). PR-6's first test, `the_client_end_reports_the_listening_process`, passes on Linux;
-it has not been run on macOS, so whether `LOCAL_PEERPID` reports the listener there is still unmeasured, and §9 Q-6
+PR-7 are built** (§7.2 to §7.8); what is left is the 2.1 pipe (§6.4). PR-6's first test, `the_client_end_reports_the_listening_process`, passes on Linux
+and, since 2026-12-23, on macOS, where `LOCAL_PEERPID` reports the listener (measured), so §9 Q-6
 applies if that test fails on a macOS runner. The executable check is wired on every Unix target and fails closed.
 
 ## 1. Scope

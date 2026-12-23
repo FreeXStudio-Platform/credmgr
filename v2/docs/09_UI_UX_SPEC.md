@@ -11,7 +11,7 @@ surface: repo
 last_reviewed: 2026-08-18
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — corrected again 2026-11-30 (register row D25, third pass) and 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-12-23 for ADR-191; corrected again 2026-11-30 (register row D25, third pass) and 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18, after the freeze on this document was lifted. The previous stamp (Approved
      With Known Risks @ d15a5c7 on 2026-08-04, reconciled 2026-08-10 under ADR-052) attested to
      a body written almost entirely in the present tense, describing screens, a design system
@@ -201,43 +201,24 @@ not enumerated.
 
 ---
 
-## 5. Pro and Lite — **`partial`**
+## 5. One layout: six Settings sections — **`built`** (ADR-191, 2026-12-23)
 
-**`partial`.** The Lite/Pro toggle exists in Settings (`apps/desktop/src/design/screens/S12-settings.html`) and gates grant creation (`logic/settings.js`); the rest of the table below is not verified control by control. Neither "Lite" nor "Pro" appears anywhere in `v2/crates/` — mode is a pure UI
-feature-gate with no backend representation, by design: the broker enforces capabilities and node
-scope, never a product tier. One toggle, `Settings → Mode`, will decide which controls a screen
-offers, and switching will be instant, non-destructive, and will never hide data — only controls.
-A Lite user's vault will be byte-identical to a Pro user's.
+There is no Lite or Pro mode any more: every control is there for everyone, and `app.mode` does nothing. Settings
+(`apps/desktop/src/design/screens/S12-settings.html`, `S21-agents.html`, `logic/sections.js`) has six sections. The first column of
+controls is always shown; the second waits under one **More options** button.
 
-| Surface | Lite | Pro |
+| Section | Always shown | More options |
 |---|---|---|
-| Graph + tree + inspector | ✅ | ✅ |
-| Add / edit / reveal / copy | ✅ | ✅ |
-| Search | ✅ (see §6) | ✅ |
-| Add + remove nodes | ✅ | ✅ |
-| Grants — **view and revoke** | ✅ | ✅ |
-| Grants — **create** | ❌ ("managed in Pro") | ✅ |
-| Sealed-node **restore** (≤ 7 days) | ✅ | ✅ |
-| Node policies (`descendantRead`, `siblingVisibility`, `agentAccess`) | ❌ hidden, defaults apply | ✅ |
-| Automatic daily backup + before every destructive op | ✅ (shows only "last backup: 2h ago") | ✅ |
-| Backup / restore controls | ✅ one button | ✅ + retention, destinations, `--age` export |
-| Integrity check | ✅ **automatic**, surfaces only on failure | ✅ manual `verify`, `doctor`, repair |
-| Audit log · access log | ❌ | ✅ |
-| Operations panel (§6.2) | ❌ **does not exist** | ✅ |
-| MCP / agent configuration | ❌ (agents still work on defaults) | ✅ |
-| Machine lock · root-key rotation · node re-key | ❌ | ✅ |
-| Import `.env` · export `.env` | ❌ | ✅ |
-| Orphan reveal | ✅ (safety, not a lever) | ✅ |
+| Security | passphrase, Touch ID, two-factor login (on, replace, off), confirm before showing secrets, auto-lock | trust window, when to ask, which secrets, machine lock, reveal window, screen capture, start at login, rotate root key, the clipboard note |
+| Agents | requests from agents, connect and disconnect each assistant, live tokens | issue the first token, any other assistant, the vault prompt |
+| Projects | projects, sealed projects and restore, grants: create and revoke | — |
+| Appearance | theme | colour, contrast, motion, single-key shortcuts, milestones, supporter extras, games |
+| Backup | back up now, restore, integrity (checked by itself on the first visit after an unlock) | retention, Tidy up, the Operations panel |
+| Activity | the audit trail, removed entries | the audit report |
 
-Lite's Settings will be **four** sections: Security · Appearance · Backup · Mode.
-Pro's will add: Nodes · Grants · Agents · Maintenance · Audit · Advanced.
-
-> **The principle, applied strictly.** [Pass 2 · F-13] Pass 1 stated "Lite hides levers, never
-> safety" in §1 and then hid grant management entirely four sections later — leaving a Lite
-> user unable to remove a grant they had decided they no longer wanted. *Creating* a grant is
-> a lever. *Revoking* one is safety. The same re-read moved sealed-node **restore** and
-> **automatic backup** into Lite for the same reason. When a control is ambiguous, ask: does
-> removing it make a bad situation harder to fix? If yes, it belongs in both modes.
+> **The rule.** A control that needs attention is never hidden: screen capture that is allowed, a machine lock that needs repair and a
+> live agent token move out of More options by themselves. When a control is ambiguous, ask: does hiding it make a bad situation
+> harder to fix? If yes, it is always shown.
 
 ---
 
@@ -284,7 +265,7 @@ not on the MCP surface, and the shipped app's search box does not call it (`sear
 caller in `apps/desktop/src/` outside it, 2026-11-30). What stays a hard limit is the answer: a search never returns a
 value, so it cannot reveal one to anyone who can type; a screen cannot loosen that.
 
-**Operations will live in their own panel** (Pro only): `⌘⇧O`, or `Settings → Operations`. It
+**Operations live in their own panel**: `⌘⇧O`, or `Settings → Backup → More options`. It
 will be a proper full-height list — a large, clickable inventory with a one-line description
 each, not a dropdown:
 
@@ -492,7 +473,7 @@ fail (§7).
 
 ## 9. Nodes: add and remove — **`built`**
 
-`Settings → Nodes`, and the canvas context menu.
+`Settings → Projects`, and the canvas context menu.
 
 **Add node**
 ```
@@ -531,7 +512,7 @@ end to end from the CLI or MCP and from the app.
 ```
 
 Will require: typed name · global 2FA · biometric presence. For the first 7 days a single
-**Restore node** in `Settings → Nodes → Recently sealed` will put everything back intact — a move
+**Restore node** in `Settings → Projects` will put everything back intact — a move
 from the retained archive, not an unseal, so it will cost one confirmation rather than one
 biometric prompt per item (`04 §5`). Restore will be available in **both** Pro and Lite.
 
@@ -571,7 +552,7 @@ product: typed confirmation, 2FA, presence, and a 10-second cooling delay with a
 
 ## 10. Grants (Pro) — **`built`**
 
-Will be created by dragging node → node on the canvas, or `Settings → Grants → New`.
+Will be created by dragging node → node on the canvas, or `Settings → Projects → New grant`.
 
 ```
   GRANT ACCESS
@@ -589,7 +570,7 @@ Will be created by dragging node → node on the canvas, or `Settings → Grants
   [ 2FA code ______ ]        [ Create grant ]     [ Cancel ]
 ```
 
-`Settings → Grants` will list every grant with from/to, scope, reason, expiry, last used, and a
+`Settings → Projects` will list every grant with from/to, scope, reason, expiry, last used, and a
 one-click **Revoke**. Grants unused for 30 days will be flagged.
 
 **Listing and revoking are real at the broker level** — `grant.list` and `grant.revoke`

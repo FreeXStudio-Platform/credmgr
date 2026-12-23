@@ -11,11 +11,11 @@ import { decodeQrImageFile, errorCode, isSessionEnded, QR_IMPORT_TEXT, QrImportE
 import { fieldName } from "./inspector.js";
 import { FIELD_TYPES } from "./fields.js";
 import { focusUnlessReached } from "./focus.js";
+import { freeNodeId, isShortened, RESERVED_NODE_IDS, slugify } from "../../vault/index";
 
 /** True only in a development or test build, which may run on the in-memory example vault with no broker (see settings.js DEMO_BUILD). Folds to `false` in a release build. */
 const DEMO_BUILD = import.meta.env.DEV || import.meta.env.MODE === 'test';
 const NEEDS_APP = 'Writing needs the CredMgr app: this page has no broker to write to. Nothing was changed.';
-const RESERVED_IDS = ['global', 'orphan', 'orphaned'];
 const DEFAULT_ADV = { subShare: true, twofa: true, childRead: false, agentAccess: 'read-write', pn: false };
 const BATCH_MAX = 500;
 const PREVIEW_ROWS = 100;
@@ -26,9 +26,8 @@ const stamp = (secs) => {
   const d = new Date(secs * 1000);
   return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
 };
-/** A node id from the name the user typed: lower case letters, digits and single dashes only (the id becomes a folder name). */
-export const slugify = (name) =>
-  String(name).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 48).replace(/-+$/, '');
+/** Kept as a name of this module: the add-node dialog's id builder (src/vault/node-id.ts). */
+export { slugify };
 const hasControl = (t) => /[\u0000-\u001f\u007f]/.test(t);
 const omitErrors = (fe, prefix) => { const out = {}; for (const k in (fe || {})) if (!k.startsWith(prefix)) out[k] = fe[k]; return out; };
 const TIER_ORDER = ['low', 'medium', 'high', 'critical'];
@@ -287,16 +286,18 @@ export const writeMethods = {
   addNodeInfo(){
     const s=this.state, v=this.vault;
     const label=(s.newNodeName||'').trim();
-    const adv=this.eff().mode==='pro'?(s.addNodeAdv||DEFAULT_ADV):DEFAULT_ADV;
+    const adv=s.addNodeAdv||DEFAULT_ADV;
     // "Hide this node's name" (privateNames): the id must not be made from the name, because every reader who may list the node sees the id.
     // It is chosen once, at creation (an id never changes), so here there is none yet and the name's slug is not checked.
     const priv=!!adv.pn;
-    const id=priv?'':slugify(label);
+    let id=priv?'':slugify(label);
+    // A long name is shortened to fit the id, so two different names can meet there: the second gets -2 (a sealed project keeps its id).  The same name twice is still refused below.
+    if(id&&isShortened(label)&&!v.nodes.some(n=>n.label===label))id=freeNodeId(id,new Set([...v.nodes,...(v.sealed||[])].map(n=>n.id)));
     let problem='';
     if(label){
       if(priv){ if(label.length>120||hasControl(label))problem='the name must be 1 to 120 characters, with no control characters'; }
       else if(!id)problem='the name needs at least one letter or digit';
-      else if(RESERVED_IDS.includes(id))problem='“'+id+'” is reserved';
+      else if(RESERVED_NODE_IDS.includes(id))problem='“'+id+'” is reserved';
       else if(v.nodes.some(n=>n.id===id))problem='a node called "'+id+'" already exists';
       else if(label.length>120||hasControl(label))problem='the name must be 1 to 120 characters, with no control characters';
     }
@@ -308,7 +309,7 @@ export const writeMethods = {
     if(this._creatingNode)return;
     if(DEMO_BUILD&&this.model.kind!=='bridge'){ this.notify('info',NEEDS_APP); return; }
     const info=this.addNodeInfo(); if(info.disabled)return;
-    const s=this.state, adv=this.eff().mode==='pro'?(s.addNodeAdv||DEFAULT_ADV):DEFAULT_ADV;
+    const s=this.state, adv=s.addNodeAdv||DEFAULT_ADV;
     this._creatingNode=true;
     this.setState(st=>({addNodeBusy:true,fieldErrors:omitErrors(st.fieldErrors,'node.')}));
     try{
@@ -361,7 +362,7 @@ export const writeMethods = {
       const r=await write.sealNode(this.model,id);
       this.setState({dialog:null,sealTyped:'',sealTarget:null,sealBusy:false});
       this.select('__orphan');
-      const text=`Node “${label}” sealed. Restore it from Settings → Nodes within 7 days.`;
+      const text=`Node “${label}” sealed. Restore it from Settings → Projects within 7 days.`;
       if(r.readbackError)this.savedButNotRefreshed(r.readbackError,text); // sealed for real; the graph on screen has not caught up
       else this.notify('success',text);
     }catch(e){
@@ -389,7 +390,7 @@ export const writeMethods = {
 
   // ───────────────────────────── what the templates read ─────────────────────────────
   rvWrite(c){
-    const {isPro, nodeOpts, pend, pendN, s, v} = c;
+    const {nodeOpts, pend, pendN, s, v} = c;
     this.scheduleEntryFormWipe();
     this.scheduleNodeFormReset();
     // The preview is derived from the form: a form that holds something and has no preview yet (the dialog was put in a state from outside,
@@ -442,7 +443,7 @@ export const writeMethods = {
       {text:'their names stay visible; their values become unreadable to every agent and every automated path'},
       {text:'while sealed they can only be opened one at a time with Touch ID (set it up in Settings → Security); restoring the node within 7 days is the easy way back'},
       ...(si.grants.length?[{text:`${si.grants.length} grant${si.grants.length===1?'':'s'} touching this node ${si.grants.length===1?'is':'are'} revoked`}]:[]),
-      {text:'you can restore the node for 7 days (Settings → Nodes), also after a lock or a restart; after that its key is destroyed'}
+      {text:'you can restore the node for 7 days (Settings → Projects), also after a lock or a restart; after that its key is destroyed'}
     ]:[];
 
     // add node

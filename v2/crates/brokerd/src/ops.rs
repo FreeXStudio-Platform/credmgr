@@ -606,6 +606,7 @@ fn presence_reason(op: &str) -> Option<&'static str> {
         ("device.enrol", "Turn on Touch ID unlock"),
         ("device.remove", "Turn off Touch ID unlock"),
         ("keystore.unbind", "Turn off the machine lock"),
+        ("vault.gate_remove", "Turn off two-factor for this vault"),
         // ADR-174 O-5: each phase that can change the vault (prepare, commit) when a presence key is enrolled.
         ("keystore.bind", "Turn on the machine lock"),
         ("orphan.reveal", "Read a sealed entry"),
@@ -3800,6 +3801,32 @@ fn dispatch_op(
                 Err(GateEnrollError::NotEnrolling) => Err(OpError::GateNotEnrolling),
                 Err(GateEnrollError::WrongCode) => Err(OpError::GateVerificationFailed),
             }
+        }
+
+        // ADR-191 — the owner turns the vault's two-factor off. The same price as turning the machine lock off
+        // (`keystore.unbind`): the owner's login, a fresh code from the factor being removed, and a presence proof
+        // where a presence key is enrolled. Without the authenticator the way out stays `vault.gate_recover`.
+        "vault.gate_remove" => {
+            if is_identified_agent(state, scope) {
+                return Err(OpError::CapabilityNotHeld {
+                    capability: Capability::Admin,
+                });
+            }
+            human_admin_on(state, scope, GLOBAL_ID, now)?;
+            owner_session(state, scope)?;
+            if !state.is_gate_confirmed(GATE_SCOPE_VAULT) {
+                return Err(OpError::Malformed(
+                    "no second factor is enrolled - there is nothing to turn off".into(),
+                ));
+            }
+            require_fresh_second_factor(state, now)?;
+            if !state.presence_keys().is_empty() {
+                require_presence(state, scope, "vault.gate_remove", params, now)?;
+            }
+            let removed = state.gate_drop(GATE_SCOPE_VAULT, now).map_err(|e| {
+                OpError::Internal(format!("two-factor could not be turned off: {e}"))
+            })?;
+            Ok(json!({ "removed": removed }))
         }
 
         "vault.lock" => {

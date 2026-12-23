@@ -422,7 +422,7 @@
     "id": "search",
     "title": "Search",
     "area": "navigation",
-    "summary": "The header search box finds node names in the page and entry names through the broker's search. It matches names only: field labels and values are never searched. It shows up to nine rows and says how many more there are. With an empty box it offers 'Add new' and, in Pro mode, recent nodes. A number (1042 or #1042) is also looked up as an entry's reference. The rail has its own filter that narrows the node list by name without asking the broker.",
+    "summary": "The header search box finds node names in the page and entry names through the broker's search. It matches names only: field labels and values are never searched. It shows up to nine rows and says how many more there are. With an empty box it offers 'Add new' and recent nodes. A number (1042 or #1042) is also looked up as an entry's reference. The rail has its own filter that narrows the node list by name without asking the broker.",
     "where": "App: header search box, or press / to focus it. CLI: credmgr search <term>",
     "steps": [
       "Press / (or click the box) and type.",
@@ -490,8 +490,8 @@
     "id": "create-project",
     "title": "Create a project",
     "area": "nodes",
-    "summary": "A project is a boundary: it has its own key, notes and agent scope, and projects never read each other. The dialog takes a name, a parent and optional work folders. In Pro mode an advanced block sets agent access, second-factor requirement, hidden name and sibling sharing at creation.",
-    "where": "App: right-click global > New project; Settings > Nodes > + New project (Pro); the empty-graph button. CLI: credmgr node create",
+    "summary": "A project is a boundary: it has its own key, notes and agent scope, and projects never read each other. The dialog takes a name, a parent and optional work folders. More options in the dialog set agent access, second-factor requirement, hidden name and sibling sharing at creation.",
+    "where": "App: right-click global > New project; Settings > Projects > + New project; the empty-graph button. CLI: credmgr node create",
     "steps": [
       "Open the dialog from one of the places above.",
       "Type a name (1 to 120 characters).",
@@ -585,8 +585,8 @@
     "id": "node-policy-agent-access",
     "title": "Node policy: agent access",
     "area": "nodes",
-    "summary": "Sets what an agent scoped to this node may do: read-write (list, read metadata, reveal, create, update), read-only (list, read metadata, reveal) or none. In the app it is chosen when the node is created (Pro mode); change it later with the CLI.",
-    "where": "App: New node dialog > advanced (Pro). CLI: credmgr node policy",
+    "summary": "Sets what an agent scoped to this node may do: read-write (list, read metadata, reveal, create, update), read-only (list, read metadata, reveal) or none. In the app it is chosen when the node is created; change it later with the CLI.",
+    "where": "App: New node dialog > more options. CLI: credmgr node policy",
     "steps": [
       "Run credmgr node policy <id> --reason \"why\" --agent-access read-only."
     ],
@@ -609,7 +609,7 @@
     "title": "Node policy: require a second factor",
     "area": "nodes",
     "summary": "With a vault second factor set up, a node can ask callers other than you for a fresh code: 'reveal' asks before a value leaves the vault, 'always' asks before any read of the node. Your own login is not asked. The factor and the five-minute window belong to the whole vault, not to one node.",
-    "where": "App: New node dialog > advanced (Pro); the node shows a chip when it is set. CLI: credmgr node policy --require-two-factor",
+    "where": "App: New node dialog > more options; the node shows a chip when it is set. CLI: credmgr node policy --require-two-factor",
     "steps": [
       "Run credmgr node policy <id> --reason \"why\" --require-two-factor reveal."
     ],
@@ -631,7 +631,7 @@
     "title": "Node policy: hide the node's name",
     "area": "nodes",
     "summary": "A node with hidden names shows other callers an opaque row instead of its label, entry names and notes. The node id is opaque and fixed when the node is created.",
-    "where": "App: New node dialog > 'Hide this node's name' (Pro). CLI: credmgr node policy --private-names",
+    "where": "App: New node dialog > 'Hide this node's name'. CLI: credmgr node policy --private-names",
     "steps": [
       "Tick the option when creating the node, or run credmgr node policy <id> --reason \"why\" --private-names."
     ],
@@ -1115,10 +1115,10 @@
     "title": "Remove an entry (soft delete)",
     "area": "entries",
     "summary": "Removing hides the entry from lists and search at once and keeps it, sealed, for seven days, when Undo can bring it back. After seven days it is deleted for good.",
-    "where": "App: entry detail > Remove…, then Undo in the node's list or Restore in Settings > Audit. CLI: credmgr rm <name>",
+    "where": "App: entry detail > Remove…, then Undo in the node's list or Restore in Settings > Activity. CLI: credmgr rm <name>",
     "steps": [
       "In the app, open the entry, choose Remove… and confirm with Remove entry.",
-      "To bring it back, choose Undo on the bar in the node's list, or Restore under removed in the last 7 days in Settings > Audit. If another entry has taken the name, choose Restore as a copy.",
+      "To bring it back, choose Undo on the bar in the node's list, or Restore under removed in the last 7 days in Settings > Activity. If another entry has taken the name, choose Restore as a copy.",
       "On the command line, run credmgr rm <name> --node <id>, and credmgr undo <audit id> --node <id> to bring it back inside seven days."
     ],
     "keywords": [
@@ -1515,7 +1515,7 @@
     "title": "Set up or replace the second factor",
     "area": "two-factor",
     "summary": "Enrolling gives the vault a second factor: the broker will not unlock without a fresh code from your authenticator. The QR code is drawn locally. After you confirm one code, ten recovery codes are shown once. Replacing a confirmed factor needs a fresh code from the current one first (unlock again, then do it within five minutes).",
-    "where": "App: Settings > Security > Two-factor gate. CLI: credmgr gate enroll",
+    "where": "App: Settings > Security > Two-factor login. CLI: credmgr gate enroll",
     "steps": [
       "Choose Enrol (or Replace).",
       "Scan the QR code and enter one code.",
@@ -1576,6 +1576,30 @@
     "status": "built",
     "cli": null,
     "broker_op": "vault.gate_enroll_confirm",
+    "mcp_tool": null,
+    "agent_access": "human only"
+  },
+  {
+    "id": "gate-turn-off",
+    "title": "Turn two-factor login off",
+    "area": "two-factor",
+    "summary": "After this your passphrase, or Touch ID if you use it, opens the vault without a code. It needs a current code from your authenticator, and Touch ID where it is set up. A project's own second factor stays on. If the authenticator is lost, use Lost your authenticator? on the Lock screen instead.",
+    "where": "App: Settings > Security > Two-factor login > Turn off. CLI: credmgr gate remove",
+    "steps": [
+      "Choose Turn off.",
+      "Enter the current 6-digit code.",
+      "Confirm with Touch ID if asked."
+    ],
+    "keywords": [
+      "disable 2fa",
+      "turn off 2fa",
+      "remove two factor",
+      "no code",
+      "stop asking for code"
+    ],
+    "status": "built",
+    "cli": "credmgr gate remove",
+    "broker_op": "vault.gate_remove",
     "mcp_tool": null,
     "agent_access": "human only"
   },
@@ -1740,10 +1764,10 @@
     "id": "grant-revoke",
     "title": "See and revoke grants",
     "area": "grants",
-    "summary": "A grant lets one node see into another. The list shows from and to, the scope (read, reveal, notes), a reason and when it ends. Revoking closes it at once in both Lite and Pro mode, because revoking is safety.",
-    "where": "App: Settings > Grants > Revoke. CLI: credmgr grant ls, credmgr grant revoke <id>",
+    "summary": "A grant lets one node see into another. The list shows from and to, the scope (read, reveal, notes), a reason and when it ends. Revoking closes it at once, because revoking is safety.",
+    "where": "App: Settings > Projects > Revoke. CLI: credmgr grant ls, credmgr grant revoke <id>",
     "steps": [
-      "Open Settings > Grants.",
+      "Open Settings > Projects.",
       "Choose Revoke on the row."
     ],
     "keywords": [
@@ -1764,9 +1788,9 @@
     "title": "List grants",
     "area": "grants",
     "summary": "Shows every grant: from and to, scope, reason and when it ends. Grants made elsewhere appear here even though this build cannot create one.",
-    "where": "App: Settings > Grants. CLI: credmgr grant ls",
+    "where": "App: Settings > Projects. CLI: credmgr grant ls",
     "steps": [
-      "Open Settings > Grants, or run credmgr grant ls."
+      "Open Settings > Projects, or run credmgr grant ls."
     ],
     "keywords": [
       "grants list",
@@ -1784,7 +1808,7 @@
     "title": "Create a grant",
     "area": "grants",
     "summary": "The dialog takes a from-node, a to-node, what to allow (read, reveal values, notes) and a reason of at least eight characters. Creating a grant widens a boundary, so it needs your authenticator code (when the vault has a second factor) as well as Touch ID, and then writes the grant; with no Touch ID set up the broker refuses with presence_required and nothing changes. A grant to a whole project expires only if you say so; a grant to a single entry must expire, at most 90 days ahead (the command line offers 30 days). Grants made elsewhere are listed and can be revoked.",
-    "where": "App: node menu > Grant access; Settings > Grants > + New grant (Pro); drag one node onto another. CLI: credmgr grant <from> --to <node> [--entry <id>] --scope read --reason \"...\" [--expires-in-days <n>]",
+    "where": "App: node menu > Grant access; Settings > Projects > + New grant; drag one node onto another. CLI: credmgr grant <from> --to <node> [--entry <id>] --scope read --reason \"...\" [--expires-in-days <n>]",
     "steps": [
       "If the vault has a second factor, give a fresh code first (unlock again, or credmgr gate verify).",
       "The dialog validates your input, asks for Touch ID and shows the result."
@@ -1830,7 +1854,7 @@
     "title": "Remove (seal) a node",
     "area": "sealing",
     "summary": "Removing a node never deletes it. Its entries are re-encrypted to the Orphaned node's key, names stay visible and values become human-only. You type the node name to confirm. A node that still has sub-nodes cannot be sealed until they are sealed; Global cannot be sealed.",
-    "where": "App: node menu > Remove node; Settings > Nodes > Remove (Pro). CLI: credmgr node seal <name>",
+    "where": "App: node menu > Remove node; Settings > Projects > Remove. CLI: credmgr node seal <name>",
     "steps": [
       "Choose Remove node.",
       "Type the node name.",
@@ -1854,9 +1878,9 @@
     "title": "Restore a sealed node",
     "area": "sealing",
     "summary": "A sealed node can be restored byte for byte for seven days, across restarts. After that restore is refused (archive_expired). Work folders another node has claimed since are not restored.",
-    "where": "App: Settings > Nodes > Sealed nodes > Restore node (Pro). CLI: credmgr node restore <name>",
+    "where": "App: Settings > Projects > Sealed nodes > Restore node. CLI: credmgr node restore <name>",
     "steps": [
-      "Open Settings > Nodes.",
+      "Open Settings > Projects.",
       "Choose Restore node on the sealed row."
     ],
     "keywords": [
@@ -1897,10 +1921,10 @@
     "id": "audit-view",
     "title": "The audit trail",
     "area": "audit",
-    "summary": "Every request the broker decides, allowed or denied, is recorded in a hash-chained log. The Audit screen lists newest first: time, action, what it touched and who. An agent sees a redacted feed of id, action, time and actor, never values. Audit is a Pro-mode screen.",
-    "where": "App: Settings > Audit (Pro). CLI: credmgr audit [--limit N]",
+    "summary": "Every request the broker decides, allowed or denied, is recorded in a hash-chained log. The Audit screen lists newest first: time, action, what it touched and who. An agent sees a redacted feed of id, action, time and actor, never values.",
+    "where": "App: Settings > Activity. CLI: credmgr audit [--limit N]",
     "steps": [
-      "Open Settings > Audit.",
+      "Open Settings > Activity.",
       "Choose Refresh."
     ],
     "keywords": [
@@ -1923,9 +1947,9 @@
     "title": "Open the full audit record",
     "area": "audit",
     "summary": "Clicking a row asks for the full, unredacted record, after Touch ID. The app shows a one-line summary of it. With no Touch ID set up the broker refuses and the app says so.",
-    "where": "App: Settings > Audit > click a row (asks for Touch ID)",
+    "where": "App: Settings > Activity > click a row (asks for Touch ID)",
     "steps": [
-      "Open Settings > Audit.",
+      "Open Settings > Activity.",
       "Click a row.",
       "Approve Touch ID."
     ],
@@ -2016,8 +2040,8 @@
     "id": "backup-retention",
     "title": "Backup retention",
     "area": "backup",
-    "summary": "Keeps the 14 or 30 most recent archives. Shown in Pro mode.",
-    "where": "App: Settings > Backup > Retention (Pro)",
+    "summary": "Keeps the 14 or 30 most recent archives.",
+    "where": "App: Settings > Backup > More options > Retention",
     "steps": [
       "Pick 14 or 30 archives."
     ],
@@ -2082,7 +2106,7 @@
     "title": "Tidy up (the doctor's scan of your entries)",
     "area": "entries",
     "summary": "Scans the vault for entries that share a value, near-identical names, entries in Global named for one project, weak passwords, values stored as the wrong kind (a whole otpauth:// link as a password, a live key in a test project), and entries that are expired, about to expire or not rotated for a year. It never shows a value: shared values are found inside the broker with a key made for that one scan and thrown away after it. It changes nothing. Where moving an entry fixes a finding, Move to <project> opens the entry's Move dialog with that project chosen, and the move asks for Touch ID as always. Nodes it could not read (locked, or waiting for their own second factor) are listed. Your login only; no agent can run it.",
-    "where": "App: Settings > Maintenance > Tidy up…, or Operations (Cmd+Shift+O) > Tidy up. CLI: credmgr doctor --scan",
+    "where": "App: Settings > Backup > More options > Tidy up…, or Operations (Cmd+Shift+O) > Tidy up. CLI: credmgr doctor --scan",
     "steps": [
       "In the app, open Tidy up and read the findings by kind; each says what to do.",
       "Choose Move to <project> on a finding to move that entry; after the move the scan runs again.",
@@ -2138,9 +2162,9 @@
     "title": "Rotate the root key",
     "area": "backup",
     "summary": "Replaces the root key every other key is wrapped under, gives every project a new key (everything it holds is re-sealed, in the same crash-safe step), replaces the key of the sealed copies of removed projects, and issues a new recovery code. A copy of the vault from before the rotation opens nothing written after it. It takes time in proportion to the number of entries. It asks for the vault passphrase again, a fresh second factor (when one is on) and Touch ID; with no Touch ID set up the broker refuses and nothing changes. If Touch ID unlock is on it is re-sealed to the same Mac key. The command line has no command for it. A Touch ID unlock set up in 2.0.0-beta.1 (before version 2.0.0-rc.2) must be turned off and on again first: the rotation refuses to seal the new key to an unlock file it cannot authenticate.",
-    "where": "App: Settings > Advanced > Rotate (Pro), or Operations",
+    "where": "App: Settings > Security > More options > Rotate, or Operations",
     "steps": [
-      "Open Settings > Advanced.",
+      "Open Settings > Security > More options.",
       "Choose Rotate and enter the vault passphrase.",
       "Approve Touch ID (and the second factor).",
       "Save the new recovery code."
@@ -2212,7 +2236,7 @@
     "id": "operations-panel",
     "title": "The Operations panel",
     "area": "backup",
-    "summary": "A Pro-mode panel with Verify integrity, Doctor, Doctor with purge, Back up vault, Rotate root key and Audit report. It shows each result in place.",
+    "summary": "A panel with Verify integrity, Doctor, Doctor with purge, Back up vault, Rotate root key and Audit report. It shows each result in place.",
     "where": "App: vault menu > Operations, or Cmd+Shift+O",
     "steps": [
       "Press Cmd+Shift+O."
@@ -2257,38 +2281,21 @@
     "id": "settings-open",
     "title": "Open Settings",
     "area": "settings",
-    "summary": "Settings is a panel with sections. Lite mode shows Security, Appearance, Backup, Mode, Grants and Games. Pro mode (the default) adds Nodes, Maintenance, Audit, Advanced and Operations.",
+    "summary": "Settings has six sections: Security, Agents, Projects, Appearance, Backup and Activity. Each shows its everyday controls; More options shows the rest. Something that needs your attention is always shown.",
     "where": "App: the gear in the header",
     "steps": [
       "Choose the gear.",
       "Pick a section on the left."
     ],
     "keywords": [
-      "preferences",
-      "options",
       "configuration",
-      "gear"
-    ],
-    "status": "built",
-    "cli": null,
-    "broker_op": null,
-    "mcp_tool": null,
-    "agent_access": "none"
-  },
-  {
-    "id": "mode-lite-pro",
-    "title": "Lite and Pro mode",
-    "area": "settings",
-    "summary": "Lite hides levers, never safety: backup, integrity checking and revoking a grant are available in both. Pro adds Nodes, creating grants, Maintenance, Audit, Advanced and the Operations panel. Switching is instant and never hides data.",
-    "where": "App: Settings > Mode",
-    "steps": [
-      "Choose Lite or Pro."
-    ],
-    "keywords": [
+      "gear",
       "lite",
+      "more options",
+      "options",
+      "preferences",
       "pro",
-      "simple mode",
-      "advanced mode"
+      "simple mode"
     ],
     "status": "built",
     "cli": null,
@@ -2350,10 +2357,10 @@
     "id": "setting-confirm-secrets-pro",
     "title": "Confirm every time, or only for high and critical secrets",
     "area": "settings",
-    "summary": "In Pro mode, Settings > Security has two more choices for Confirm before showing secrets. When to ask: once per trust window, or every time (each secret needs its own confirmation, so Touch ID asks once per reveal). Which secrets: all of them, or only entries whose sensitivity is high or critical (low and medium values show without asking). Under the second choice, lowering an entry's sensitivity out of high or critical also asks you to confirm. Making the rule ask less needs a fresh confirmation.",
-    "where": "App: Settings > Security (Pro mode) > When to ask, Which secrets",
+    "summary": "Settings > Security > More options has two more choices for Confirm before showing secrets. When to ask: once per trust window, or every time (each secret needs its own confirmation, so Touch ID asks once per reveal). Which secrets: all of them, or only entries whose sensitivity is high or critical (low and medium values show without asking). Under the second choice, lowering an entry's sensitivity out of high or critical also asks you to confirm. Making the rule ask less needs a fresh confirmation.",
+    "where": "App: Settings > Security > More options > When to ask, Which secrets",
     "steps": [
-      "Switch to Pro in Settings > Mode.",
+      "Open Settings > Security and choose More options.",
       "Open Settings > Security.",
       "Under Confirm before showing secrets choose When to ask and Which secrets."
     ],
@@ -2539,7 +2546,7 @@
     "title": "CredGames",
     "area": "extras",
     "summary": "Small local games for Graph mode, starting with CredPong. A game may read how many nodes the vault has and how many entries each holds, never a name, a field or a value. It writes nothing to the vault and has no network. Scores stay on this device.",
-    "where": "App: vault menu > Games, the rail's games button, or Settings > Games",
+    "where": "App: vault menu > Games, the rail's games button, or Settings > Appearance > More options",
     "steps": [
       "Open Games and choose Play."
     ],
@@ -3219,8 +3226,8 @@
     "id": "key-ops",
     "title": "Shortcut: Cmd+Shift+O Operations",
     "area": "shortcuts",
-    "summary": "Opens the Operations panel (Pro mode).",
-    "where": "App: anywhere in Pro mode",
+    "summary": "Opens the Operations panel.",
+    "where": "App: anywhere",
     "steps": [
       "Press Cmd+Shift+O."
     ],
@@ -3932,9 +3939,9 @@
     "title": "Audit summary for a period",
     "area": "audit",
     "summary": "Counts what happened in a period by action, actor and node, lists the denials by reason, counts the presence checks and says whether the log's hash chain still verifies. It never contains a value, an entry name or free text a person wrote.",
-    "where": "App: Settings > Audit report (Pro). CLI: credmgr audit report",
+    "where": "App: Settings > Activity > More options > Audit report. CLI: credmgr audit report",
     "steps": [
-      "In the app, open Settings > Audit report, choose the last 24 hours, 7, 30, 90 or 366 days, or two dates, and optionally one node, then Make report.",
+      "In the app, open Settings > Activity > More options, choose the last 24 hours, 7, 30, 90 or 366 days, or two dates, and optionally one node, then Make report.",
       "On the command line, run credmgr audit report --days 30, or --from and --to dates."
     ],
     "keywords": [

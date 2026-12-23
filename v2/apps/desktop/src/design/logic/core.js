@@ -46,9 +46,9 @@ class Component extends DCLogic {
     screen:'boot', lockStep:LOCK_PHRASE, twofa:'', view:'graph', selected:'global', openEntry:null, notice:null, fieldErrors:{},
     passInput:'', recoverPass:'', recoverCode:'', lockNote:'', lockRetryAt:0, lockBusy:false, lockWait:false,
     railOpen:false, inspOpen:false, aboutTab:'main',
-    mode:null, theme:null, colour:null, hue:198, intensity:32, greyscale:null,
+    theme:null, colour:null, hue:198, intensity:32, greyscale:null,
     vaultLocked:false /* never true once wired: a locked vault is the Lock screen. Kept until the screens that still read it drop their locked variants */, searchQ:'', searchOpen:false, vaultMenu:false,
-    hover:null, ctx:null, dialog:null, overlay:null, setSection:'security',
+    hover:null, ctx:null, dialog:null, overlay:null, setSection:'security', setMore:null, gateOff:null,
     reveals:{}, copied:{}, tick:0,
     addNode:'global', addName:'', addMode:'single', singleFields:[{label:'',value:''}], bulkText:'', splitSegs:false, typeOverrides:{}, entryTypeOverride:null, preview:null,
     fieldMenu:null, fieldForm:null, aliasForm:null, importForm:null, addSimilar:null, expiryForm:null, moveForm:null, rotateForm:null, removeForm:null, removedUndo:null, restoreClash:null, restoreForm:null, nodeFilter:'', nodeFind:null, tagFilter:null, auditReport:null, tidy:null, entryTab:null, historyView:null,
@@ -68,7 +68,6 @@ class Component extends DCLogic {
     pack:null, flourishOn:false, donateToastOpen:false, donateView:'main', donateCode:'', donateCodeErr:false, donateCodeOk:false, donateNoCrypto:false, donateMs:null
   };
   eff(){ const s=this.state,p=this.props; return {
-    mode: s.mode ?? p.mode ?? 'pro',
     theme: s.theme ?? p.theme ?? 'dark',
     colour: s.colour ?? (p.colourOn?'on':'off'),
     greyscale: s.greyscale ?? p.greyscale ?? false,
@@ -184,7 +183,7 @@ class Component extends DCLogic {
       if(bare&&(e.key==='t'||e.key==='T')){this.setState(st=>({view:st.view==='graph'?'tree':'graph'}));}
       if(bare&&(e.key==='n'||e.key==='N')){const n=this.node(this.state.selected); this.openAddDlg(n?n.id:'global');}
       if(bare&&(e.key==='e'||e.key==='E')){this.setState(st=>({entriesMode:st.entriesMode==='all'?'selected':'all'}),()=>{this.buildEntryNodes();this.renderGraph();});}
-      if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='o'){e.preventDefault();if(this.eff().mode==='pro')this.setState({overlay:'ops'});}
+      if((e.metaKey||e.ctrlKey)&&e.shiftKey&&e.key.toLowerCase()==='o'){e.preventDefault();this.setState({overlay:'ops'});}
     };
     window.addEventListener('keydown',this.keyH);
     this.timer=setInterval(()=>{ const s=this.state;
@@ -257,7 +256,6 @@ class Component extends DCLogic {
   rvBase(){
     const s=this.state, e=this.eff(), v=this.vault;
     const sel=s.selected==='__orphan'?null:this.node(s.selected);
-    const isPro=e.mode==='pro', isLite=!isPro;
     const set=(o)=>()=>this.setState(o);
     const now=Date.now();
     // grant dialog
@@ -268,16 +266,15 @@ class Component extends DCLogic {
     this._cosmFx=this.cosmEff();
     const cosm=this._cosmFx;
     const pend=v.pending||[], pendN=pend.length;
-    return {s, e, v, sel, isPro, isLite, set, now, g, gErrs, nodeOpts, btn, cosm, pend, pendN};
+    return {s, e, v, sel, set, now, g, gErrs, nodeOpts, btn, cosm, pend, pendN};
   }
   rvCommon(c){
-    const {isPro, set} = c;
+    const {set} = c;
     return {
       stop:(ev)=>ev.stopPropagation(),
       closeDialog:set({dialog:null,aboutTab:'main'}),
       scrimClose:set({dialog:null,overlay:null,aboutTab:'main'}),
       closeOverlay:set({overlay:null}),
-      isPro,
     };
   }
   renderVals(){

@@ -396,6 +396,11 @@
       "agent_reach": "human_only",
       "summary": "Reset the second factor with the passphrase and the root recovery code. Never unlocks. Refused to agents, as vault.recover is."
     },
+    "vault.gate_remove": {
+      "capability": "admin",
+      "agent_reach": "human_only",
+      "summary": "Turn the vault's second factor off. Owner only: a fresh code, and Touch ID where it is set up."
+    },
     "vault.gate_verify": {
       "capability": "none (a code)",
       "agent_reach": "bootstrap",

@@ -232,8 +232,8 @@ fn the_bridge_covers_every_op_the_broker_dispatches_and_nothing_else() {
     dispatched.dedup();
     assert_eq!(
         dispatched.len(),
-        111,
-        "parsed {} distinct top-level arms out of ops.rs, expected the 111 that \
+        112,
+        "parsed {} distinct top-level arms out of ops.rs, expected the 112 that \
          tools/corpus_check.py::broker_ops reports — either the broker grew an op (wire it, \
          then update this number and that tool's expectation together) or this parser broke",
         dispatched.len()
@@ -241,8 +241,8 @@ fn the_bridge_covers_every_op_the_broker_dispatches_and_nothing_else() {
     // The raw-arm miscount, pinned so nobody re-derives 54 as the op count from this file.
     assert_eq!(
         match_arm_labels(&ops_rs).len(),
-        112,
-        "111 ops (76 + the 8 settings.* of ADR-155 + the 7 quick wins of ADR-156 + entry.move of ADR-158 + vault.doctor_scan of ADR-161 + vault.recover of ADR-163 + the 4 agent.token_* of ADR-164 + the 3 keystore.* of ADR-165 + entry.tag_set of ADR-167 + the 8 merge.* of ADR-168 + vault.doctor_apply of ADR-169) + 1 nested entry.undo arm (entry.remove; the multi-pattern entry.rotate | \
+        113,
+        "112 ops (76 + the 8 settings.* of ADR-155 + the 7 quick wins of ADR-156 + entry.move of ADR-158 + vault.doctor_scan of ADR-161 + vault.recover of ADR-163 + the 4 agent.token_* of ADR-164 + the 3 keystore.* of ADR-165 + entry.tag_set of ADR-167 + the 8 merge.* of ADR-168 + vault.doctor_apply of ADR-169 + vault.gate_remove of ADR-191) + 1 nested entry.undo arm (entry.remove; the multi-pattern entry.rotate | \
          field.* arm has no `=>` after its first label and is not counted)"
     );
 

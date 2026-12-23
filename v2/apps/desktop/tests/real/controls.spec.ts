@@ -207,7 +207,7 @@ test.describe("sealing a node", () => {
     const dlg = await openSeal(app, "Atlas");
     await dlg.getByRole("button", { name: "Seal node" }).click();
     expect(app.frames("node.seal").map((f) => f.params)).toEqual([{ node: "atlas" }]);
-    await expect(notice(app, "Node “atlas” sealed. Restore it from Settings → Nodes within 7 days.")).toBeVisible();
+    await expect(notice(app, "Node “atlas” sealed. Restore it from Settings → Projects within 7 days.")).toBeVisible();
     await expect(page.locator(".cm-rail .k-tree-row", { hasText: "Atlas" })).toHaveCount(0);
     await app.oracle.login();
     // the node is gone from the ordinary view, and Orphaned is native + presence only (R0): an ordinary login cannot even list it, and

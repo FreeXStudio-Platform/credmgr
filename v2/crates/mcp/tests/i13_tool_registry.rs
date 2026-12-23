@@ -276,6 +276,7 @@ fn the_owner_ops_added_in_two_point_oh_are_forbidden() {
         "node.gate_enroll_confirm",
         "node.gate_verify",
         "node.gate_remove",
+        "vault.gate_remove",
     ] {
         assert!(FORBIDDEN_OPS.contains(&op), "{op} must be forbidden");
         assert!(

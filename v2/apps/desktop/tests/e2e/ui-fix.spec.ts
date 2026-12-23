@@ -112,7 +112,7 @@ test.describe("a write whose re-read fails", () => {
     await dlg.getByLabel("type the node name to confirm").fill("beacon");
     await broker.script("graph_snapshot", { error: { code: "internal" } });
     await dlg.getByRole("button", { name: "Seal node" }).click();
-    await expect(notice(app)).toContainText("Node “beacon” sealed. Restore it from Settings → Nodes within 7 days. The screen could not be refreshed (internal); reload to see it.");
+    await expect(notice(app)).toContainText("Node “beacon” sealed. Restore it from Settings → Projects within 7 days. The screen could not be refreshed (internal); reload to see it.");
     expect((await broker.calls("node_seal")).length).toBe(1);
 
     // the session still remembers the seal, so Restore is offered; its re-read fails too
@@ -272,7 +272,7 @@ test.describe("second factor in Settings → Security", () => {
     const broker = (await app.open({ broker: { locked: false } }))!;
     await expect(app.screen("S1 Main")).toBeVisible();
     await openSettings(app, "Security");
-    await expect(page.locator(".cm-settings .k-chip", { hasText: "not confirmed" })).toBeVisible();
+    await expect(app.screen("S12j Two-factor login").locator(".k-chip")).toHaveText("not confirmed"); // this window opened on an unlocked vault, so no login has shown it either way
 
     await page.getByRole("button", { name: "Set up…" }).click();
     const dlg = gateDialog(app);
@@ -309,7 +309,7 @@ test.describe("second factor in Settings → Security", () => {
     await expect(dlg).toBeHidden();
     await expect(notice(app)).toContainText("Second factor set up. The vault now asks for a code at every unlock.");
     await openSettings(app, "Security"); // the chip says what the session now knows
-    await expect(page.locator(".cm-settings .k-chip", { hasText: "enrolled" })).toBeVisible();
+    await expect(app.screen("S12j Two-factor login").locator(".k-chip")).toHaveText("on");
     await expect(page.getByRole("button", { name: "Replace…" })).toBeVisible();
 
     // nothing of it is left: not the codes, not the key, not the QR, in the page, the logic's state, the view or storage
@@ -363,7 +363,7 @@ test.describe("second factor in Settings → Security", () => {
     const broker = (await app.open({ broker: { locked: true, gate: true } }))!;
     await unlockWithGate(app);
     await openSettings(app, "Security");
-    await expect(page.locator(".cm-settings .k-chip", { hasText: "enrolled" })).toBeVisible();
+    await expect(app.screen("S12j Two-factor login").locator(".k-chip")).toHaveText("on");
 
     // the login's code opened a five-minute window; once it is over the broker wants a fresh code first (two_factor_required),
     // and the dialog says exactly how to get one
@@ -451,6 +451,48 @@ test.describe("second factor in Settings → Security", () => {
     const dump = await everything(app);
     expect(dump).not.toContain(RC1);
     expect(dump).not.toContain("JBSWY3DPEHPK3PXP");
+  });
+
+  test("Turn off: a wrong code is refused and leaves it on; the right one turns it off, and the next unlock asks for the passphrase alone", async ({ app }) => {
+    const { page } = app;
+    await app.open({ broker: { locked: true, gate: true } });
+    await page.locator('input[type="password"]').fill(FIXTURE_PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await page.getByPlaceholder("______").fill(FIXTURE_GATE_CODE);
+    await expect(app.screen("S1 Main")).toBeVisible();
+    const broker = app.broker!;
+    await openSettings(app, "Security");
+    const row = app.screen("S12j Two-factor login");
+    await row.getByRole("button", { name: "Turn off…" }).click();
+    const dlg = app.screen("Turn off two-factor login");
+    await expect(dlg.getByRole("button", { name: "Turn off", exact: true })).toBeDisabled();
+
+    await dlg.getByLabel("current authenticator code").fill("000000");
+    await dlg.getByRole("button", { name: "Turn off", exact: true }).click();
+    await expect(dlg.getByRole("alert")).toHaveText("That code was not accepted. Try the next one.");
+    await expect(dlg.getByLabel("current authenticator code")).toHaveValue("");
+    expect(await broker.calls("vault_gate_remove")).toEqual([]);
+
+    // Cancel changes nothing and forgets what was typed
+    await dlg.getByLabel("current authenticator code").fill("111111");
+    await dlg.getByRole("button", { name: "Cancel" }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(row.locator(".k-chip")).toHaveText("on");
+    await row.getByRole("button", { name: "Turn off…" }).click();
+    await expect(dlg.getByLabel("current authenticator code")).toHaveValue("");
+
+    await dlg.getByLabel("current authenticator code").fill(FIXTURE_GATE_CODE);
+    await dlg.getByRole("button", { name: "Turn off", exact: true }).click();
+    await expect(dlg).toHaveCount(0);
+    await expect(row.locator(".k-chip")).toHaveText("off");
+    expect(await broker.calls("vault_gate_remove")).toHaveLength(1);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "vault menu" }).click();
+    await page.locator(".cm-vaultmenu button", { hasText: "Lock vault" }).click();
+    await expect(app.screen("S16 Lock screen")).toBeVisible();
+    await page.locator('input[type="password"]').fill(FIXTURE_PASSPHRASE);
+    await page.getByRole("button", { name: "Unlock", exact: true }).click();
+    await expect(app.screen("S1 Main")).toBeVisible();
   });
 
   test("after the lost-authenticator reset the notice's pointer is true: Settings → Security has a Set up… that works", async ({ app }) => {

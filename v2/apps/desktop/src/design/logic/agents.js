@@ -408,6 +408,9 @@ export const agentsMethods = {
       atErr:s.atError||'',
       atEmpty:!!at&&!s.atLoading&&atRows.length===0,
       atRows,
+      // tokens that exist, and a list that could not be read, are shown in plain sight; an empty list waits under More options
+      atAttention:atRows.length>0||!!s.atError,
+      atQuiet:!(atRows.length>0||!!s.atError),
       atCount:at?atRows.length+' of '+at.max+' live':'',
       openAgentToken:()=>this.openAgentTokenDlg(),
       dlgAgentToken:s.dialog==='agentToken'&&!!af,

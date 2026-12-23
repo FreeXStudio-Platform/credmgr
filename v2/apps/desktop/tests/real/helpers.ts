@@ -2,6 +2,7 @@
  * What a person does in the app, as functions, found by role, label or visible text (so a restyle does not break the journeys).
  * These drive the REAL UI; none of them reaches into the page's state or the shim.
  */
+import { goToSection } from "../settings-sections";
 import { expect, type Locator, type RealApp } from "./harness";
 
 export const MASK = "••••••••••••";
@@ -154,7 +155,7 @@ export async function openSettings(app: RealApp, section?: string): Promise<Loca
     await app.page.getByRole("button", { name: "settings", exact: true }).click();
     await expect(app.screen("S12 Settings")).toBeVisible();
   }
-  if (section) await app.page.locator(".cm-settings > div:first-child > button", { hasText: section }).first().click();
+  if (section) await goToSection(app.page, section);
   return app.screen("S12 Settings");
 }
 

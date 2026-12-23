@@ -497,6 +497,12 @@ async fn hand_agent_token_to_clipboard(
             object.insert("copied".into(), Value::Bool(true));
             object.insert("clearAfterSeconds".into(), json!(clipboard.ttl().as_secs()));
         }
+        // A rotation already put the new secret in the token file its assistant reads: that assistant holds it, so
+        // a copy that failed (or was cancelled by a lock) revokes nothing.
+        Err(_) if object.get("tokenFileUpdated") == Some(&Value::Bool(true)) => {
+            object.insert("copied".into(), Value::Bool(false));
+            object.insert("revoked".into(), Value::Bool(false));
+        }
         Err(_) => {
             // Nobody holds the secret now; a live token no one has is only a risk.
             let id = object.get("id").cloned();
@@ -559,6 +565,17 @@ pub async fn agent_token_rotate_at(
         Value::Object(params),
     )
     .await?;
+    let mut value = value;
+    // The old secret is dead now: a client connected through this Mac's token file needs the new one in it.
+    let refreshed = value["token"]
+        .as_str()
+        .map(|bearer| credmgr_paths::agent_token_file::refresh(&id, bearer));
+    if let (Some(refreshed), Some(object)) = (refreshed, value.as_object_mut()) {
+        object.insert("tokenFileUpdated".into(), json!(refreshed == Ok(true)));
+        if let Err(why) = refreshed {
+            object.insert("tokenFileError".into(), json!(why));
+        }
+    }
     hand_agent_token_to_clipboard(session, clipboard, ticket, socket, value).await
 }
 
@@ -1679,6 +1696,10 @@ bridge_ops! {
         code: String => "code",
     }
 
+    /// Turn the vault's two-factor off (ADR-191): a fresh code first (`vault_gate_verify`, else
+    /// `two_factor_required`), and Touch ID where it is set up. Answers `{removed: true}`.
+    vault_gate_remove / vault_gate_remove_at => "vault.gate_remove" {}
+
     /// The last door (ADR-064, `07_TWO_FACTOR.md §4`): the vault passphrase
     /// **and** the printed root recovery code together reset a lost gate.
     /// Answers `{gateReset}`; it does not unlock — the screen then calls
@@ -2509,15 +2530,15 @@ mod tests {
     #[test]
     fn the_bridge_names_one_command_per_distinct_op() {
         let all: Vec<&BridgedOp> = bridged().collect();
-        assert_eq!(all.len(), 111, "HAND_WRITTEN (11) + TABLE (100)");
+        assert_eq!(all.len(), 112, "HAND_WRITTEN (11) + TABLE (101)");
         let mut ops: Vec<&str> = all.iter().map(|b| b.op).collect();
         ops.sort_unstable();
         ops.dedup();
-        assert_eq!(ops.len(), 111, "no op is bridged twice");
+        assert_eq!(ops.len(), 112, "no op is bridged twice");
         let mut commands: Vec<&str> = all.iter().map(|b| b.command).collect();
         commands.sort_unstable();
         commands.dedup();
-        assert_eq!(commands.len(), 111, "no command name is used twice");
+        assert_eq!(commands.len(), 112, "no command name is used twice");
     }
 
     #[test]

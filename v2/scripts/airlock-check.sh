@@ -40,8 +40,8 @@ if nm_out="$(nm -C "$DAEMON" 2>/dev/null || nm "$DAEMON" 2>/dev/null)"; then
   # symbol, and every library in LIBS_RE below, still fails.
   unix_addrs="$(printf '%s\n' "$nm_out" | awk '/std::os::unix::net::/ {print $1}' | sort -u)"
   named="$(printf '%s\n' "$nm_out" | grep -E "$SYMBOLS_RE" || true)"
-  hits="$(printf '%s\n' "$named" | awk -v unix="$unix_addrs" '
-      BEGIN { n = split(unix, a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") u[a[i]] = 1 }
+  hits="$(printf '%s\n' "$named" | UNIX_ADDRS="$unix_addrs" awk '
+      BEGIN { n = split(ENVIRON["UNIX_ADDRS"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") u[a[i]] = 1 }
       NF && !($1 in u)' | head -5)"
   [ -z "$hits" ] || fail "credmgrd links network or TLS code:
 $hits"

@@ -566,8 +566,8 @@ pub(super) fn audit_report(
         if let Some(n) = &r.node_id {
             by_node.entry(n.clone()).or_default().add(decision);
         }
-        // Only actions that need a presence proof **every** time count as uses: `node.policy` and
-        // `maintenance.doctor` ask for one only for a widening / a rebuild, which a record cannot tell apart.
+        // Only actions that need a presence proof **every** time count as uses: `node.policy`,
+        // `maintenance.doctor` and `vault.gate_remove` ask for one only sometimes, which a record cannot tell apart.
         let presence_op = PRESENCE_EVERY_TIME.contains(&r.action.as_str());
         if presence_op && decision == Some("allow") {
             presence_uses += 1;

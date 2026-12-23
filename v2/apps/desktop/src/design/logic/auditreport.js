@@ -7,6 +7,7 @@
    The owner's login only; the broker allows at most 366 days.  A range is either the last N days or two calendar dates read in UTC (the
    start of `from`'s day to the end of `to`'s), as `credmgr audit report --from/--to` reads them. */
 
+import { sectionOf } from "./sections.js";
 import { read } from "../../vault/index";
 import { parseDay, utcDay } from "./history.js";
 
@@ -66,7 +67,7 @@ export const auditReportMethods = {
     const nodeOpts = [{ id: '', label: 'every node' }].concat((v.nodes || []).map((n) => ({ id: n.id, label: n.label })));
     const row = (x, key) => ({ name: key, count: String(x.count), allow: String(x.allow), deny: String(x.deny), denyColor: x.deny ? 'var(--danger-fg)' : 'var(--mute)' });
     return {
-      setReport: !!c.isPro && s.setSection === 'report',
+      setReport: sectionOf(s).section === 'activity' && sectionOf(s).more,
       arRange: f.range,
       arRangeOpts: rangeOpts,
       onArRange: (ev) => this.setAuditReport({ range: ev.target.value, err: '' }),

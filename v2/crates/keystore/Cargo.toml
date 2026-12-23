@@ -35,9 +35,9 @@ base64 = "0.22"
 # which requires Cargo's edition2024 feature, unavailable below Rust 1.85.
 base64ct = "=1.6.0"
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc", "getrandom"] }
-credmgr-core = { path = "../core", version = "2.9.1" }
+credmgr-core = { path = "../core", version = "2.10.0" }
 # X04: the one implementation of the state-folder rules (default dir, file names).
-credmgr-paths = { path = "../paths", version = "2.9.1" }
+credmgr-paths = { path = "../paths", version = "2.10.0" }
 hkdf = "0.12"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }

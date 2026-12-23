@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: revised 2026-11-08 for ADR-150 (reveal confirmation); awaiting re-verification. Earlier: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-12-23 for ADR-191; corrected 2026-11-27 (register row D22: counts, retention, scope and status marks brought into line with the code, no decision changed); earlier note: revised 2026-11-08 for ADR-150 (reveal confirmation); awaiting re-verification. Earlier: edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21). The previous stamp (Approved With Known Risks @ d15a5c7, pass 2,
      reconciled 2026-08-10 under ADR-052) had drifted and was invalid: the body was edited after
      the commit it named. This rewrite invalidates it again by construction. Every claim below
@@ -83,7 +83,7 @@ last_reviewed: 2026-08-19
 Current counts, computed from code and checked by `python3 -m tools.corpus_check counts`:
 
 <!-- counts:begin -->
-broker ops: 111 · MCP tools: 22 · error codes: 28 · highest ADR: 190
+broker ops: 112 · MCP tools: 22 · error codes: 28 · highest ADR: 191
 <!-- counts:end -->
 
 ---
@@ -654,7 +654,7 @@ bullets below are the reasons; the code list is the whole set.
   widen, narrow or renew — not even a narrower one, not even its own. The broker refuses all four to `Origin::Agent`
   as well.
 - **No 2FA gate change and no directory binding.** `vault.gate_enroll_begin`,
-  `vault.gate_enroll_confirm`, `vault.gate_recover` and `node.set_workdirs` are on the forbidden
+  `vault.gate_enroll_confirm`, `vault.gate_remove`, `vault.gate_recover` and `node.set_workdirs` are on the forbidden
   list (ADR-064, ADR-066): resetting or replacing the gate, and re-pointing the directories that
   scope every agent launched in them, are policy changes. `vault.gate_recover` needs no login, so,
   like `vault.recover`, the broker also refuses an agent token or a call from inside a registered
@@ -759,7 +759,7 @@ level, and no guidance field.
 `18_ENDPOINT_INDEX.md` maps V1's surface onto V2's and is the index. This section is the
 inventory: what the broker dispatches, what it refuses, and what the finished surface will be.
 
-### 4.1 Built and reachable — 111 operations
+### 4.1 Built and reachable — 112 operations
 
 | Namespace | Operations |
 |---|---|
@@ -848,6 +848,7 @@ costs a fresh second factor answers `two_factor_required {challenge:"totp", scop
 | `node.gate_enroll_begin` | `{node}` — owner, `admin` on the node; not `global` / `orphan`. A gate already in force needs its own code, fresh. | `{"node","otpauthUri"}` |
 | `node.gate_enroll_confirm` | `{node, code}` | `{"node","recoveryCodes":[10]}` once; `gate_not_enrolling` / `gate_verification_failed` as for the vault's. |
 | `node.gate_verify` | `{node, code}` — owner session; shares the unlock backoff | `{"node","elevated":true,"expiresIn":300}`; `malformed_request` "has no second factor of its own" when there is none. The window opens that node only. Written through to disk (ADR-148): a spent recovery code and the TOTP replay floor survive a restart. |
+| `vault.gate_remove` (ADR-191) | `{}` + a fresh vault code + presence where a presence key is enrolled; `malformed_request` when no second factor is enrolled | `{"removed":true}` |
 | `node.gate_remove` | `{node}` + fresh own code + presence; **or** `{node, passphrase, recoveryCode}` (the last door; shares the backoff) | `{"node","removed":true}` |
 
 A node with a confirmed gate of its own changes `entry.reveal`, `totp.code`, `entry.get`, `search`, `search.content`,

@@ -26,7 +26,8 @@ The table is newest first (the version sections below run oldest first, with `[U
 
 | When | Version | What landed |
 |---|---|---|
-| 2026-12-15 | `2.9.1` (this release, unsigned) | A dependency patch to the desktop app: two advisories fixed (cookie, url) and a yanked crate replaced; the desktop app's dependencies are now checked in CI like the rest. No change to the vault, the broker or any file format. |
+| 2026-12-23 | `2.10.0` (this tree, unsigned; not released yet) | Two-factor login can be turned off (ADR-191). Settings has six sections instead of thirteen, one "More options" button in each and no Lite or Pro mode; the integrity check runs by itself. Long project names work. Rotating an agent token keeps its agent connected. |
+| 2026-12-15 | `2.9.1` (published as a GitHub pre-release, unsigned) | A dependency patch to the desktop app: two advisories fixed (cookie, url) and a yanked crate replaced; the desktop app's dependencies are now checked in CI like the rest. No change to the vault, the broker or any file format. |
 | 2026-12-04 | `2.9.0` (published 2026-12-15 as a GitHub pre-release, unsigned) | One minor version per feature batch (ADR-189, ADR-190). `credmgr unlock` stops printing a login: `credmgr session -- <command>` or `unlock --export`, bound to this terminal (X08, ADR-184); agent tokens can be kept on disk once format 3 lands (X07, ADR-184); a locked Mac screen locks the vault (X09, ADR-188, macOS helper); the IPC crate, one folder-rules crate, per-OS clipboard and machine-lock seams, a Windows and Linux arm64 compile check, older-vault upgrade fixtures and a cross-OS journey harness (X03, X04, X05, X06, X13, X14, T12). |
 | 2026-11-21 | `2.8.0` (was `2.0.0-rc.3`; never published) | The wiring and isolation audit (no serious finding; a project-existence leak in search, the socket folder mode and the MCP forbidden list fixed, agents limited to their own project's settings); the operator's thirty decisions (ADR-174): sharing needs the authenticator code and single-entry shares expire within 90 days, rotating the root key re-keys every project, machine-lock rules (backups open anywhere, no Time Machine, no synced folders, Touch ID or code to lock), agents see tags in lists, read-only notes for agents, project logins bound to their folder. |
 | 2026-11-20 | `2.7.0` (was `2.0.0-rc.2`; never published) | Forgot your passphrase? Open the vault with the recovery code, from the Lock screen or `credmgr recover` (ADR-163); the machine lock, which ties the passphrase to this Mac (ADR-165); node-scoped agent tokens for AI assistants, the secret shown once (ADR-164); the Mac App Store edition behind a build feature, not submitted (ADR-162); restore from a backup in the app (ADR-166) and the rc.2 app controls. |
@@ -44,13 +45,56 @@ The table is newest first (the version sections below run oldest first, with `[U
 | 2026-08-16 | `2.0.0-alpha.2` | Phase 8 adversarial audit. |
 | 2026-08-05 to 08-10 | `2.0.0-alpha.1` | The Rust backend: core, keystore, store, broker, CLI, MCP (Phases 0 to 5 and 7). |
 
-**Coming next, in order and without dates.** `2.9.1` is this tree (unsigned, not notarised; `2.9.0` is published): a signed and notarised build waits on the Apple Developer ID (Touch ID and presence checks are already built and wait in the tree, ADR-098). Every feature batch that lands is the next minor version and a fix-only release the next patch (ADR-189, ADR-190), so the plans below are milestones, not version numbers. Next, in this order: what ADR-177 planned for the first stable release and is not built yet (use without reveal, `credmgr run`: a credential reaches a program without reaching the model; import from other password managers; a signed, opt-in updater in the app; vault format 3 with agent tokens that survive a restart), macOS on Apple Silicon only (no Windows or Linux support is promised yet). Already built: the machine lock in its file-key form (ADR-165), merging duplicates (ADR-168) and applying a whole Tidy up plan in one step (ADR-169). `2.1`: the rest of the doctor (wallet bundling, and an inverse undo plan for an applied plan; `docs/25_VAULT_HYGIENE.md`), the machine-lock key sealed in the Secure Enclave, the V1 copy folded into the app, the Windows and Linux ports (keystores and the named pipe), the org vault, sync and licensing (the operator's scope decision of 2026-11-07, ADR-147); `2.1.0` also brings cross-device sync as ciphertext. `2.2`: a signed, machine-bound, expiring licence (a failed licence never locks your vault). `2.3`: the first paid tier. **Future versions, platforms and devices may not be free; releases already published keep the licence they came with.** If CredMgr is useful to you, please keep using it, tell us what breaks, and consider a donation (`DONATE.md`): it is what lets us keep building it.
+**Coming next, in order and without dates.** `2.10.0` is this tree (unsigned, not notarised; `2.9.1` is published): a signed and notarised build waits on the Apple Developer ID (Touch ID and presence checks are already built and wait in the tree, ADR-098). Every feature batch that lands is the next minor version and a fix-only release the next patch (ADR-189, ADR-190), so the plans below are milestones, not version numbers. Next, in this order: what ADR-177 planned for the first stable release and is not built yet (use without reveal, `credmgr run`: a credential reaches a program without reaching the model; import from other password managers; a signed, opt-in updater in the app; vault format 3 with agent tokens that survive a restart), macOS on Apple Silicon only (no Windows or Linux support is promised yet). Already built: the machine lock in its file-key form (ADR-165), merging duplicates (ADR-168) and applying a whole Tidy up plan in one step (ADR-169). `2.1`: the rest of the doctor (wallet bundling, and an inverse undo plan for an applied plan; `docs/25_VAULT_HYGIENE.md`), the machine-lock key sealed in the Secure Enclave, the V1 copy folded into the app, the Windows and Linux ports (keystores and the named pipe), the org vault, sync and licensing (the operator's scope decision of 2026-11-07, ADR-147); `2.1.0` also brings cross-device sync as ciphertext. `2.2`: a signed, machine-bound, expiring licence (a failed licence never locks your vault). `2.3`: the first paid tier. **Future versions, platforms and devices may not be free; releases already published keep the licence they came with.** If CredMgr is useful to you, please keep using it, tell us what breaks, and consider a donation (`DONATE.md`): it is what lets us keep building it.
 
 ---
 
 ## [Unreleased]
 
-Nothing yet since `2.9.1`.
+Nothing yet since `2.10.0`.
+
+## [2.10.0] — 2026-12-23 (unsigned, not notarised)
+
+### Added
+
+- **Two-factor login can be turned off** (ADR-191): Settings → Security → Two-factor login → Turn off, or `credmgr gate remove`.
+  It asks for a current code, and for Touch ID where that is set up; an AI agent can never do it. A project's own second factor
+  stays on. New broker operation `vault.gate_remove` (112 operations).
+
+### Changed
+
+- **Settings is much shorter.** Thirteen sections became six: Security, Agents, Projects, Appearance, Backup and Activity. Each
+  shows what you use every day and keeps the rest under one "More options" button. Anything that needs your attention is always
+  shown.
+- **No more Lite and Pro.** Everyone has every control. The setting `app.mode` is still accepted and does nothing.
+- **The integrity check runs by itself** the first time you open Backup after unlocking. Hardware acceleration and the
+  greyscale proof appear only if they were changed.
+- The Two-factor row says plainly whether it is on or off.
+
+### Fixed
+
+- **A project with a long name could not be created.** The app built an id longer than the 16 characters the vault accepts. The
+  id is now shortened (the name is kept in full), and numbered when two names shorten to the same id.
+- **The V1 copy could fail on, or merge, projects with long names.** It now gives every V1 project its own V2 project,
+  the same one on every run, and a second run no longer tries to create the projects of the first.
+- **Rotating an agent token cut its agent off**: the token file the agent reads kept the old secret. The app and the CLI now write
+  the new one to that file, and say so when they cannot.
+- **Connecting Codex could add CredMgr twice** when its `config.toml` already named the server in another valid TOML spelling
+  (quoted or spaced keys). The entry is now recognised.
+- **Removing a second factor that could not be saved left it off until the next restart.** If the vault cannot be written, the
+  second factor now stays in force (a project's own one too).
+- **Release builds compile again on macOS 27.3 with Xcode 27.3**: the build-time compiler plug-ins are no longer stripped.
+- The tests of the socket layer pass on macOS; the broker itself was not at fault.
+
+### Security
+
+- **vite 8.3.5 → 8.4.5** (desktop build tool; a critical advisory), **parse5 8.0.1 → 8.1.1** (desktop build and tests; high) and
+  **hono 4.13.19 → 4.13.28** (documentation tool). None of them is part of the shipped app.
+
+### Not in this release
+
+Signing and notarisation (needs the Apple Developer ID), vault format 3 with agent tokens that survive a restart, use without
+reveal, import from other password managers, the in-app updater, the V1 copy inside the app, and the Windows and Linux ports.
 
 ## [2.9.1] — 2026-12-15 (unsigned, not notarised)
 

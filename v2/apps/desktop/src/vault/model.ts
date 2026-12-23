@@ -103,6 +103,8 @@ export class VaultModel {
   recoveryUnlock = false;
   /** True iff the last login went through the second-factor step (a confirmed gate always makes unlock ask for it). */
   gateConfirmed = false;
+  /** True once a login in this window has shown whether two-factor is on: unlocking asks for a code exactly when it is. */
+  gateKnown = false;
 
   readonly source: ModelSource;
   readonly options: Required<Omit<ModelOptions, "now">> & { now: () => number };
@@ -226,6 +228,7 @@ export class VaultModel {
       throw e;
     }
     this.gateConfirmed = false;
+    this.gateKnown = true;
     await this.#opened();
   }
 
@@ -243,6 +246,7 @@ export class VaultModel {
       throw e;
     }
     this.gateConfirmed = false;
+    this.gateKnown = true;
     await this.#opened();
   }
 
@@ -250,6 +254,7 @@ export class VaultModel {
   async gateVerify(code: string): Promise<void> {
     await this.source.gateVerify(code);
     this.gateConfirmed = true;
+    this.gateKnown = true;
     await this.#opened();
   }
 
@@ -270,6 +275,7 @@ export class VaultModel {
       throw e;
     }
     this.gateConfirmed = !!secondFactor;
+    this.gateKnown = true;
     if (!r.completionPending) await this.#opened();
     return r;
   }

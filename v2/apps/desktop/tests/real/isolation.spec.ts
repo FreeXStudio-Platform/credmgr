@@ -49,7 +49,9 @@ test("the daemon is sealed into its throwaway root: environment, open files, soc
     const held = d.openPaths();
     const real = (p: string) => p.replace(/^\/private/, "");
     const mine = held.filter((h) => real(h.name).startsWith(real(d.root)));
-    expect(mine.some((h) => real(h.name) === real(d.socketPath)), "it holds its Unix socket").toBe(true);
+    // the broker binds beside the path and renames the socket into place, so macOS may still print the name it was bound under
+    const bound = real(d.socketPath).replace(/[^/]+$/, ".bind");
+    expect(mine.some((h) => [real(d.socketPath), bound].includes(real(h.name))), "it holds its Unix socket").toBe(true);
     // the same judgement the end of every test makes: nothing a user could own is held outside the root (the system's libraries and
     // the daemon's own executable, by exact path, are the only exemptions)
     expect(heldOutsideRoot(d), "something outside the throwaway root").toEqual([]);

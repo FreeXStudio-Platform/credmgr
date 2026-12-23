@@ -1,6 +1,6 @@
 [package]
 name = "desktop"
-version = "2.9.1"
+version = "2.10.0"
 description = "CredMgr desktop shell: a Tauri 2 window and the bridge to the credmgrd broker"
 authors = ["CredMgr contributors"]
 license-file = "../../../LICENSE"
@@ -40,13 +40,13 @@ zeroize = "1"
 # `parser`, `fields` and `inference` are used** (a test reads this crate's source
 # and fails on any other `credmgr_core::` path): the shell holds no key and
 # decrypts nothing (ADR-001), and linking the crate must not change that.
-credmgr-core = { path = "../../../crates/core", version = "2.9.1" }
+credmgr-core = { path = "../../../crates/core", version = "2.10.0" }
 # ADR-182 (X03 PR-5): the broker's local transport — the endpoint and the one-request round trip — shared with the
 # CLI, the MCP server and the broker, so the shell has no socket code of its own. `std`, `libc` and `zeroize` only;
 # it adds no crate to this workspace's lock beyond itself.
-credmgr-ipc = { path = "../../../crates/ipc", version = "2.9.1" }
+credmgr-ipc = { path = "../../../crates/ipc", version = "2.10.0" }
 # 30 A-6 (X07): the agent token file's path and its owner-only write, shared with the CLI. `std` only.
-credmgr-paths = { path = "../../../crates/paths", version = "2.9.1" }
+credmgr-paths = { path = "../../../crates/paths", version = "2.10.0" }
 
 # macOS only: the concealed pasteboard (C2) and the sleep / screen-lock
 # observers (C1) have no Tauri API, so they call AppKit directly. Every feature

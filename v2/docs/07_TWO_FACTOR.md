@@ -10,7 +10,7 @@ surface: repo
 last_reviewed: 2026-08-19
 ---
 
-<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
+<!-- artifact-hardened: NEEDS RE-HARDENING — edited 2026-12-23 for ADR-191; edited 2026-11-06 for ADR-098 (Touch ID honesty pass). Earlier note: rewritten to ultimate-destination state on
      2026-08-18 (Session 21), then corrected again the same day closing the independent
      verifier's findings (`v2/VERIFICATION_BACKLOG_S21.md` — `07_TWO_FACTOR.md` section), then
      corrected once more on 2026-08-19 closing the round-2 verifier's finding
@@ -118,7 +118,8 @@ The finished gating matrix, which the built system implements only in its first 
 | Remove (seal) a node | session | global · *planned* | yes · *planned* |
 | **Reveal orphaned data** | session | the vault gate, a fresh code every time · **built** (`orphan.reveal` requires a fresh second factor when one is on and drops the window afterwards, ADR-098) | yes, every time · **built** on macOS |
 | **Rotate root key** | session | global · **built** (a fresh `vault.gate_verify` elevation is required when a gate is enrolled; the check precedes presence — `ADR-076`) | yes · **built** on macOS (ADR-098); with no presence key enrolled the wire refuses with `presence_required` |
-| Change gate enrolment · disable 2FA | session | global · **built** for changing a confirmed gate's enrolment (a fresh `vault.gate_verify` elevation, §4); *planned* for the rest | yes · *planned* (the gate-enrolment ops do not ask for a presence proof) |
+| Change gate enrolment | session | global · **built** for changing a confirmed gate's enrolment (a fresh `vault.gate_verify` elevation, §4) | yes · *planned* (the gate-enrolment ops do not ask for a presence proof) |
+| **Turn the vault's 2FA off** (`vault.gate_remove`, `ADR-191`) | session, `admin` | global, a fresh code every time · **built** | yes where a presence key is enrolled · **built** on macOS |
 | Reveal a stored **TOTP seed** · read a full **audit record** · **re-parent** a node · rebuild the registry · widen a node's reach | session | as each operation's own checks (`Reveal`, `admin`) · **built** | yes · **built** on macOS (ADR-098) |
 | Turn on / off **Touch ID** (`presence.enrol`, `device.enrol`, `device.remove`) | session, `admin` | a fresh second factor when one is on · **built** | the first key: none (nothing to prove with yet); every later change, `device.enrol` and `device.remove` once a key exists, needs a proof from an enrolled key · **built** |
 | Switch Pro / Lite | session | — | — |
@@ -253,6 +254,11 @@ the stand-in for a presence factor that `node.seal`, `node.restore`, and `grant.
 half make before a presence proof exists, recorded in `ADR-056` (and, for gate enrolment, still the only gate). The confirming code is written to the replay ledger
 like any other accepted code, so
 it cannot double as the second factor of the very first real unlock.
+
+**Turning it off** (`vault.gate_remove`, `ADR-191`). The owner's login alone is not enough: the op needs a code given in the
+last five minutes, and a presence proof where a presence key is enrolled. It removes the vault's gate, its recovery codes and any
+staged replacement, writes the registry, and closes the elevation window. A project's own gate (`ADR-135`) is not touched. With the
+authenticator lost, the last door (`vault.gate_recover`) is the way. App: Settings → Security; CLI: `credmgr gate remove`.
 
 **Re-enrolling over a confirmed gate** (`ADR-064`, as amended after review). A first enrolment
 needs nothing extra. Replacing a gate that is already in force needs the second factor it guards,

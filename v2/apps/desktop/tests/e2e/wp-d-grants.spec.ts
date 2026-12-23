@@ -126,14 +126,3 @@ test("a grant request the broker rejects is shown, and the dialog keeps what was
   await expect(page.getByRole("alert").filter({ hasText: "Not permitted (admin on the target node is required)." })).toBeVisible();
   await expect(dialog.getByLabel("reason for the grant")).toHaveValue("a perfectly good reason");
 });
-
-test("Lite mode: grants can be listed and revoked but not created", async ({ app }) => {
-  const { page } = app;
-  const broker = await open(app);
-  await page.evaluate(() => (window as any).__cm.setState({ mode: "lite", overlay: "settings", setSection: "grants" }));
-  await expect(page.locator(ROW)).toHaveCount(1);
-  await expect(page.getByRole("button", { name: "+ New grant" })).toHaveCount(0);
-  await page.locator(ROW).first().getByRole("button", { name: "Revoke" }).click(); // revoking is safety: always reachable
-  await expect(page.getByText("No grants. Isolation is the default")).toBeVisible();
-  expect(await broker.calls("grant_revoke")).toHaveLength(1);
-});

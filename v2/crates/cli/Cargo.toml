@@ -22,12 +22,12 @@ mas = ["credmgr-store/mas"]
 
 [dependencies]
 base64 = "0.22"
-credmgr-core = { path = "../core", version = "2.9.1" }
+credmgr-core = { path = "../core", version = "2.10.0" }
 # The broker's endpoint, the round trip and the "is a broker serving?" probe (X03 PR-3, docs/36_IPC_CRATE.md §7.4).
-credmgr-ipc = { path = "../ipc", version = "2.9.1" }
-credmgr-keystore = { path = "../keystore", version = "2.9.1" }
-credmgr-mcp = { path = "../mcp", version = "2.9.1" }
-credmgr-store = { path = "../store", version = "2.9.1" }
+credmgr-ipc = { path = "../ipc", version = "2.10.0" }
+credmgr-keystore = { path = "../keystore", version = "2.10.0" }
+credmgr-mcp = { path = "../mcp", version = "2.10.0" }
+credmgr-store = { path = "../store", version = "2.10.0" }
 # `credmgr restore` opens a backup archive with its own passphrase (issue #36). That is
 # the archive's wrap only: no vault data is opened here and no running vault is read.
 secrecy = "0.10.3"
@@ -47,5 +47,5 @@ libc = "0.2"
 # ADR-061's `crates/cli/tests/vault_init.rs` needs `set_state_dir_for_test`
 # to keep its fixture broker off the real machine's state directory — same
 # `test-utils` feature `crates/brokerd`'s own tests already build with.
-credmgr-brokerd = { path = "../brokerd", version = "2.9.1", features = ["test-utils"] }
+credmgr-brokerd = { path = "../brokerd", version = "2.10.0", features = ["test-utils"] }
 tempfile = "=3.15.0"
